@@ -55,7 +55,7 @@ function serve() {
           { label: "peer", classification: "test", classified_by: "op-1" },
           { label: "legacy", classification: "real" },
         ],
-        account_statement: "소유·승인된 일회용 시험 계정이라는 진술",
+        account_statement: "소유/승인된 일회용 시험 계정이라는 진술",
       }) as never;
     if (path === "/api/product/targets/t1/login" && method === "GET") return Promise.resolve({}) as never;
     if (method === "POST") return Promise.resolve({}) as never; // 등록
@@ -277,7 +277,7 @@ describe("TargetAccountsLive (실 API 읽기·쓰기)", () => {
     fireEvent.change(await screen.findByLabelText("계정을 관리할 대상"), { target: { value: "t1" } });
     const box = within(await screen.findByRole("region", { name: "시험 계정" }));
     await waitFor(() =>
-      expect(within(box.getByRole("group", { name: "계정 C" })).getByText("계정 C (선택)")).toHaveAttribute(
+      expect(within(box.getByRole("group", { name: "계정 C" })).getByText("계정 C")).toHaveAttribute(
         "title",
         "별칭 svc-admin",
       ),
@@ -359,7 +359,7 @@ describe("TargetAccountsLive (실 API 읽기·쓰기)", () => {
       ).toBeInTheDocument(),
     );
     fireEvent.click(box.getByRole("button", { name: "저장" }));
-    expect(await box.findByText("아이디 · 비밀번호를 넣으세요")).toBeInTheDocument();
+    expect(await box.findByText("아이디 / 비밀번호를 넣으세요")).toBeInTheDocument();
     expect(calls.some((c) => c.endsWith("/role"))).toBe(false);
     fireEvent.change(box.getByLabelText("계정 A 아이디"), { target: { value: "u-a2" } });
     fireEvent.change(box.getByLabelText("계정 A 비밀번호"), { target: { value: "synthetic-pass-a-5678" } });
@@ -550,7 +550,7 @@ describe("TargetAccountsLive (실 API 읽기·쓰기)", () => {
     fireEvent.click(box.getByRole("button", { name: "저장" }));
     await waitFor(() => expect(accounts.find((a) => a.label === "tester-c")?.role).toBe("admin"));
     await waitFor(() =>
-      expect(within(box.getByRole("group", { name: "계정 C" })).getByText("계정 C (선택)")).toHaveAttribute(
+      expect(within(box.getByRole("group", { name: "계정 C" })).getByText("계정 C")).toHaveAttribute(
         "title",
         "별칭 tester-c",
       ),
@@ -600,7 +600,7 @@ describe("TargetAccountsLive (실 API 읽기·쓰기)", () => {
     expect(box.getByLabelText("계정 A 아이디")).toHaveValue("");
     expect(box.getByLabelText("계정 A 비밀번호")).toHaveValue("");
     fireEvent.click(box.getByRole("button", { name: "저장" }));
-    expect(await box.findByText("아이디 · 비밀번호를 넣으세요")).toBeInTheDocument();
+    expect(await box.findByText("아이디 / 비밀번호를 넣으세요")).toBeInTheDocument();
     expect(calls.every((c) => c.startsWith("GET"))).toBe(true);
   });
 
@@ -632,7 +632,7 @@ describe("TargetAccountsLive (실 API 읽기·쓰기)", () => {
     const box = within(screen.getByRole("region", { name: "시험 계정" }));
     expect(await box.findByText("이전 역할이 이 자리와 다름")).toBeInTheDocument();
     fireEvent.click(box.getByRole("button", { name: "저장" }));
-    expect(await box.findByText("아이디 · 비밀번호를 넣으세요")).toBeInTheDocument();
+    expect(await box.findByText("아이디 / 비밀번호를 넣으세요")).toBeInTheDocument();
     expect(calls.every((c) => c.startsWith("GET"))).toBe(true);
   });
 
@@ -966,7 +966,7 @@ describe("TargetAccountsLive 로그인 방식 · 자격 입력", () => {
     expect(await screen.findByLabelText("로그인 경로 (POST)")).toHaveValue("/session/new");
     expect(screen.getByLabelText("응답 JSON 칸 (점으로 구분)")).toHaveValue("data.access");
     expect(screen.getByLabelText("헤더 값 앞붙임 (선택)")).toHaveValue("Token ");
-    expect(loginSection().getByText(/저장됨 · 바꾸면 다음 점검부터/)).toBeInTheDocument();
+    expect(loginSection().getByText(/저장됨 \/ 바꾸면 다음 점검부터/)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("로그인 경로 (POST)"), { target: { value: "/session/start" } });
     fireEvent.click(screen.getByRole("button", { name: "로그인 방식 저장" }));
     await screen.findByText("저장했습니다.");
@@ -980,7 +980,7 @@ describe("TargetAccountsLive 로그인 방식 · 자격 입력", () => {
     render(<TargetLoginForm targetId="t1" />);
     await screen.findByLabelText("로그인 경로 (POST)");
     fireEvent.change(screen.getByLabelText("세션 위치"), { target: { value: "cookies" } });
-    fireEvent.change(screen.getByLabelText("세션 쿠키 이름 (쉼표로 구분 · 최대 8개)"), {
+    fireEvent.change(screen.getByLabelText("세션 쿠키 이름 (쉼표로 구분 / 최대 8개)"), {
       target: { value: "sid, csrf" },
     });
     fireEvent.click(screen.getByRole("button", { name: "로그인 방식 저장" }));

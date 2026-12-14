@@ -54,7 +54,7 @@ const timeText = (v: string) => (v ? dateTimeOf(v) || v : "");
 function E2RecoveryNotice() {
   return (
     <p className={s.err} role="alert">
-      <b>{E2_RECOVERY_TITLE}</b> · {E2_RECOVERY_TEXT} 복구 도구 <code>{E2_RECOVERY_COMMAND}</code> · 절차{" "}
+      <b>{E2_RECOVERY_TITLE}</b> / {E2_RECOVERY_TEXT} 복구 도구 <code>{E2_RECOVERY_COMMAND}</code> / 절차{" "}
       {E2_RECOVERY_DOC}
     </p>
   );
@@ -204,7 +204,7 @@ export function StuckReleaseBox({ onReleased }: { onReleased?: () => void }) {
         {phase === "restarting" && slow ? (
           <p className={s.err} role="alert">
             {minutesOf(RECOVERY_HINT_MS)}분이 지나도 다시 붙지 않아요. 서버에서 <code>{RECOVERY_COMMAND}</code>를 실행해
-            주세요(기록·볼륨은 그대로예요).
+            주세요(기록/볼륨은 그대로예요).
           </p>
         ) : null}
         {phase === "waiting_boundary" && boundarySlow ? (
@@ -240,7 +240,7 @@ export function StuckReleaseBox({ onReleased }: { onReleased?: () => void }) {
       <section className={s.isec} aria-label={released ? "멈춘 작업 해제" : E2_RECOVERY_TITLE}>
         {released && record ? (
           <p className={s.help} role="status">
-            다시 연결했어요. 해제를 마쳤어요(새 init 확인 · 탐색 경계 세션 없음 · {timeText(record.completedAt)}). 결과
+            다시 연결했어요. 해제를 마쳤어요(새 init 확인 / 탐색 경계 세션 없음 / {timeText(record.completedAt)}). 결과
             불명 기록은 그대로 남아요.
           </p>
         ) : null}
@@ -256,11 +256,11 @@ export function StuckReleaseBox({ onReleased }: { onReleased?: () => void }) {
     <section className={s.isec} aria-label="멈춘 작업 해제">
       <h3>멈춘 작업 해제</h3>
       <p className={s.help}>
-        다른 작업이 새 점검 시작을 막고 있어요 · 작업 {view.jobId} · {stateLabel(view.jobState)}
+        다른 작업이 새 점검 시작을 막고 있어요 / 작업 {view.jobId} / {stateLabel(view.jobState)}
       </p>
       <p className={s.help}>
-        마지막 엔진 활동 {timeText(view.lastActivityAt) || "기록 없음"} · 기록 마지막 갱신{" "}
-        {timeText(view.receiptUpdatedAt) || "—"} · 기준 {Math.round(view.quietSeconds / 60)}분
+        마지막 엔진 활동 {timeText(view.lastActivityAt) || "기록 없음"} / 기록 마지막 갱신{" "}
+        {timeText(view.receiptUpdatedAt) || "—"} / 기준 {Math.round(view.quietSeconds / 60)}분
       </p>
       {refusal ? <p className={s.help}>{refusal}</p> : null}
       {view.e2HostRecoveryRequired ? <E2RecoveryNotice /> : null}
@@ -304,7 +304,7 @@ export function StuckReleaseBox({ onReleased }: { onReleased?: () => void }) {
       ) : null}
       {record?.completedAt ? (
         <p className={s.help}>
-          마지막 해제 {timeText(record.completedAt)} · {record.principal} · {record.reason}
+          마지막 해제 {timeText(record.completedAt)} / {record.principal} / {record.reason}
         </p>
       ) : null}
       {message ? (

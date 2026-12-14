@@ -240,7 +240,7 @@ def fill_new_scan(page: Page, plan: dict, scan: dict, st: Step) -> None:
     page.get_by_role("button", name="다음", exact=True).click()
     page.wait_for_timeout(2500)
     page.get_by_role("radio", name=re.compile("^" + scan["mode"])).check()
-    page.get_by_role("textbox", name="제외 경로 · 선택").fill("\n".join(plan["exclusions"]))
+    page.get_by_role("textbox", name="제외 경로 / 선택").fill("\n".join(plan["exclusions"]))
     # 외부 모델 회차의 시험 계정 외부 전송 동의(external_test_accounts). 이 칸은 '승인 범위 확인' 전에만 보인다(1차 첫 시도에서
     # 놓쳐 시험 계정 없이 돌았다 — 2026-11-21). 대상에 시험 계정이 있고 서버 진술 문장을 받았을 때만 나온다.
     ext_radio = page.get_by_role("radio", name="외부 API")
@@ -517,7 +517,7 @@ def run_steps(page: Page, rec: Recorder, plan: dict, values: dict, wanted: set[s
             page.get_by_role("button", name="TXT 레코드 확인").click()
             page.wait_for_timeout(8000)
             text = main_text(page)
-            # 11/30 화면 문구: 승인 뒤 '서버가 소유 · 범위 · DNS · TLS 를 확인해 승인했습니다.'와 '승인 철회' 버튼(옛 '승인된 대상' 줄은 없어짐)
+            # 11/30 화면 문구: 승인 뒤 '서버가 소유 / 범위 / DNS / TLS 를 확인해 승인했습니다.'와 '승인 철회' 버튼(옛 '승인된 대상' 줄은 없어짐)
             st.check("승인 완료 문구 보임", "확인해 승인했습니다" in text)
             st.check("'승인 철회' 버튼 보임", page.get_by_role("button", name="승인 철회").count() > 0)
             st.check("쓰기 메서드(POST) 승인됨", "POST" in text)
@@ -622,7 +622,7 @@ def run_steps(page: Page, rec: Recorder, plan: dict, values: dict, wanted: set[s
             st.check("대상 줄에 승인 경로·메서드가 보임", "승인 경로 —" not in target_line and "승인 메서드 —" not in target_line)
             page.get_by_role("textbox", name="신원 확인 경로").fill(d["identity_path"])
             page.get_by_role("textbox", name="사용자 식별자 위치").fill(d["subject_path"])
-            page.get_by_role("textbox", name="소유 · 생성 계정").fill(d["owner"])
+            page.get_by_role("textbox", name="소유 / 생성 계정").fill(d["owner"])
             page.get_by_role("textbox", name="교차 조회 계정").fill(d["cross"])
             page.get_by_role("checkbox", name="두 계정이 같은 권한 등급").check()
             page.get_by_role("textbox", name="자원 종류 1 이름").fill(k["name"])

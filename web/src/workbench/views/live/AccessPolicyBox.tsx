@@ -36,7 +36,7 @@ const STATUS_TAG: Record<CandidateAccessPolicy["status"], string | null> = {
   // 원본 관찰이 조회가 아니어서 정책을 답해도 후속 검토가 열리지 않는 후보(#1190, 사용자 결정 12/08)
   outside_read_scope: "조회 한정 범위 밖",
   policy_needed: "정책 확인 필요",
-  policy_unknown: "정책 미확인 · 취약 의심",
+  policy_unknown: "정책 미확인 / 취약 의심",
   policy_available: "정책 확인됨",
 };
 
@@ -175,7 +175,7 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
                 {o ? (
                   <>
                     <span className={s.mono}>{`${o.method} ${o.path || "(경로 표시 불가)"}`}</span>
-                    {` · 응답 ${o.statusCode || "없음"} · `}
+                    {` / 응답 ${o.statusCode || "없음"} / `}
                     {sessionText(o)}
                   </>
                 ) : (
@@ -189,8 +189,8 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
               <dt>확인한 정책</dt>
               <dd>
                 {chosen}
-                {v.policy?.readOnly ? " · 조회 전용 기능으로 확인" : ""}
-                {v.policy?.dataPath ? ` · 비교 위치 ${v.policy.dataPath}` : ""}
+                {v.policy?.readOnly ? " / 조회 전용 기능으로 확인" : ""}
+                {v.policy?.dataPath ? ` / 비교 위치 ${v.policy.dataPath}` : ""}
                 {v.policy?.reused ? " (이전에 확인한 같은 범위의 정책을 다시 씀)" : ""}
                 {v.policy?.note ? ` — ${v.policy.note}` : ""}
               </dd>
@@ -224,7 +224,7 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
                       disabled={busy}
                       onChange={(ev) => setReadOnly(ev.target.checked)}
                     />
-                    <span>이 기능은 조회만 해요(데이터 · 설정을 바꾸지 않아요)</span>
+                    <span>이 기능은 조회만 해요(데이터 / 설정을 바꾸지 않아요)</span>
                   </label>
                 ) : null}
                 {kind === "function" && v.dataPaths.length ? (
@@ -237,7 +237,7 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
                     onChange={(ev) => setDataPath(ev.target.value)}
                   >
                     <option value="">
-                      응답 본문 전체(시각 · 요청 ID처럼 바뀌는 값이 있으면 판단 불가가 될 수 있어요)
+                      응답 본문 전체(시각 / 요청 ID처럼 바뀌는 값이 있으면 판단 불가가 될 수 있어요)
                     </option>
                     {v.dataPaths.map((d) => (
                       <option key={d} value={d}>{`관리자 전용 데이터 위치: ${d}`}</option>
@@ -247,7 +247,7 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
                 {kind === "function" ? (
                   // 체크 · 위치는 정책 답과 함께 저장된다 — 바꾸기만 하고 기다리지 않게(#1071 · #1083 이경준 리뷰 참고)
                   <span className={s.help}>
-                    조회 전용 확인 · 데이터 위치를 바꾼 뒤 위 정책 답을 다시 눌러야 저장돼요.
+                    조회 전용 확인 / 데이터 위치를 바꾼 뒤 위 정책 답을 다시 눌러야 저장돼요.
                   </span>
                 ) : null}
                 <input
@@ -265,7 +265,7 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
           {v.missing.length ? (
             <div>
               <dt>재현 검증 전 남은 것</dt>
-              <dd>{v.missing.map((m) => ACCESS_POLICY_MISSING_TEXT[m]).join(" · ")}</dd>
+              <dd>{v.missing.map((m) => ACCESS_POLICY_MISSING_TEXT[m]).join(" / ")}</dd>
             </div>
           ) : null}
         </dl>

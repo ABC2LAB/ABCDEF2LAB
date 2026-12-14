@@ -105,7 +105,7 @@ export function ResetConfirmationBox({
     return (
       <section className={s.isec} aria-label="대상 리셋 확인">
         <p className={s.help}>
-          리셋 확인됨 · {dateTimeOf(state.confirmedAt) || state.confirmedAt} · 확정 단계 시험 객체{" "}
+          리셋 확인됨 / {dateTimeOf(state.confirmedAt) || state.confirmedAt} / 확정 단계 시험 객체{" "}
           {state.lastWritesObjects}개({when} 점검)
         </p>
       </section>

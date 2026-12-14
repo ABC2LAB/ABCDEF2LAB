@@ -95,7 +95,7 @@ describe("UrlExploreLive (공유 워크플로 스냅샷)", () => {
     expect(cells("발견 목록")).toEqual([
       ["GET", "/rest/products", "범위 안", "방문 200", "브라우저 요청", "실제 관찰"],
       ["POST", "/api/orders", "범위 안", "미방문", "API 정적 발견", "추정"],
-      ["GET", "/incomplete", "범위 밖", "방문 · 응답 코드 없음 · 응답 본문 불완전", "HTML 링크", "—"],
+      ["GET", "/incomplete", "범위 밖", "방문 / 응답 코드 없음 / 응답 본문 불완전", "HTML 링크", "—"],
     ]);
     expect(screen.getByRole("region", { name: "발견 목록" })).toHaveClass(s.log);
     // 오른쪽 패널은 처음엔 첫 경로(발견 위치 · 데이터 변경 · 요청 모양까지), 줄을 누르면 그 경로
@@ -135,7 +135,7 @@ describe("UrlExploreLive (공유 워크플로 스냅샷)", () => {
     );
     render(<UrlExploreLive />);
     const rows = cells("발견 목록");
-    expect(rows[0][3]).toBe("미방문 · 요청 실패");
+    expect(rows[0][3]).toBe("미방문 / 요청 실패");
     expect(rows[1][3]).toBe("미방문");
     expect(rows[1].join(" ")).not.toContain("실패");
   });
@@ -157,8 +157,8 @@ describe("UrlExploreLive (공유 워크플로 스냅샷)", () => {
     );
     render(<UrlExploreLive />);
     const sec = screen.getByRole("region", { name: "발견" });
-    expect(cells("발견 목록")[0][5]).toBe("관찰 · 세부 생략");
-    expect(sec).toHaveTextContent("관찰 · 세부 생략 1");
+    expect(cells("발견 목록")[0][5]).toBe("관찰 / 세부 생략");
+    expect(sec).toHaveTextContent("관찰 / 세부 생략 1");
     expect(sec).not.toHaveTextContent("추정");
   });
 

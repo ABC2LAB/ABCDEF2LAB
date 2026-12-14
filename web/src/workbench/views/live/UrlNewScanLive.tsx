@@ -78,16 +78,14 @@ function draftInput(
   }
 }
 
+// 진단 모드 고르기: 이름만(사용자 12/14 — 두 모드 밑 설명 문장 뺌)
 const MODES = [
-  ["user_approval_v1", "사용자 승인", "탐색 뒤 점검할 경로를 고르고, 쓰기 메서드 요청은 한 건씩 승인합니다"],
-  [
-    "ai_auto_v1",
-    "AI 자동",
-    "승인 범위 안에서 탐색과 점검을 이어 갑니다 · 대상에 승인한 쓰기는 건별 확인 없이 보냅니다",
-  ],
+  ["user_approval_v1", "사용자 승인"],
+  ["ai_auto_v1", "AI 자동 승인"],
 ] as const;
+const MODE_NAME: Readonly<Record<WorkflowMode, string>> = Object.fromEntries(MODES) as Record<WorkflowMode, string>;
 
-// 요약 '쓰기 요청' 줄의 짧은 말 (범위 확인 뒤 scope.approval_mode). 안전 장치 목록의 긴 승인 방식 줄은 이 줄과 겹쳐
+// 요약 '진단 모드' 줄 밑 짧은 말 (범위 확인 뒤 scope.approval_mode). 안전 장치 목록의 긴 승인 방식 줄은 이 줄과 겹쳐
 // 뺐다(사용자 11/18) — 임의 query 등 자세한 건 '정책 전체 보기'
 const APPROVAL_MODE_SHORT: Readonly<Record<ApprovalMode, string>> = {
   preauthorized_scope: "쓰기 요청 없음 (읽기만)",
@@ -98,7 +96,7 @@ const APPROVAL_MODE_SHORT: Readonly<Record<ApprovalMode, string>> = {
 const WRITE_METHODS = ["POST", "PUT", "PATCH", "DELETE"];
 function approvalRule(mode: ApprovalMode, methods: readonly string[]): string {
   const writes = methods.filter((m) => WRITE_METHODS.includes(m));
-  if (mode === "preauthorized_scope" && writes.length > 0) return `쓰기(${writes.join("·")}) 건별 확인 없이 보냄`;
+  if (mode === "preauthorized_scope" && writes.length > 0) return `쓰기(${writes.join("/")}) 건별 확인 없이 보냄`;
   return APPROVAL_MODE_SHORT[mode];
 }
 /** 안전 정책 한 줄 (시안 ilist). */
@@ -119,7 +117,7 @@ function Rule({ t, sub, warn = false, tip }: { t: ReactNode; sub?: string; warn?
 function Unwired({ why }: { why: string }) {
   return (
     <span className={cx(s.tag, s.out)} title={why}>
-      연결 전<span className={s["sr-only"]}>{` · ${why}`}</span>
+      연결 전<span className={s["sr-only"]}>{` / ${why}`}</span>
     </span>
   );
 }
@@ -127,11 +125,11 @@ const NO_INPUT = "서버 진단 입력에 칸이 없습니다";
 /** 주소 칸에서 손을 멈춘 지 이만큼 지나야 주소 밑 안내를 띄우고 그 주소로 대상 승인 · 시험 계정 유무를 묻는다(ms). */
 const URL_TYPING_PAUSE_MS = 700;
 /** 로컬 모델 서버는 설치가 정한다(사용자 12/07 실배포 기준 — 화면은 주소를 받지도 보이지도 않는다) */
-export const LOCAL_MODEL_NOTE = "설치 때 정한 로컬 모델 서버로만 보냄 · 바꾸려면 다시 설치";
+export const LOCAL_MODEL_NOTE = "설치 때 정한 로컬 모델 서버로만 보냄 / 바꾸려면 다시 설치";
 /** 로그인 칸의 상태 줄(사용자 12/07): 고른 로그인 여부로 서버가 이 회차에 실제로 하는 일 */
 export const LOGIN_WITH_ACCOUNTS = "저장된 시험 계정으로 로그인해서 점검합니다";
-export const LOGIN_WITHOUT_ACCOUNTS = "IDOR · 관리자 기능 점검은 빠집니다 (계정이 있어야 함)";
-export const LOGIN_NEEDS_ACCOUNTS = "저장된 시험 계정이 없습니다 · 아래에 저장하거나 '로그인 없이 점검'을 고르세요";
+export const LOGIN_WITHOUT_ACCOUNTS = "IDOR / 관리자 기능 점검은 빠집니다 (계정이 있어야 함)";
+export const LOGIN_NEEDS_ACCOUNTS = "저장된 시험 계정이 없습니다 / 아래에 저장하거나 '로그인 없이 점검'을 고르세요";
 export const LOGIN_NONE_SAVED = "저장된 시험 계정이 없어 로그인 없이 점검합니다";
 export const LOGIN_UNKNOWN = "시험 계정 유무를 확인하지 못했습니다";
 /** 로그인 상태 줄: 로그인 없이 고름 → 시험 계정으로 로그인 → 읽지 못함 → 읽었고 없음 → 아직 묻지 않음(줄 없음) */
@@ -186,7 +184,7 @@ const PROVIDER_NAME: Readonly<Record<URLDiagnosisModel["mode"], string>> = { ope
 
 /** 모델 고르기 칸의 이름: 외부 모델은 제공자 · 승인한 endpoint, 로컬은 모델 이름. */
 function profileChoiceLabel(p: URLDiagnosisProfile): string {
-  return p.model ? `${PROVIDER_NAME[p.model.mode]} · ${p.model.provider}` : p.model_label;
+  return p.model ? `${PROVIDER_NAME[p.model.mode]} / ${p.model.provider}` : p.model_label;
 }
 
 /** live 새 점검 (URL 진단). */
@@ -604,12 +602,13 @@ export function UrlNewScanLive() {
   };
 
   const excludedCount = ev.split("\n").filter((l) => l.trim()).length;
-  const site = shown?.target_url ?? input?.target_url ?? tv.trim();
+  // 요약 사이트 줄: 범위 확인 뒤엔 서버가 받은 주소, 그 전엔 친 글 그대로(다듬은 주소는 끝에 / 가 붙어 치는 동안 글이 튄다)
+  const site = shown?.target_url ?? tv.trim();
   const scope = job?.scope;
-  // 요약 '쓰기 요청': 범위 확인 뒤에는 서버 승인 방식, 그 전에는 진단 모드 기준
-  let writeSummary = "승인 후 전송";
-  if (scope) writeSummary = approvalRule(scope.approval_mode, scope.methods);
-  else if (profile?.workflow && mv === "ai_auto_v1") writeSummary = "건별 확인 없이 (대상 쓰기 승인 시)";
+  // 요약 '진단 모드' 줄: 고른 진단 모드 이름(점검 설정 라디오와 같은 이름, 사용자 12/14 — 전엔 '쓰기 요청' 줄로 '승인 후 전송'
+  // 처럼 다른 말이었다). 탐색 흐름이 없는 옛 설치는 고를 모드가 없어 '—'. 범위 확인 뒤엔 서버 승인 방식을 밑에 한 줄로(리뷰 #507)
+  const modeName = profile?.workflow || shown?.workflow_mode ? MODE_NAME[mv] : null;
+  const approvalLine = scope ? approvalRule(scope.approval_mode, scope.methods) : null;
   const to = job ? scanViewFor(job, flowStage) : null;
   const started = !!job && job.state !== "ready" && job.state !== "awaiting_approval";
   const ended = !!job && URL_ENDED_STATES.includes(job.state);
@@ -645,7 +644,7 @@ export function UrlNewScanLive() {
           <Icon name="alert" />
           <span>
             {job.reason_code
-              ? `아직 시작할 수 없습니다 · ${reasonText(job.reason_code)}`
+              ? `아직 시작할 수 없습니다 / ${reasonText(job.reason_code)}`
               : "설치자 승인이 필요합니다. 입력이나 확인 상자만으로 실행 권한이 생기지 않습니다."}
           </span>
         </div>
@@ -707,7 +706,7 @@ export function UrlNewScanLive() {
   // 패널을 접고 펴도 그대로다. 범위 확인 뒤에는 오른쪽 요약 패널이 다음 단계를 맡는다
   const bar = (
     <>
-      <span className={s.why}>{why.join(" · ")}</span>
+      <span className={s.why}>{why.join(" / ")}</span>
       {handle ? null : (
         <button className={cx(s.btn, s.pri)} type="submit" disabled={!canSend}>
           {busy ? "확인 중…" : "승인 범위 확인"}
@@ -814,7 +813,7 @@ export function UrlNewScanLive() {
         <HelpTip label="설명 보기">
           <b>어떤 사이트는 주소를 열기만 해도 데이터가 지워집니다.</b>
           <br />
-          예: <span className={s.mono}>/logout</span> (로그아웃) · <span className={s.mono}>/delete?id=3</span> (3번 글
+          예: <span className={s.mono}>/logout</span> (로그아웃) / <span className={s.mono}>/delete?id=3</span> (3번 글
           삭제)
           <br />
           <br />
@@ -822,7 +821,7 @@ export function UrlNewScanLive() {
           계정이 로그아웃될 수 있습니다.
           <br />
           <br />
-          GET · HEAD 와 query 도 상태를 바꿀 수 있고, 서버는 그 무해성을 검증하지 않습니다. 점검 전에 <b>제외 경로</b>에
+          GET / HEAD 와 query 도 상태를 바꿀 수 있고, 서버는 그 무해성을 검증하지 않습니다. 점검 전에 <b>제외 경로</b>에
           넣어 두세요. 제외 경로에는 <span className={s.mono}>/delete</span>처럼 경로만 넣으면 query 와 상관없이
           빠집니다(<span className={s.mono}>?</span> 가 든 값은 받지 않습니다).
         </HelpTip>
@@ -886,7 +885,7 @@ export function UrlNewScanLive() {
             <div
               className={cx(s.fgrp, s.fgrid)}
               role="group"
-              aria-label={profile?.workflow ? "대상 · 분석 모델 · 로그인 · 점검 설정" : "대상 · 분석 모델 · 로그인"}
+              aria-label={profile?.workflow ? "대상 / 분석 모델 / 로그인 / 점검 설정" : "대상 / 분석 모델 / 로그인"}
             >
               {/* 두 세로 단(사용자 11/24 한눈에): 왼쪽 대상 → 분석 모델, 오른쪽 로그인 → 점검 설정. 좁으면 한 줄로 이어진다 */}
               <div className={s.fcol}>
@@ -1118,7 +1117,7 @@ export function UrlNewScanLive() {
                           진단 모드
                         </span>
                         <div className={s.opts} role="radiogroup" aria-labelledby="nModeL">
-                          {MODES.map(([id, label, help]) => (
+                          {MODES.map(([id, label]) => (
                             <label className={s.opt} key={id}>
                               <input
                                 type="radio"
@@ -1129,14 +1128,13 @@ export function UrlNewScanLive() {
                                 onChange={() => setWorkflowMode(id)}
                               />
                               <b>{label}</b>
-                              <small>{help}</small>
                             </label>
                           ))}
                         </div>
                       </div>
                       <div className={s.field}>
                         <label className={s.lbl} htmlFor="nExcl">
-                          제외 경로 · 선택
+                          제외 경로 / 선택
                         </label>
                         <input
                           id="nExcl"
@@ -1175,9 +1173,9 @@ export function UrlNewScanLive() {
               {/* 로그인 줄은 고른 로그인 여부와 대상 시험 계정 유무를 읽은 그대로(모르면 '—'). 시안의 점검 범위 줄은 서버 진단 입력에 칸이 없어 값 대신
                 '—' 와 연결 전 딱지. 점검 목표 줄은 뺐다(사용자 12/07) */}
               <dt>사이트</dt>
-              <dd className={s.mono} title={site || undefined}>
-                {site ? urlHost(site) : "—"}
-              </dd>
+              {/* 친 주소 그대로(https:// 까지). 호스트만 보이면 'https://'까지 칠 땐 그 글이 보이다가 한 글자 더 치면 앞이
+                  사라져 보였다(사용자 12/14) */}
+              <dd className={s.mono}>{site || "—"}</dd>
               <dt>로그인</dt>
               <dd>{loginSummary}</dd>
               <dt>분석 모델</dt>
@@ -1186,8 +1184,11 @@ export function UrlNewScanLive() {
               <dd>
                 — <Unwired why={NO_INPUT} />
               </dd>
-              <dt>쓰기 요청</dt>
-              <dd>{writeSummary}</dd>
+              <dt>진단 모드</dt>
+              <dd>
+                {modeName ?? "—"}
+                {approvalLine ? <div className={s.help}>{approvalLine}</div> : null}
+              </dd>
             </dl>
           </div>
           <div className={s.isec}>
@@ -1210,13 +1211,13 @@ export function UrlNewScanLive() {
               <ul className={s.policy} id="luPolicy">
                 <Rule
                   t="승인된 사이트 및 경로에만 요청"
-                  sub={`${scope.origin} · ${scope.path_prefixes.join(", ")} · ${scope.methods.join("/")}`}
+                  sub={`${scope.origin} / ${scope.path_prefixes.join(", ")} / ${scope.methods.join("/")}`}
                 />
                 {scope.origin.startsWith("http://") ? (
                   <Rule
                     warn
                     t="암호화하지 않는 주소 (http)"
-                    sub="요청·응답(로그인 세션 포함)이 네트워크에서 그대로 보일 수 있고, 서버 신원(TLS)을 확인하지 않습니다"
+                    sub="요청/응답(로그인 세션 포함)이 네트워크에서 그대로 보일 수 있고, 서버 신원(TLS)을 확인하지 않습니다"
                   />
                 ) : null}
                 {excludedCount ? <Rule t="제외한 경로는 요청 안 함" sub={`직접 넣은 ${excludedCount}개`} /> : null}
@@ -1232,7 +1233,7 @@ export function UrlNewScanLive() {
                     `승인 만료 ${shortTimeOf(scope.expires_at, now) || scope.expires_at}`,
                   ]
                     .filter(Boolean)
-                    .join(" · ")}
+                    .join(" / ")}
                 />
                 {scope.model ? <Rule t="외부 모델로 대상 응답 전송" sub={scope.model.provider} /> : null}
                 {/* E③ 확정 단계 안내: 이 대상의 현재 정책 선언이 확정 단계를 켤 모양일 때. 서버가 실행 때 최종으로 정하므로
@@ -1241,7 +1242,7 @@ export function UrlNewScanLive() {
                   <Rule
                     warn
                     t="확정 단계: 대상에 시험 객체를 만듭니다"
-                    sub={`소유자 전용 종류 ${confirmationPlan.types}개 · 계정 ${confirmationPlan.ownerAccount}가 만들고 ${confirmationPlan.crossAccount}가 읽어 봄`}
+                    sub={`소유자 전용 종류 ${confirmationPlan.types}개 / 계정 ${confirmationPlan.ownerAccount}가 만들고 ${confirmationPlan.crossAccount}가 읽어 봄`}
                     tip={
                       <HelpTip label="확정 단계 설명 보기">
                         확정 단계는 점검 시작 때 정책 선언을 고정해 읽고, 모델 단계가 끝난 뒤 프로그램이 소유자 전용
@@ -1256,13 +1257,13 @@ export function UrlNewScanLive() {
                   <Rule
                     warn
                     t="확정 단계 여부를 확인하지 못했습니다"
-                    sub="정책 선언을 읽지 못함 · 정책 선언 화면에서 확인"
+                    sub="정책 선언을 읽지 못함 / 정책 선언 화면에서 확인"
                   />
                 ) : null}
                 {/* 서버가 실제로 시작을 거절할 때만(유효한 선언 + 지난 확정 단계 쓰기 + 리셋 확인 없음,
                     reset_confirmation_missing). 처음 점검하는 대상은 쓰기 기록이 없어 리셋 확인 없이 시작한다 */}
                 {declarationActive && resetState?.resetRequired ? (
-                  <Rule warn t="대상 리셋 확인 전" sub="리셋을 확인해야 이 점검이 시작됩니다 · 대상 칸 아래에서 확인" />
+                  <Rule warn t="대상 리셋 확인 전" sub="리셋을 확인해야 이 점검이 시작됩니다 / 대상 칸 아래에서 확인" />
                 ) : null}
                 {/* 외부 CDN 사전고지 (external-llm-notice-ko.md §2): 브라우저 탐색이 대상 페이지를 그리며 외부 호스트의
                     자원을 받으면 그 호스트 로그에 흔적이 남는다. 완전 로컬 모드는 막는다(절대규칙 8). 브라우저 탐색 미착륙 = 사전 고지.
@@ -1274,12 +1275,12 @@ export function UrlNewScanLive() {
                     tip={
                       <HelpTip label="설명 보기">
                         <b>
-                          대상 페이지는 스크립트 · 스타일 · 폰트 · 이미지를 외부 호스트(CDN 등)에서 불러올 수 있습니다.
+                          대상 페이지는 스크립트 / 스타일 / 폰트 / 이미지를 외부 호스트(CDN 등)에서 불러올 수 있습니다.
                         </b>
                         <br />
                         <br />
-                        브라우저 탐색이 대상 페이지를 그릴 때 그 자원을 받으면, 그 외부 호스트 쪽 로그에 접속 IP · 시각
-                        · 요청 주소 · 출처(Referer)가 남습니다. 대상 서버에 남는 기록과는 별개입니다.
+                        브라우저 탐색이 대상 페이지를 그릴 때 그 자원을 받으면, 그 외부 호스트 쪽 로그에 접속 IP / 시각
+                        / 요청 주소 / 출처(Referer)가 남습니다. 대상 서버에 남는 기록과는 별개입니다.
                         <br />
                         <br />
                         완전 로컬 모드에서는 이 외부 전송을 막습니다(절대규칙 8). 지금은 사전 고지이고, 브라우저 탐색이

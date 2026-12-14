@@ -293,7 +293,7 @@ export const draftStateLabel: Record<DiagnosisDraft["state"], string> = {
   awaiting_approval: "운영자 승인 대기",
   prepared: "실행 준비 확인",
   running: "실행 중",
-  stopping: "중지·마감 중",
+  stopping: "중지/마감 중",
   completed: "실행 마감",
   cancelled: "중지 후 마감",
   failed: "실행 실패",
@@ -306,6 +306,6 @@ export function managementError(error: unknown): string {
   if (error.status === 403 || error.status === 404 || error.status === 503)
     return "이 서버에서 진단 관리 기능 또는 승인된 설정을 사용할 수 없어요. 기존 CLI 진단 연결은 계속 사용할 수 있어요.";
   if (error.status === 409)
-    return "설정 세대·운영자 승인·실행 상태가 바뀌었어요. 현재 상태를 다시 읽고 승인 내용을 확인해 주세요.";
+    return "설정 세대/운영자 승인/실행 상태가 바뀌었어요. 현재 상태를 다시 읽고 승인 내용을 확인해 주세요.";
   return "응답 계약을 확인하지 못했어요. 실행이나 완료로 판단하지 않아요.";
 }

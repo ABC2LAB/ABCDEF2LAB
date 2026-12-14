@@ -43,11 +43,11 @@ import { reasonText, UrlHead, UrlNotices, UrlRefreshButton, useUrlHost } from ".
 
 /** 경로 규칙 묶음 전체 (group 이 돌려줄 수 있는 이름). 자산 탐색 묶음 카드 순서 (시안 GORD + 정적 자원). */
 export const GROUPS = [
-  "공개 페이지·API",
-  "상품·리뷰",
-  "계정·인증",
-  "장바구니·주문",
-  "결제·쿠폰",
+  "공개 페이지/API",
+  "상품/리뷰",
+  "계정/인증",
+  "장바구니/주문",
+  "결제/쿠폰",
   "관리자",
   "정적 자원",
 ] as const;
@@ -58,7 +58,7 @@ export const missingGroups = (endpoints: readonly WorkflowEndpoint[]) =>
 export function Soon({ why }: { why: string }) {
   return (
     <span className={cx(s.tag, s.out)} title={why}>
-      연결 전<span className={s["sr-only"]}>{` · ${why}`}</span>
+      연결 전<span className={s["sr-only"]}>{` / ${why}`}</span>
     </span>
   );
 }
@@ -77,12 +77,12 @@ function treeEmpty(filter: string, total: number): string {
 export function group(e: WorkflowEndpoint): string {
   // 관리자 · 결제를 먼저 본다: /admin/users 는 관리자, /checkout 은 주문보다 결제 (시안 묶음과 같게)
   if (/admin/i.test(e.path)) return "관리자";
-  if (/pay|checkout|coupon|wallet/i.test(e.path)) return "결제·쿠폰";
-  if (/user|account|auth|login/i.test(e.path)) return "계정·인증";
-  if (/cart|basket|order/i.test(e.path)) return "장바구니·주문";
-  if (/product|review/i.test(e.path)) return "상품·리뷰";
+  if (/pay|checkout|coupon|wallet/i.test(e.path)) return "결제/쿠폰";
+  if (/user|account|auth|login/i.test(e.path)) return "계정/인증";
+  if (/cart|basket|order/i.test(e.path)) return "장바구니/주문";
+  if (/product|review/i.test(e.path)) return "상품/리뷰";
   if (e.kind === "script") return "정적 자원";
-  return "공개 페이지·API";
+  return "공개 페이지/API";
 }
 /** 보이는 묶음을 정해진 순서로 (목록에 없는 이름은 뒤에). */
 function orderGroups(names: Iterable<string>, order: readonly string[]): string[] {
@@ -133,7 +133,7 @@ function crawlPill(flow: WorkflowSnapshot, verified: boolean): string {
   if (!verified) return "현재 상태 미확인";
   if (flow.paused) return "일시정지됨";
   if (flow.stage === "crawling") return "탐색 중";
-  if (flow.stage === "awaiting_selection") return "탐색 완료 · 확인 대기";
+  if (flow.stage === "awaiting_selection") return "탐색 완료 / 확인 대기";
   return flowStageText[flow.stage];
 }
 /**
@@ -163,7 +163,7 @@ export function crawlBar(flow: WorkflowSnapshot): {
       fill: 100,
       pct,
       tone: "ok",
-      text: `탐색 완료 · 방문 ${flow.counts.visited} / 페이지 상한 ${flow.limits.max_pages}`,
+      text: `탐색 완료 / 방문 ${flow.counts.visited} / 페이지 상한 ${flow.limits.max_pages}`,
     };
   const st = exploreState(flow);
   // 점검 진행 게이지의 '멈춤'과 같은 경우: 탐색이 중지 · 미실행이거나 점검이 멈춤 · 실패. 첫 탐색을 마쳤는지
@@ -180,10 +180,10 @@ export function crawlBar(flow: WorkflowSnapshot): {
       fill: 100,
       pct,
       tone: stopped ? "stop" : "ok",
-      text: `탐색 끝 · ${what} · 방문 ${flow.counts.visited} / 페이지 상한 ${flow.limits.max_pages}`,
+      text: `탐색 끝 / ${what} / 방문 ${flow.counts.visited} / 페이지 상한 ${flow.limits.max_pages}`,
     };
   }
-  return { fill: pct, pct, tone: "run", text: `${pct}% · 페이지 상한 대비 방문` };
+  return { fill: pct, pct, tone: "run", text: `${pct}% / 페이지 상한 대비 방문` };
 }
 /** 서버가 탐색을 끝까지 마쳤다고 했는가 (exploration_status COMPLETED). */
 function exploreCompleted(flow: WorkflowSnapshot): boolean {
@@ -242,14 +242,14 @@ export function exploreState(
  */
 const CRAWL_END_TEXT: Readonly<Record<keyof typeof EXPLORE_TEXT, string | null>> = {
   COMPLETED: "탐색을 마쳤습니다",
-  PARTIAL: "탐색을 마쳤습니다 · 일부 페이지는 탐색하지 못했습니다",
+  PARTIAL: "탐색을 마쳤습니다 / 일부 페이지는 탐색하지 못했습니다",
   STOPPED: "탐색이 중간에 멈췄습니다",
   NOT_RUN: "탐색을 하지 않았습니다",
   // 끝났는데 서버가 아직 탐색 중이라고 하면 상태 없음과 같이 본다
   RUNNING: null,
 };
 /** 서버가 탐색 상태를 주지 않았을 때 — 다 돌았다고 적지 않는다(#709 리뷰 '완료 확인 안 됨'). */
-const CRAWL_END_UNKNOWN = "탐색을 마쳤습니다 · 끝까지 봤는지는 확인되지 않았습니다";
+const CRAWL_END_UNKNOWN = "탐색을 마쳤습니다 / 끝까지 봤는지는 확인되지 않았습니다";
 function crawlEndText(explore: ReturnType<typeof exploreState>): string {
   const base = (explore && CRAWL_END_TEXT[explore.status]) ?? CRAWL_END_UNKNOWN;
   // 표에 있는 사유만(Object 기본 속성 이름 — constructor 등 — 은 사유가 아니다). 서버는 COMPLETED 에 completed 만 준다
@@ -269,7 +269,7 @@ function scopeTone(flow: WorkflowSnapshot, verified: boolean): string | undefine
 /** 범위 확인 화면 상태 알약 글. */
 function scopePill(flow: WorkflowSnapshot, verified: boolean): string {
   if (!verified) return "현재 상태 미확인";
-  return flow.stage === "awaiting_selection" ? "탐색 완료 · 확인 대기" : flowStageText[flow.stage];
+  return flow.stage === "awaiting_selection" ? "탐색 완료 / 확인 대기" : flowStageText[flow.stage];
 }
 
 /** 상태 코드 딱지 (2xx · 3xx · 4xx · 5xx). */
@@ -306,7 +306,7 @@ const EVENT_TEXT: Readonly<Record<string, readonly [string, "in" | "ex" | "out" 
   exploration_request_failed: ["요청 실패", "ex"],
   exploration_observed_skipped: ["형식 밖 경로라 목록에 안 올림", ""],
   // 관찰 하나만 건너뛰거나 시계 어긋남을 표시한 기록(diagnosisflow, 2026-12-08). 탐색은 계속된다
-  exploration_observed_time_ahead: ["관찰함 · 시계 어긋남", "in"],
+  exploration_observed_time_ahead: ["관찰함 / 시계 어긋남", "in"],
   exploration_observed_skipped_time_missing: ["시각 없는 기록이라 목록에 안 올림", ""],
   exploration_observed_skipped_not_forwarded: ["보내지 않은 요청이라 목록에 안 올림", ""],
   exploration_observed_skipped_shape_invalid: ["형식이 틀린 기록이라 목록에 안 올림", ""],
@@ -348,14 +348,14 @@ export function WorkflowNotice() {
       {flow?.failure ? (
         <div className={cx(s.note, s.warn)} role="alert">
           <Icon name="alert" />
-          <span>{`탐색 실패 · ${flow.failure}`}</span>
+          <span>{`탐색 실패 / ${flow.failure}`}</span>
         </div>
       ) : null}
       {flow?.counts.omitted ? (
         <p
           role="status"
           className={s.help}
-        >{`발견 목록 크기 상한(개수·화면 전달 크기)으로 ${flow.counts.omitted}건을 생략했습니다.`}</p>
+        >{`발견 목록 크기 상한(개수/화면 전달 크기)으로 ${flow.counts.omitted}건을 생략했습니다.`}</p>
       ) : null}
       {flow?.detail_truncated ? (
         <p role="status" className={s.help}>
@@ -367,11 +367,11 @@ export function WorkflowNotice() {
           {error}
         </p>
       ) : null}
-      {uncertain ? <p role="status">명령 결과 불명 · 조회로 확인하기 전에는 변경 명령을 보내지 않습니다.</p> : null}
+      {uncertain ? <p role="status">명령 결과 불명 / 조회로 확인하기 전에는 변경 명령을 보내지 않습니다.</p> : null}
       {uncertain && verified ? (
         <div>
           <button type="button" className={cx(s.btn, s.sm)} onClick={() => void retryWorkflowAction()}>
-            같은 명령 확인 · 재시도
+            같은 명령 확인 / 재시도
           </button>
         </div>
       ) : null}
@@ -545,7 +545,7 @@ function NoneCard({ title, text }: { title: string; text: ReactNode }) {
 const TAB_STEP: Readonly<Record<string, number>> = { ArrowRight: 1, ArrowLeft: -1 };
 const EP_TABS = [
   ["info", "기본 정보"],
-  ["http", "요청·응답"],
+  ["http", "요청/응답"],
 ] as const;
 
 /**
@@ -573,7 +573,7 @@ function EndpointDetail({
     <>
       <div className={s["vi-head"]}>
         <div>
-          <div className={s.eyebrow}>{`발견한 API · ${group(e)}`}</div>
+          <div className={s.eyebrow}>{`발견한 API / ${group(e)}`}</div>
           <h2>
             <span className={cx(s.m, s[e.method])}>{e.method}</span>{" "}
             <span className={s.p}>
@@ -652,7 +652,7 @@ function EndpointDetail({
                 </>,
               ],
               // 묶음은 AI 추정이 아니라 경로 규칙으로 나눈 것이라 그렇게 적는다
-              ["묶음", `${group(e)} · 경로 규칙`],
+              ["묶음", `${group(e)} / 경로 규칙`],
             ]}
           />
         </div>
@@ -710,17 +710,17 @@ export function CrawlMeters({
             "cFound",
             "발견한 API",
             flow.counts.found,
-            `조회 ${count("get")} · 데이터 변경 ${count("ap")} · 제외 ${count("ex")}`,
+            `조회 ${count("get")} / 데이터 변경 ${count("ap")} / 제외 ${count("ex")}`,
           ],
           [
             "cSent",
             "보낸 요청",
             // 대상에 나간 요청 총계(탐색 경계 + E② 모델 · 로그인 · 확정), 마우스 올리면 내역(사용자 11/25)
             <SentRequestsValue key="sent" flow={e2} failed={e2Failed} />,
-            `${readOnly ? "조회만" : "심화 점검 포함"}${flow.counts.unknown ? ` · 결과 불명 ${flow.counts.unknown}` : ""}`,
+            `${readOnly ? "조회만" : "심화 점검 포함"}${flow.counts.unknown ? ` / 결과 불명 ${flow.counts.unknown}` : ""}`,
           ],
           // 서버 counts.blocked 는 경로 수가 아니라 전송 통제가 거부 · 미지원으로 막은 요청 수
-          ["cSkip", "막은 요청", flow.counts.blocked, "범위 밖 · 안전 규칙"],
+          ["cSkip", "막은 요청", flow.counts.blocked, "범위 밖 / 안전 규칙"],
         ] as const
       ).map(([id, label, value, sub]) => (
         <div className={s.cell} key={id}>
@@ -761,10 +761,10 @@ function StoredFields({ title, head, body }: { title: string; head: E2Field; bod
         <Icon name="lock" />
         <span>
           {head.code === body.code
-            ? `헤더 · 본문 ${fieldText(head)}`
-            : `헤더 ${fieldText(head)} · 본문 ${fieldText(body)}`}
+            ? `헤더 / 본문 ${fieldText(head)}`
+            : `헤더 ${fieldText(head)} / 본문 ${fieldText(body)}`}
           <span className={s["cb-why"]}>
-            {why} <span className={s.mono}>{codes.join(" · ")}</span>
+            {why} <span className={s.mono}>{codes.join(" / ")}</span>
           </span>
         </span>
       </div>
@@ -780,7 +780,7 @@ function sentText(d: { forward_attempted: boolean; request_written: boolean }): 
 /** 응답 칸: 받음 · 다 받음 · 잘림 */
 function receivedText(d: { response_received: boolean; response_complete: boolean; response_truncated: boolean }) {
   if (!d.response_received) return "받지 못함";
-  return `${d.response_complete ? "다 받음" : "일부만 받음"}${d.response_truncated ? " · 잘림" : ""}`;
+  return `${d.response_complete ? "다 받음" : "일부만 받음"}${d.response_truncated ? " / 잘림" : ""}`;
 }
 
 const DETAIL_MISS_TEXT: Readonly<Record<Exclude<E2DetailRead, { ok: true }>["why"], string>> = {
@@ -865,7 +865,7 @@ export function RequestSendResult({ task, callRef, attemptId }: { task: string; 
               ),
             ],
             ["요청 종류", requestKindText(d.kind)],
-            ["기록", `${hms(d.at)} · 전송 기록 #${d.index}`],
+            ["기록", `${hms(d.at)} / 전송 기록 #${d.index}`],
           ]}
         />
       </Isec>
@@ -892,7 +892,7 @@ function DetailFrame({
   children: ReactNode;
 }) {
   return (
-    <section aria-label={`${method ?? ""} ${path ?? ""} 요청 · 응답`}>
+    <section aria-label={`${method ?? ""} ${path ?? ""} 요청 / 응답`}>
       <div className={s["vi-head"]}>
         <div>
           <div className={s.eyebrow}>{eyebrow}</div>
@@ -942,12 +942,12 @@ function LogDetail({
   else
     send = (
       <div className={s.expanel}>
-        <NoneCard title="요청 · 응답" text="탐색 단계 요청이에요 — 탐색 경계를 지났고 요청 원문 기록은 없어요." />
+        <NoneCard title="요청 / 응답" text="탐색 단계 요청이에요 — 탐색 경계를 지났고 요청 원문 기록은 없어요." />
       </div>
     );
   return (
     <DetailFrame
-      eyebrow={`탐색 기록 · ${hms(event.at)}`}
+      eyebrow={`탐색 기록 / ${hms(event.at)}`}
       method={event.method}
       path={event.path}
       rows={[
@@ -980,7 +980,7 @@ function LogDetail({
 function RequestRowDetail({ row, task }: { row: E2RequestRow; task: string }) {
   return (
     <DetailFrame
-      eyebrow={`진단 요청 · ${hms(row.at)}`}
+      eyebrow={`진단 요청 / ${hms(row.at)}`}
       method={row.method}
       path={row.path}
       // 응답 · 요청 종류 · 경로 표시는 아래 전송 결과가 같은 값을 보여 위 칸은 두지 않는다(두 번 보이지 않게)
@@ -1198,7 +1198,7 @@ function EndpointCards({
           </section>
         );
       })}
-      {missing.length ? <p className={s["gc-empty"]}>{`아직 찾지 못한 묶음 · ${missing.join(", ")}`}</p> : null}
+      {missing.length ? <p className={s["gc-empty"]}>{`아직 찾지 못한 묶음 / ${missing.join(", ")}`}</p> : null}
     </div>
   );
 }
@@ -1409,7 +1409,7 @@ export function WorkflowCrawlLive() {
   else if (flow && ended)
     nowLine =
       flow.stage === "diagnosing"
-        ? `${crawlEndText(explore)} · 지금은 심화 진단 중 (아래 기록에 심화 진단 요청이 이어서 쌓입니다)`
+        ? `${crawlEndText(explore)} / 지금은 심화 진단 중 (아래 기록에 심화 진단 요청이 이어서 쌓입니다)`
         : crawlEndText(explore);
   return (
     <>
@@ -1630,7 +1630,7 @@ export function WorkflowCrawlLive() {
                 </div>
                 <CloseInspButton label="기록 상세" />
               </div>
-              <p className={s.empty}>탐색 기록을 누르면 그 기록의 결과와 요청 · 응답이 여기에 나옵니다.</p>
+              <p className={s.empty}>탐색 기록을 누르면 그 기록의 결과와 요청 / 응답이 여기에 나옵니다.</p>
             </>
           )}
         </aside>
@@ -1737,7 +1737,7 @@ function ScopeSelection({ flow, head }: { flow: WorkflowSnapshot; head: (start: 
   /** 경로 딱지 (시안 scopeTag): 빠진 경로는 제외, 넣은 경로는 자동 포함 · 포함 · 보낼 때 승인. */
   const tag = (e: WorkflowEndpoint) => {
     if (!eligible(e) || !isOn(e)) return <span className={cx(s.tag, s.ex)}>제외</span>;
-    if (e.change === "possible") return <span className={cx(s.tag, s.ap)}>포함 · 보낼 때 승인</span>;
+    if (e.change === "possible") return <span className={cx(s.tag, s.ap)}>포함 / 보낼 때 승인</span>;
     return <span className={cx(s.tag, s.in)}>자동 포함</span>;
   };
   return (
@@ -1909,11 +1909,11 @@ export function WorkflowReport() {
   return (
     <section className={s.sec} aria-labelledby="rWorkflowH">
       <div className={s.sh}>
-        <h2 id="rWorkflowH">탐색 · 선택 범위</h2>
+        <h2 id="rWorkflowH">탐색 / 선택 범위</h2>
         {/* 탐색 수(발견한 API · 방문)는 보고서 머리 줄이 길어 여기 옆 글로(사용자 11/19) */}
         <span
           className={s.aside}
-        >{`${flow.mode === "ai_auto_v1" ? "AI 자동" : "사용자 승인"} · ${flowStageText[flow.stage]} · 발견한 API ${flow.counts.found} · 방문 ${flow.counts.visited} · 고른 경로 ${picked.length}`}</span>
+        >{`${flow.mode === "ai_auto_v1" ? "AI 자동 승인" : "사용자 승인"} / ${flowStageText[flow.stage]} / 발견한 API ${flow.counts.found} / 방문 ${flow.counts.visited} / 고른 경로 ${picked.length}`}</span>
       </div>
       <div className={s.list} id="rWorkflowList">
         {shown.map((e) => (

@@ -33,7 +33,7 @@ export async function verifyDiagnosisTask(task: string, server: DiagnosisServer)
   if (!validTaskID(task)) throw new ApiError(400, "CLI가 출력한 실제 양수 task ID를 입력해 주세요.");
   if (server === "run") {
     const state = await readRequestApprovalState(task);
-    if (!state.run?.run_ref) throw new ApiError(422, "실제 task·run 연결을 확인할 수 없어요.");
+    if (!state.run?.run_ref) throw new ApiError(422, "실제 task/run 연결을 확인할 수 없어요.");
     return;
   }
   try {

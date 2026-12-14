@@ -112,7 +112,7 @@ const ID_SOURCE_LABEL: Record<IdSource, string> = { path: "응답 경로", field
 const ID_SOURCE_HELP: Record<IdSource, string> = {
   path: "서버가 ID를 정하는 API — 생성 응답 JSON 경로(예: id, data.id).",
   field:
-    "클라이언트가 ID를 정하는 API — 확정 단계가 새 난수 ID를 이 본문 칸과 조회 경로의 {id}에 넣습니다. json은 점 경로, form은 점 없는 키. 본문 틀에는 이 칸을 넣지 않습니다. ID는 비밀이 아니라 결과 · 쓰기 기록에 남습니다.",
+    "클라이언트가 ID를 정하는 API — 확정 단계가 새 난수 ID를 이 본문 칸과 조회 경로의 {id}에 넣습니다. json은 점 경로, form은 점 없는 키. 본문 틀에는 이 칸을 넣지 않습니다. ID는 비밀이 아니라 결과 / 쓰기 기록에 남습니다.",
 };
 function idSourceOf(c: TypeDraft["create"], picked: IdSource): IdSource {
   if (c.idField !== "") return "field";
@@ -129,7 +129,7 @@ const ID_PLACE_LABEL: Record<IdPlace, string> = { path: "경로 조각 {id}", qu
 const ID_PLACE_HELP: Record<IdPlace, string> = {
   path: "조회 경로 틀에 {id} 조각을 정확히 하나 둡니다(예: /api/things/{id}).",
   query:
-    "{id} 없는 고정 경로에 쿼리 키 하나로 ID를 보냅니다. 조회는 <경로>?<키>=<ID> 한 모양으로만 보냅니다(예: /api/things · report_id). 키는 영문 · 숫자 · _ . - 64자 이하.",
+    "{id} 없는 고정 경로에 쿼리 키 하나로 ID를 보냅니다. 조회는 <경로>?<키>=<ID> 한 모양으로만 보냅니다(예: /api/things / report_id). 키는 영문 / 숫자 / _ . - 64자 이하.",
 };
 
 /** 자원 종류 하나의 입력. */
@@ -268,7 +268,7 @@ function TypeEditor({
           <Field
             label="본문 틀"
             issues={f("create.bodyTemplate")}
-            help="표식 칸 · 요청 본문 ID 칸은 비워 두세요(프로그램이 넣습니다). 비밀번호 · 토큰 · 쿠키 · 세션 값은 넣지 않습니다."
+            help="표식 칸 / 요청 본문 ID 칸은 비워 두세요(프로그램이 넣습니다). 비밀번호 / 토큰 / 쿠키 / 세션 값은 넣지 않습니다."
           >
             <textarea
               className={cx(s.inp, s.mono)}
@@ -383,7 +383,7 @@ function TypeEditor({
             />
           </Field>
           <Field
-            label="배열 위치 · 원소 ID 칸 (선택)"
+            label="배열 위치 / 원소 ID 칸 (선택)"
             issues={[...f("read.itemPath"), ...f("read.itemIdField")]}
             help="응답이 목록이면 그 배열 위치와 각 원소의 ID 칸을 적어요. 요청 ID와 같은 원소가 정확히 하나일 때만 그 원소로 비교해요."
           >
@@ -405,7 +405,7 @@ function TypeEditor({
             </div>
           </Field>
           <Field
-            label="상태 칸 · 정상 값 (선택)"
+            label="상태 칸 / 정상 값 (선택)"
             issues={f("read.statusPath")}
             help="둘 다 비우면 정상 응답은 전송 통제의 HTTP 상태 판정을 따릅니다. 확정은 어느 쪽이든 표식 일치가 필요합니다."
           >
@@ -448,15 +448,15 @@ function StoredSummary({ d }: { d: StoredDeclaration }) {
   return (
     <>
       <p className={s.help}>
-        선언자 <span className={s.mono}>{d.declaredBy}</span> · 선언 시각 <span className={s.mono}>{d.declaredAt}</span>{" "}
-        · 대상 승인 판 <span className={s.mono}>{d.targetApprovalRevision}</span> · 자원 종류 {d.types.length}개(시험
+        선언자 <span className={s.mono}>{d.declaredBy}</span> / 선언 시각 <span className={s.mono}>{d.declaredAt}</span>{" "}
+        / 대상 승인 판 <span className={s.mono}>{d.targetApprovalRevision}</span> / 자원 종류 {d.types.length}개(시험
         대상 {d.types.filter((t) => confirmable(t) || readComparable(t)).length}개)
       </p>
       <p className={s.help}>
         {d.roles ? (
           <>
-            소유 · 생성 계정 <span className={s.mono}>{d.roles.ownerAccountLabel}</span> · 교차 조회 계정{" "}
-            <span className={s.mono}>{d.roles.crossAccountLabel}</span> ·{" "}
+            소유 / 생성 계정 <span className={s.mono}>{d.roles.ownerAccountLabel}</span> / 교차 조회 계정{" "}
+            <span className={s.mono}>{d.roles.crossAccountLabel}</span> /{" "}
           </>
         ) : null}
         {ROLE_READINESS_TEXT[roleReadiness(d.roles)]}
@@ -489,13 +489,13 @@ function RolesEditor({
         단계가 돕니다. 관리자처럼 남의 객체를 정상 권한으로 읽는 계정을 B로 두면 결함이 없어도 확정이 날 수 있습니다.
       </p>
       <Field
-        label="소유 · 생성 계정 (A)"
+        label="소유 / 생성 계정 (A)"
         issues={at(issues, "ownerAccountLabel")}
         help="등록된 시험 계정 이름(예: tester-a)"
       >
         <input
           className={cx(s.inp, s.mono, s["w-sel"])}
-          aria-label="소유 · 생성 계정"
+          aria-label="소유 / 생성 계정"
           value={r.ownerAccountLabel}
           onChange={(e) => onChange({ ...r, ownerAccountLabel: e.target.value })}
         />
@@ -717,7 +717,7 @@ export function PolicyDeclarationLive() {
           <div className={s.note} role="note">
             <Icon name="info" />
             <span>
-              대상의 자원 종류마다 누가 읽어도 되는지(공유 · 소유자 전용)와 시험 객체를 만들고 읽는 요청 모양을
+              대상의 자원 종류마다 누가 읽어도 되는지(공유 / 소유자 전용)와 시험 객체를 만들고 읽는 요청 모양을
               선언합니다. 확정 단계는 점검 시작 때 이 선언을 고정해 읽고, 프로그램이 소유자 전용 종류마다 시험 객체를
               만듭니다. 대상을 다시 승인하면 선언은 무효가 됩니다. 자격 값은 넣지 않습니다.
             </span>
@@ -728,7 +728,7 @@ export function PolicyDeclarationLive() {
             {targets === "failed" ? <p className={s.empty}>대상 목록을 불러오지 못했습니다.</p> : null}
             {targets === null ? <p className={s.empty}>대상 목록 불러오는 중…</p> : null}
             {Array.isArray(targets) && targets.length === 0 ? (
-              <p className={s.empty}>승인된 대상이 없습니다. 대상을 먼저 등록 · 승인하세요.</p>
+              <p className={s.empty}>승인된 대상이 없습니다. 대상을 먼저 등록 / 승인하세요.</p>
             ) : null}
             {Array.isArray(targets) && targets.length > 0 ? (
               <select
@@ -747,17 +747,17 @@ export function PolicyDeclarationLive() {
             ) : null}
             {target?.scopeKnown ? (
               <p className={s.help}>
-                승인 경로 <span className={s.mono}>{target.pathPrefixes.join(", ") || "—"}</span> · 승인 메서드{" "}
-                <span className={s.mono}>{target.methods.join("/") || "—"}</span> · 승인 판{" "}
+                승인 경로 <span className={s.mono}>{target.pathPrefixes.join(", ") || "—"}</span> / 승인 메서드{" "}
+                <span className={s.mono}>{target.methods.join("/") || "—"}</span> / 승인 판{" "}
                 <span className={s.mono}>{target.revision}</span>
               </p>
             ) : null}
             {target && !target.scopeKnown ? (
               <p className={s.help}>
                 {scopeNow === "failed"
-                  ? "승인 경로·메서드를 읽지 못했습니다 — 승인 범위 경고를 계산하지 않습니다."
-                  : "승인 경로·메서드를 읽는 중…"}{" "}
-                · 승인 판 <span className={s.mono}>{target.revision}</span>
+                  ? "승인 경로/메서드를 읽지 못했습니다 — 승인 범위 경고를 계산하지 않습니다."
+                  : "승인 경로/메서드를 읽는 중…"}{" "}
+                / 승인 판 <span className={s.mono}>{target.revision}</span>
               </p>
             ) : null}
           </section>

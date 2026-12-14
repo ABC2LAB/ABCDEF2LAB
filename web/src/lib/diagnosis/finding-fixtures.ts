@@ -38,7 +38,7 @@ export const findingConfirmed: FindingRecord = {
       label: "계정 B",
       roleNote: "무관한 사용자",
       resourceRef: "basket:a-owned-0001",
-      observation: "A의 비자명 표식이 응답 필드에 그대로 나옴(반사·템플릿 배제됨)",
+      observation: "A의 비자명 표식이 응답 필드에 그대로 나옴(반사/템플릿 배제됨)",
       row: "vuln",
     },
     {
@@ -69,7 +69,7 @@ export const findingHeld: FindingRecord = {
   title: "상태 변경 요청이 막히는지 미확인",
   severity: "medium",
   axis: "horizontal",
-  vulnClass: "비즈니스 로직 · 상태 변경",
+  vulnClass: "비즈니스 로직 / 상태 변경",
   resourceRef: "checkout:a-session-0001",
   oracleValue: "undecidable",
   vulnVerdict: "undecidable",

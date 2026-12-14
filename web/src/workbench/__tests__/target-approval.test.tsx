@@ -81,7 +81,7 @@ it("https 승인 대상에는 평문 고지가 없고, http 등록 칸에는 있
 it.each([404, 501])("API %s는 패널을 숨긴다", async (status) => {
   vi.mocked(apiFetch).mockRejectedValue(new ApiError(status, "unsupported"));
   render(<TargetApprovalPanel requestLimit={4} url={url} disabled={false} />);
-  await waitFor(() => expect(screen.queryByText("대상 권한 · 운영자 승인")).toBeNull());
+  await waitFor(() => expect(screen.queryByText("대상 권한 / 운영자 승인")).toBeNull());
   expect(apiFetch).toHaveBeenCalledTimes(1);
 });
 it("등록 화면에 GET/HEAD · query 무해성을 서버가 검증하지 않는다는 고지가 보인다", async () => {
@@ -92,7 +92,9 @@ it("등록 화면에 GET/HEAD · query 무해성을 서버가 검증하지 않�
   // 진술 체크 한 줄은 늘 보이고, 무해성 미검증 고지 등 원래 고지 문장은 (?) 메모를 열면 보인다(사용자 11/18 · 11/24)
   const note = document.getElementById("targetHarmlessNote") as HTMLElement;
   expect(note).toHaveTextContent(TARGET_READONLY_STATEMENT);
-  expect(note).not.toHaveTextContent("서버는 GET · HEAD · query 의 무해성을 검증하지 않음");
+  // [URL 인증] 상자라 진술도 '인증 경로'(사용자 12/14)
+  expect(note).toHaveTextContent("인증 경로는 조회(GET / HEAD)해도 데이터가 바뀌지 않습니다");
+  expect(note).not.toHaveTextContent("서버는 GET / HEAD / query 의 무해성을 검증하지 않음");
   expect(screen.getByText(/서버는 GET\/HEAD 의 무해성을 검증하지 않습니다/)).not.toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "읽기 승인 설명 보기" }));
   expect(screen.getByText(/서버는 GET\/HEAD 의 무해성을 검증하지 않습니다/)).toBeVisible();
@@ -139,7 +141,9 @@ it("경로 · 점검 근거 글 · 유효 시간 칸 없이, 주소의 경로를
   expect(screen.queryByLabelText("점검할 경로 (조회만)")).toBeNull();
   expect(screen.queryByLabelText("점검 근거")).toBeNull();
   // 승인될 경로는 주소에서 읽어 보인다 — 좁히려면 주소를 그 경로까지 넣는다
-  expect(document.getElementById("targetScopeLine")).toHaveTextContent("승인 경로 /users/v1 아래");
+  expect(document.getElementById("targetScopeLine")).toHaveTextContent(
+    "인증 경로 owned.example.test/users/v1 아래 전체",
+  );
   fireEvent.click(attest());
   fireEvent.click(screen.getByRole("button", { name: "대상 등록" }));
   await screen.findByRole("button", { name: "TXT 레코드 확인" });
@@ -241,17 +245,20 @@ it("새 origin에는 이전 대상의 쓰기 동의가 넘어가지 않는다", 
   expect(note).not.toBeVisible();
   // 쓰기 동의는 AI 자동 모드가 건마다 묻지 않고 보낸다는 뜻까지 담는다(C21, #525 이경준 리뷰). 이 체크가 실제로 허락하는
   // 핵심이라 (?)를 열지 않아도 보이는 한 줄에 둔다(#1314 민준 리뷰 P2) — 숨은 메모가 아니라 한 줄에서 나온 이름이어야 한다
-  expect(write()).toHaveAccessibleName(/AI 자동 모드는 건마다 묻지 않고 보냅니다/);
-  expect(note).not.toHaveTextContent(/AI 자동 모드/);
+  expect(write()).toHaveAccessibleName(/AI 자동 승인은 건마다 묻지 않고 보냅니다/);
+  expect(note).not.toHaveTextContent(/AI 자동 승인/);
   fireEvent.click(within(label).getByRole("button", { name: "쓰기 승인 설명 보기" }));
   expect(note).toBeVisible();
-  expect(note).toHaveTextContent("사용자 승인 모드는 요청마다 전송 전에 확인합니다");
+  expect(note).toHaveTextContent("사용자 승인은 요청마다 전송 전에 확인합니다");
   // 실제 집행대로 적는다: DELETE만 보내지 않고, 초기화·결제 같은 경로는 운영자가 제외 경로에 넣어야 막힌다(2026-11-21,
   // 서버 동의 판 auto_without_confirmation_v2). 이전 문구 "삭제·초기화·결제는 제외"는 지키지 못하는 약속이었다.
   expect(note).toHaveTextContent(/DELETE 요청은 보내지 않습니다/);
   expect(note).toHaveTextContent(/제외 경로에\s*넣어야 막힙니다/);
-  expect(label).not.toHaveTextContent(/삭제·초기화·결제는 제외/);
+  expect(label).not.toHaveTextContent(/삭제\/초기화\/결제는 제외/);
   expect(note).toHaveTextContent("어떤 쓰기 요청이 나갈지 미리 모두 알 수 없고 대상 데이터나 상태가 바뀔 수 있습니다");
+  // 동의 체크 두 줄은 한 묶음에 붙어 있다(사용자 12/14)
+  expect(label.parentElement).toBe(attest().closest("label")?.parentElement);
+  expect(label.parentElement).not.toBe(document.getElementById("targetRegister"));
   fireEvent.click(write());
   expect(write()).toBeChecked();
   view.rerender(
@@ -273,7 +280,9 @@ it("시안 v91 모양: 소유 확인 필요 딱지 · 등록 칸은 접혀 있�
   render(<TargetApprovalPanel requestLimit={4} url={url} disabled={false} />);
   await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(1));
   expect(screen.getByText("소유 확인 필요")).toBeVisible();
-  expect(screen.getByText(/아직 승인되지 않은 대상입니다/)).toHaveTextContent("owned.example.test");
+  // 머리는 제목 한 줄 + 설명 한 줄(사용자 12/14) — 주소는 바로 위 주소 칸에 있어 다시 적지 않는다
+  expect(screen.getByText("아직 승인되지 않은 대상입니다")).toBeVisible();
+  expect(screen.getByText(/대상을 등록하면 도메인 DNS에 추가할 TXT 레코드가 나옵니다/)).toBeVisible();
   // 접혀 있을 때는 입력칸이 없다 (시안처럼 한 줄 + 버튼)
   expect(screen.queryByRole("checkbox", { name: /점검 권한이 있고/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "대상 등록하기" }));
@@ -333,7 +342,7 @@ it("설치 상한으로 등록하고 등록·승인 화면에 회차당 요청 �
   cleanup();
   vi.mocked(apiFetch).mockResolvedValueOnce({ target: { ...approved, requests: 400 } });
   render(<TargetApprovalPanel url={url} disabled={false} requestLimit={400} />);
-  await screen.findByText(/회차당 요청 상한 400 · 만료/);
+  await screen.findByText(/회차당 요청 상한 400 \/ 만료/);
 });
 
 // 새 점검 주소 옆 인증 칸(사용자 11/24): 상자는 머리 딱지 · 접힌 상자 없이 열리고, 상태는 onStatus 로 부모에 알린다
@@ -382,8 +391,9 @@ describe("주소 옆 인증 칸 모드(openSignal · onStatus)", () => {
     vi.mocked(apiFetch).mockRejectedValueOnce(new Error("network"));
     render(<TargetApprovalPanel requestLimit={4} url={url} disabled={false} openSignal={0} onStatus={onStatus} />);
     await waitFor(() => expect(onStatus).toHaveBeenLastCalledWith("uncertain"));
-    // 접혀 있어도 다시 조회는 보인다
+    // 접혀 있어도 다시 조회는 보인다(상자 머리가 없으니 실패 글도 같이)
     expect(screen.getByRole("button", { name: "대상 승인 다시 조회" })).toBeInTheDocument();
+    expect(screen.getByText(/대상 승인을 확인하지 못했습니다/)).toBeInTheDocument();
     cleanup();
     vi.mocked(apiFetch).mockReset();
     vi.mocked(apiFetch).mockRejectedValueOnce(new ApiError(404, "unsupported"));
@@ -407,8 +417,17 @@ describe("주소 옆 인증 칸 모드(openSignal · onStatus)", () => {
     expect(await screen.findByRole("checkbox", { name: /점검 권한이 있고/ })).toBeDisabled();
     await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(2));
     expect(screen.getByRole("button", { name: "대상 등록" })).toBeDisabled();
-    expect(screen.getByText(/승인 상태를 확인하지 못했습니다/)).toBeInTheDocument();
+    // [URL 인증]에서 여는 상자라 '인증 상태'(사용자 12/14)
+    expect(screen.getByText("인증 상태를 확인하지 못했습니다")).toBeInTheDocument();
+    expect(screen.queryByText(/승인 상태를 확인하지 못했습니다/)).toBeNull();
     expect(screen.queryByText(/아직 승인되지 않은 대상입니다/)).toBeNull();
+    // 제목 밑 설명 줄은 없다(사용자 12/14)
+    expect(screen.queryByText(/다시 조회해 확인되면/)).toBeNull();
+    // 펼친 상자에선 머리와 같은 뜻의 실패 글을 밑에 또 적지 않고, 다시 조회는 등록 버튼 옆에 둔다(사용자 12/14)
+    expect(screen.queryByText(/대상 승인을 확인하지 못했습니다/)).toBeNull();
+    expect(screen.getByRole("button", { name: "대상 승인 다시 조회" }).parentElement).toBe(
+      screen.getByRole("button", { name: "대상 등록" }).parentElement,
+    );
     // 다시 물어 답을 받으면 등록할 수 있다
     vi.mocked(apiFetch).mockResolvedValueOnce({});
     fireEvent.click(screen.getByRole("button", { name: "대상 승인 다시 조회" }));

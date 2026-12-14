@@ -264,7 +264,7 @@ function SessionLog({ sess, freshFrom, live }: { sess: ActivitySession; freshFro
         <span>
           {[sess.intent ? `의도 #${sess.intent}` : null, sess.who, stateText(sess.state, live) || null]
             .filter(Boolean)
-            .join(" · ")}
+            .join(" / ")}
         </span>
       </div>
       <ul

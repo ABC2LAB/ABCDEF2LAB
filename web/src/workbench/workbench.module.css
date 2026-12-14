@@ -1607,7 +1607,7 @@ a.ph:hover {
 }
 /* 상태 낱말 사이 구분(붙어서 '승인 범위 확인승인 재확인 전'처럼 보였다, 사용자 11/23) */
 .r-s > span + span::before {
-  content: " · ";
+  content: " / ";
 }
 .r-side {
   display: flex;
@@ -3127,23 +3127,74 @@ select.inp {
 .tgt.field {
   gap: 6px;
 }
+/* 소유 확인 상자(사용자 12/14 '보기 쉽게'): 누런 바탕 대신 보통 칸 모양 — 머리 아이콘만 경고색, 제목 한 줄 + 흐린 설명 한 줄,
+   승인 경로 · 상한은 옅은 바탕 줄, 체크 줄 사이 간격, 버튼은 오른쪽 끝 */
 .verify {
-  border: 1px solid var(--warn-line);
-  background: var(--warn-bg);
-  border-radius: 6px;
-  padding: 12px 14px;
+  border: 1px solid var(--rule-2);
+  background: var(--bg);
+  border-radius: 8px;
+  padding: 14px 16px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 .verify .vt {
   display: flex;
-  gap: 8px;
+  gap: 10px;
   align-items: flex-start;
-  font-size: 13px;
 }
 .verify .vt .ic {
+  flex: none;
   color: var(--warn);
+  margin-top: 2px;
+}
+.vt-txt {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.vt-txt b {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.vt-txt span {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink-3);
+}
+.verify .fsec-b {
+  gap: 10px;
+}
+.v-kv {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--well);
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+.v-kv > span:first-child {
+  color: var(--ink-3);
+}
+.v-kv code {
+  background: none;
+  border: 0;
+  padding: 0;
+  font-size: 12.5px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.v-checks {
+  display: grid;
+  gap: 4px;
+}
+.v-foot {
+  justify-content: flex-end;
   margin-top: 2px;
 }
 .rec {

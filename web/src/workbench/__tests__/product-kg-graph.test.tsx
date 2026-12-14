@@ -146,7 +146,7 @@ describe("productKgGraph — 투영", () => {
     const g = productKgGraph(parse(cases.hidden));
     expect(g.edges[0].label).toBe("소유 계정(선언)");
     expect(g.edges[1].label).toBe(PRODUCT_MAP_ERROR_TEXT.record_hidden);
-    expect(g.edges[3].label).toMatch(/^판정 불가 · 판정 \d+$/);
+    expect(g.edges[3].label).toMatch(/^판정 불가 \/ 판정 \d+$/);
     expect(g.edges[5].label).toBe("공유 선언");
     expect(g.edges.map((e) => e.label).join(" ")).not.toMatch(/성공|정상|통과|미검사/);
     expect(productKgGraph(parse(withRecordInvalid())).edges[1].label).toBe(PRODUCT_MAP_ERROR_TEXT.record_invalid);
@@ -248,7 +248,7 @@ describe("배치 — 간선 글이 겹치지 않고 글자가 줄지 않음(#893
     ["golden completed(종류 3)", parse(cases.completed)],
     ["상한(종류 16)", wideMap(16)],
   ] as const) {
-    it(`${name}: 글끼리 · 글과 계정 상자가 겹치지 않고, 글은 그 간선의 자원 종류 상자 안(이름 줄 아래)에 있다`, () => {
+    it(`${name}: 글끼리 / 글과 계정 상자가 겹치지 않고, 글은 그 간선의 자원 종류 상자 안(이름 줄 아래)에 있다`, () => {
       const layout = productKgLayout(productKgGraph(map));
       expect(layout.width).toBeLessThanOrEqual(GRAPH_SLOT_AT_1280);
       const boxes = layout.edges.map((l) => labelBox(l.text, l.lx, l.ly));
@@ -278,7 +278,7 @@ describe("배치 — 간선 글이 겹치지 않고 글자가 줄지 않음(#893
         // 간선은 자기 글 줄 높이에서 상자 왼쪽에 닿는다
         expect(l.x2).toBe(box.x);
         expect(Math.abs(l.y2 - (b.y0 + b.y1) / 2) <= PRODUCT_KG_LABEL_FONT, l.text).toBe(true);
-        expect(l.text.startsWith(l.edge.cell.role === "owner" ? "A · " : "B · "), l.text).toBe(true);
+        expect(l.text.startsWith(l.edge.cell.role === "owner" ? "A / " : "B / "), l.text).toBe(true);
       }
     });
   }

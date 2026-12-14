@@ -826,7 +826,7 @@ describe("조회 쿼리 ID id_query", () => {
     // 화면에서 ID 위치를 '쿼리 칸'으로 고르면 빈 키 칸이 생긴다 — 쿼리 칸 조회로 보고 키를 요구한다(경로 {id} 선언으로 새지 않게)
     ["쿼리 칸인데 키 빈 값", { pathTemplate: "/api/note_report", idQuery: "" }, ["types.0.read.idQuery"]],
     [
-      "쿼리 칸인데 키 빈 값 · {id} 경로",
+      "쿼리 칸인데 키 빈 값 / {id} 경로",
       { pathTemplate: "/api/notes/{id}", idQuery: "" },
       ["types.0.read.idQuery", "types.0.read.pathTemplate"],
     ],

@@ -142,25 +142,25 @@ describe("VerdictDetailCard", () => {
     );
     expect(card).toHaveTextContent("확정");
     expect(card).toHaveTextContent("document");
-    expect(card).toHaveTextContent("검사: 정책 예 · 신원 예 · 데이터 예 · 근거 호출 1건");
+    expect(card).toHaveTextContent("검사: 정책 예 / 신원 예 / 데이터 예 / 근거 호출 1건");
     expect(card).toHaveTextContent("판정 사유 정책상 교차 계정 접근 금지");
     expect(within(card).getByTitle("policy_deny_resolved")).toBeInTheDocument();
     expect(card).toHaveTextContent("봉인 확인됨");
-    expect(card).toHaveTextContent("확정 판정 · 검토 대상 취약점");
+    expect(card).toHaveTextContent("확정 판정 / 검토 대상 취약점");
   });
 
   it("봉인 미확인이면 값은 두고 사유 라벨을 붙인다", async () => {
     show(cases.seal_not_recorded);
     const card = await screen.findByRole("region", { name: "확정 단계 판정" });
     expect(card).toHaveTextContent("document");
-    expect(card).toHaveTextContent("봉인 미확인 · 봉인 확인 기록 없음 · 판정 값은 저장된 그대로");
+    expect(card).toHaveTextContent("봉인 미확인 / 봉인 확인 기록 없음 / 판정 값은 저장된 그대로");
   });
 
   it("봉인 포함 실패면 값을 숨긴다", async () => {
     show(cases.inclusion_failed);
     const card = await screen.findByRole("region", { name: "확정 단계 판정" });
     expect(card).toHaveTextContent("값 숨김");
-    expect(card).toHaveTextContent("봉인 포함 실패 · 값 숨김");
+    expect(card).toHaveTextContent("봉인 포함 실패 / 값 숨김");
     expect(card).not.toHaveTextContent("document");
     // 판정 값 딱지(확정)도 없다
     expect(within(card).queryByText("확정")).toBeNull();
@@ -172,9 +172,9 @@ describe("VerdictDetailCard", () => {
     expect(card).toHaveTextContent("판단 불가");
     expect(card).toHaveTextContent("판정 사유 계정 신원을 확인하지 못함");
     expect(card).toHaveTextContent("세부 사유 계정 신원 확인 실패");
-    expect(card).toHaveTextContent("확정에 모자란 검사: 신원 검사 · 데이터 검사");
+    expect(card).toHaveTextContent("확정에 모자란 검사: 신원 검사 / 데이터 검사");
     expect(card).not.toHaveTextContent("product_identity_unverified");
-    expect(card).toHaveTextContent("봉인 미확인 · 근거 체크포인트 없음");
+    expect(card).toHaveTextContent("봉인 미확인 / 근거 체크포인트 없음");
   });
 
   it("당시 정책 원본을 못 읽었으면 값은 두고 그 표시를 붙인다", async () => {

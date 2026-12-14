@@ -154,9 +154,9 @@ describe("D3 계정별 요청 편중 측정(multi-account-authorization §7, 측
       confirmationBorrowed: 0,
     });
     expect(accountSplitLines(c)).toEqual([
-      "요청 몫(측정만, 계정별 한도 없음) · 회차 대상 요청 64건 중 탐색 20/24건 · 진단 5건 · 확정 0/16건",
-      "계정별 요청 · 비로그인 탐색 5 · 진단 1 / svc-admin 탐색 0 · 진단 1 · 로그인 3 / tester-a 탐색 7 · 진단 2 · 로그인 2 · 대조 시도 2 / tester-b 탐색 0 · 진단 2 · 로그인 0",
-      "예산 소진으로 보내지 않은 시도 2건 · 계정에 묶지 못한 로그인 1건 · 모델 호출 41/60회 · 입력 토큰 120000/200000 · 출력 토큰 9000/20000 · 토큰은 1회 호출을 예약 상한으로 정산한 상한값",
+      "요청 몫(측정만, 계정별 한도 없음) / 회차 대상 요청 64건 중 탐색 20/24건 / 진단 5건 / 확정 0/16건",
+      "계정별 요청 / 비로그인 탐색 5 / 진단 1 / svc-admin 탐색 0 / 진단 1 / 로그인 3 / tester-a 탐색 7 / 진단 2 / 로그인 2 / 대조 시도 2 / tester-b 탐색 0 / 진단 2 / 로그인 0",
+      "예산 소진으로 보내지 않은 시도 2건 / 계정에 묶지 못한 로그인 1건 / 모델 호출 41/60회 / 입력 토큰 120000/200000 / 출력 토큰 9000/20000 / 토큰은 1회 호출을 예약 상한으로 정산한 상한값",
     ]);
     // 이 칸이 없는 옛 서버 응답은 측정 글을 내지 않는다.
     expect(accountSplitLines(parseAccountCoverage(sample()))).toEqual([]);
@@ -168,8 +168,8 @@ describe("D3 계정별 요청 편중 측정(multi-account-authorization §7, 측
     Object.assign(x.split.login["svc-admin"], { confirmation: 2, confirmation_borrowed: 2 });
     const c = parseAccountCoverage(x);
     expect(c.split?.login["svc-admin"]).toMatchObject({ confirmation: 2, confirmationBorrowed: 2 });
-    expect(accountSplitLines(c)[1]).toContain("svc-admin 탐색 0 · 진단 1 · 로그인 5(빌린 방법 2) / tester-a");
-    expect(accountSplitLines(c)[1]).toContain("tester-a 탐색 7 · 진단 2 · 로그인 2 · 대조 시도 2");
+    expect(accountSplitLines(c)[1]).toContain("svc-admin 탐색 0 / 진단 1 / 로그인 5(빌린 방법 2) / tester-a");
+    expect(accountSplitLines(c)[1]).toContain("tester-a 탐색 7 / 진단 2 / 로그인 2 / 대조 시도 2");
   });
 
   it("모르는 수는 0으로 바꾸지 않고 '모름'으로 적는다", () => {
@@ -186,11 +186,11 @@ describe("D3 계정별 요청 편중 측정(multi-account-authorization §7, 측
     Object.assign(x.accounts[2].exploration, { state: "not_explored_budget" });
     const lines = accountSplitLines(parseAccountCoverage(x));
     expect(lines[0]).toBe(
-      "요청 몫(측정만, 계정별 한도 없음) · 회차 대상 요청 64건 중 탐색 모름(상한 24건) · 진단 모름 · 확정 모름(몫 16건)",
+      "요청 몫(측정만, 계정별 한도 없음) / 회차 대상 요청 64건 중 탐색 모름(상한 24건) / 진단 모름 / 확정 모름(몫 16건)",
     );
-    expect(lines[1]).toContain("tester-a 탐색 7 · 진단 2 · 로그인 모름");
+    expect(lines[1]).toContain("tester-a 탐색 7 / 진단 2 / 로그인 모름");
     expect(lines[2]).toBe(
-      "탐색이 상한에서 멈춤 · 탐색 상한으로 못 본 계정 tester-b · 예산 소진 차단 수 모름 · 모델 사용량 모름",
+      "탐색이 상한에서 멈춤 / 탐색 상한으로 못 본 계정 tester-b / 예산 소진 차단 수 모름 / 모델 사용량 모름",
     );
   });
 
@@ -218,7 +218,7 @@ describe("D3 계정별 요청 편중 측정(multi-account-authorization §7, 측
     Object.assign(x.accounts[1].exploration as object, { requests: 1, confirmed_requests: 1, paths: 1 });
     const a = parseAccountCoverage(x).accounts[1];
     expect(explorationText(a.exploration as NonNullable<typeof a.exploration>)).toBe(
-      "탐색함 · 요청 1 · 그 계정 세션 확인 1",
+      "탐색함 / 요청 1 / 그 계정 세션 확인 1",
     );
   });
 
@@ -261,7 +261,7 @@ describe("D3 계정별 요청 편중 측정(multi-account-authorization §7, 측
     const line = await within(section).findByText(/^요청 몫\(측정만, 계정별 한도 없음\)/);
     expect(line.tagName).toBe("P");
     expect(line.closest("table")).toBeNull();
-    expect(within(section).getByText(/^계정별 요청 · 비로그인/)).toBeInTheDocument();
+    expect(within(section).getByText(/^계정별 요청 \/ 비로그인/)).toBeInTheDocument();
     expect(section.querySelectorAll("table").length).toBe(2);
   });
 });
@@ -317,7 +317,7 @@ describe("계정별 진단 현황 seam (multi-account-authorization §3-1)", () 
   it("칸 글은 관찰만 말하고 요청 없는 칸은 '요청 안 함'이다", () => {
     expect(accessCellText(undefined)).toBe("요청 안 함");
     expect(accessCellText({ counts: { response_observed: 1, result_unknown: 1 }, lastStatus: 200 })).toBe(
-      "응답 관찰 1 · 결과 불명 1 (200)",
+      "응답 관찰 1 / 결과 불명 1 (200)",
     );
     expect(coverageSummaryText(parseAccountCoverage(sample()))).toContain("다중 계정 진단 완료가 아닙니다");
   });
@@ -327,11 +327,11 @@ describe("계정별 진단 현황 seam (multi-account-authorization §3-1)", () 
     render(<AccountCoverageSection taskId="9" active />);
     const section = await screen.findByRole("region", { name: "계정별 진단 현황" });
     expect(api).toHaveBeenCalledWith("/api/tasks/9/account-coverage", expect.objectContaining({ cache: "no-store" }));
-    const accounts = within(await within(section).findByRole("table", { name: "계정별 로그인 · 탐색 · 진단" }));
+    const accounts = within(await within(section).findByRole("table", { name: "계정별 로그인 / 탐색 / 진단" }));
     const admin = accounts.getByText("svc-admin").closest("tr") as HTMLElement;
     expect(within(admin).getByText("다시 확인 필요")).toBeInTheDocument();
     expect(
-      within(admin).getByText(/역할 다시 확인 필요 · 로그인 성공 확인 안 됨 · 이 계정으로 탐색 안 함/),
+      within(admin).getByText(/역할 다시 확인 필요 \/ 로그인 성공 확인 안 됨 \/ 이 계정으로 탐색 안 함/),
     ).toBeInTheDocument();
     const matrix = within(within(section).getByRole("table", { name: "요청 경로 × 계정 접근 관찰" }));
     expect(matrix.getByText("비로그인")).toBeInTheDocument();
@@ -372,7 +372,7 @@ describe("계정별 진단 현황 seam (multi-account-authorization §3-1)", () 
     api.mockResolvedValueOnce(sample() as never).mockResolvedValueOnce(next as never);
     render(<AccountCoverageSection taskId="9" active />);
     const section = within(await screen.findByRole("region", { name: "계정별 진단 현황" }));
-    await section.findByRole("table", { name: "계정별 로그인 · 탐색 · 진단" });
+    await section.findByRole("table", { name: "계정별 로그인 / 탐색 / 진단" });
     section.getByRole("button", { name: "계정별 현황 다시 읽기" }).click();
     await vi.waitFor(() => expect(api).toHaveBeenCalledTimes(2));
   });

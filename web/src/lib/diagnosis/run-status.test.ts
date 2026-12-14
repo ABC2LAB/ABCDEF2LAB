@@ -20,7 +20,7 @@ describe("실행 단계 표시 (first-diagnosis-launch.md 의 run 상태표)", (
   it.each([
     ["prepared", "실행 준비됨"],
     ["running", "실행 중"],
-    ["stopping", "중지·마감 중"],
+    ["stopping", "중지/마감 중"],
   ] as const)("%s 는 %s 로 표시한다", (phase, label) => {
     expect(describeRun(run({ phase })).label).toBe(label);
   });

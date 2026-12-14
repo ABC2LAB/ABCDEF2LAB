@@ -66,7 +66,7 @@ export function urlStateText(state: UrlState, verified = true): string {
 const GOAL_STOP_TEXT: Record<GoalStopBasis, string> = {
   unknown: "목표 결론(확인 전)으로 중단",
   met: "목표 달성(계획자 판단)으로 중단",
-  unresolved: "목표 결론(달성 · 판단 불가)으로 중단",
+  unresolved: "목표 결론(달성 / 판단 불가)으로 중단",
 };
 
 /**
@@ -91,14 +91,14 @@ export function urlOutcomeText(
   // 목표 달성으로 멈춘 작업은 검사를 끝낸 것도 끊긴 것도 아니라 따로 보인다(#875 발견 6, #894 경준 리뷰).
   if (job.state === "cancelled")
     return goalMet > 0
-      ? `중지됨 · 끝난 ${finished} · ${goalStop} ${goalMet} / 끊긴 ${remaining + c.unknown}`
-      : `중지됨 · 끝난 ${finished} / 끊긴 ${remaining + c.unknown}`;
+      ? `중지됨 / 끝난 ${finished} / ${goalStop} ${goalMet} / 끊긴 ${remaining + c.unknown}`
+      : `중지됨 / 끝난 ${finished} / 끊긴 ${remaining + c.unknown}`;
   if (job.state !== "completed" || !job.outcome) return "";
   const parts: string[] = [];
   if (compact && c.done === 0) parts.push("검사 안 함");
   else if (job.outcome === "no_intents") parts.push("시도한 계획 없음(검사 안 함)");
   else if (job.outcome === "partial")
-    parts.push(!compact && remaining > 0 ? `일부 완료 · 남은 작업 ${remaining}` : "일부 완료");
+    parts.push(!compact && remaining > 0 ? `일부 완료 / 남은 작업 ${remaining}` : "일부 완료");
   else parts.push(compact ? "점검 완료" : "계획한 작업 모두 마감");
   // 결과 불명은 남은 작업과 따로 보인다(미실행·판단불가를 섞지 않는다).
   if (c.unknown > 0) parts.push(`결과 불명 ${c.unknown}`);
@@ -107,8 +107,8 @@ export function urlOutcomeText(
   // 프로그램이 검증한 사실이 아니라서 문구에 그렇게 적는다(#894 경준 리뷰, 절대 규칙 4).
   if (goalMet > 0) parts.push(`${goalStop} ${goalMet}`);
   if (job.closing_reason === "budget_limited")
-    parts.push(compact ? "예산 상한에서 마감" : "예산 상한에서 마감 · 찾은 취약점은 보존");
-  return parts.join(" · ");
+    parts.push(compact ? "예산 상한에서 마감" : "예산 상한에서 마감 / 찾은 취약점은 보존");
+  return parts.join(" / ");
 }
 
 /**
@@ -117,10 +117,10 @@ export function urlOutcomeText(
  */
 export const ACCOUNT_AUTH_LABEL: Record<URLAccountAuthResult, string> = {
   authenticated: "인증됨",
-  login_failed: "비인증 진행 · 로그인 실패",
-  session_not_found: "비인증 진행 · 세션 없음",
-  result_unknown: "비인증 진행 · 결과 불명",
-  not_sent: "비인증 진행 · 보내지 않음",
+  login_failed: "비인증 진행 / 로그인 실패",
+  session_not_found: "비인증 진행 / 세션 없음",
+  result_unknown: "비인증 진행 / 결과 불명",
+  not_sent: "비인증 진행 / 보내지 않음",
   // 판단불가를 '비인증 진행'으로 단정하지 않는다(#969 이경준 P2-2, 규칙 5).
   not_attempted: "로그인 시도 없음",
   unconfirmed: "인증 확인 안 됨",
@@ -183,8 +183,8 @@ export function urlTargetHint(raw: string): string | null {
   if (!v) return "";
   if (!/^https?:\/\//i.test(v)) return "http 또는 https 주소만 받습니다.";
   if (/^https?:\/\/[^/]*@/i.test(v)) return "계정 정보(user:pass@)는 넣지 마세요.";
-  if (/[?#]/.test(v)) return "query · fragment(? #)는 넣지 마세요.";
-  if (/[%\\]/.test(v)) return "퍼센트 인코딩 · 역슬래시는 쓸 수 없습니다.";
+  if (/[?#]/.test(v)) return "query / fragment(? #)는 넣지 마세요.";
+  if (/[%\\]/.test(v)) return "퍼센트 인코딩 / 역슬래시는 쓸 수 없습니다.";
   return null;
 }
 
@@ -195,7 +195,7 @@ export function usdText(micros: number): string {
 
 /** 승인 방식 글. */
 export function approvalModeText(mode: URLDiagnosisScope["approval_mode"]): string {
-  if (mode === "workbench_selective_v1") return "읽기 사전 승인 · 쓰기 건별 확인";
+  if (mode === "workbench_selective_v1") return "읽기 사전 승인 / 쓰기 건별 확인";
   return mode === "confirm_every_request" ? "매 요청 확인" : "사전 승인 범위";
 }
 

@@ -415,7 +415,7 @@ describe("getAccessMap (현재 task · 예시 없음)", () => {
     expect((await getAccessMap("41")).cells).toEqual([]);
   });
   it.each([
-    ["범위 · 축 · 셀이 빠진 응답", { task_id: 41 }],
+    ["범위 / 축 / 셀이 빠진 응답", { task_id: 41 }],
     ["cells 없음", (({ cells: _, ...rest }) => rest)(body)],
     ["run_ref 없음", (({ run_ref: _, ...rest }) => rest)(body)],
     ["빈 reset_generation", { ...body, reset_generation: "" }],

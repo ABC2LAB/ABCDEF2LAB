@@ -33,7 +33,7 @@ export function describeRun(run: RequestApprovalRunState): RunSummary {
     case "running":
       return { label: "실행 중" };
     case "stopping":
-      return { label: "중지·마감 중", tone: "warn", note: "신규 전송을 막고 마감을 기다리고 있어요." };
+      return { label: "중지/마감 중", tone: "warn", note: "신규 전송을 막고 마감을 기다리고 있어요." };
     case "closed":
       if (!run.drain_complete) return { label: "마감 미확인", tone: "warn" };
       if (run.outcome === "completed") {

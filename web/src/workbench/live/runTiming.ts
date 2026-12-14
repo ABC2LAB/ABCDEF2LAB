@@ -60,9 +60,9 @@ export function runDurationMissingWhy(job: Timing | null | undefined): string {
   if (!job) return "점검 상태를 아직 읽지 못했습니다";
   if (job.started_at && !job.finished_at)
     return TICKING.includes(job.state)
-      ? "마감 시각이 아직 없습니다. 시작·마감 시각이 둘 다 있을 때만 셉니다"
-      : "서버가 마감 시각을 남기지 않았습니다. 시작·마감 시각이 둘 다 있을 때만 셉니다";
-  return "시작·마감 시각이 둘 다 있을 때만 셉니다";
+      ? "마감 시각이 아직 없습니다. 시작/마감 시각이 둘 다 있을 때만 셉니다"
+      : "서버가 마감 시각을 남기지 않았습니다. 시작/마감 시각이 둘 다 있을 때만 셉니다";
+  return "시작/마감 시각이 둘 다 있을 때만 셉니다";
 }
 
 type Limited = Pick<URLDiagnosisJob, "state" | "started" | "time_limit">;
@@ -97,7 +97,7 @@ export function runTimeLeft(
 
 /** 남은 시간 칸의 글: '12분 · 모델 호출 8분 남음'. 모델 호출 마감이 지났으면 '모델 호출 마감됨'(남은 건 정리 · 확정 단계). */
 export function runTimeLeftText(left: RunTimeLeft): string {
-  return `${fmtDur(left.runSec)} · ${left.modelSec > 0 ? `모델 호출 ${fmtDur(left.modelSec)} 남음` : "모델 호출 마감됨"}`;
+  return `${fmtDur(left.runSec)} / ${left.modelSec > 0 ? `모델 호출 ${fmtDur(left.modelSec)} 남음` : "모델 호출 마감됨"}`;
 }
 
 /** 남은 시간을 셀 수 없을 때 '연결 전' 딱지 이유. 시작 전 · 결과 불명 · 상한 없는 회차 · 서버 시각 대기를 나눈다. */
@@ -112,4 +112,4 @@ export function runTimeLeftMissingWhy(job: Limited | null | undefined): string {
 
 /** 남은 시간 칸 설명(마우스): 일시정지해도 상한은 흐른다는 것 */
 export const RUN_TIME_LEFT_TITLE =
-  "서버가 정한 회차 시간 상한까지 남은 시간입니다. 일시정지해도 상한 시각은 그대로입니다. 모델 호출이 먼저 마감되고, 남은 시간에 진행 중 요청 정리 · 확정 단계 · 마감을 합니다";
+  "서버가 정한 회차 시간 상한까지 남은 시간입니다. 일시정지해도 상한 시각은 그대로입니다. 모델 호출이 먼저 마감되고, 남은 시간에 진행 중 요청 정리 / 확정 단계 / 마감을 합니다";

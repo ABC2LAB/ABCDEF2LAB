@@ -58,7 +58,7 @@ export function productConfirmationSummary({
   loading,
 }: Pick<Poll<ProductVerdictList>, "data" | "error" | "loading">): { confirmed: number; notice: string | null } {
   if (error && !loading) {
-    return { confirmed: 0, notice: notInstalled(error) ? null : "확정 단계 판정 읽지 못함 · 합계에 빠짐" };
+    return { confirmed: 0, notice: notInstalled(error) ? null : "확정 단계 판정 읽지 못함 / 합계에 빠짐" };
   }
   if (!data || error) {
     return { confirmed: 0, notice: "확정 단계 판정 읽는 중" };
@@ -72,7 +72,7 @@ function failText(error: unknown): string {
   const status = error instanceof ApiError ? error.status : 0;
   const text: Record<number, string> = {
     0: "제품 판정을 읽지 못했습니다(연결 실패).",
-    401: "제품 판정을 읽지 못했습니다 · 다시 로그인해 주세요.",
+    401: "제품 판정을 읽지 못했습니다 / 다시 로그인해 주세요.",
     403: "이 점검의 제품 판정을 볼 권한이 없거나 승인이 바뀌었습니다.",
     409: "이 점검에 결속된 회차가 없어 제품 판정을 읽을 수 없습니다.",
     422: "제품 판정 목록이 상한을 넘어 표시하지 않습니다(잘라 보이지 않음).",
@@ -87,7 +87,7 @@ export function ReasonCodes({ codes }: { codes: readonly string[] }) {
     <>
       {codes.map((c, i) => (
         <span key={c} title={c} data-reason={c}>
-          {`${i ? " · " : ""}${verdictReasonText(c)}`}
+          {`${i ? " / " : ""}${verdictReasonText(c)}`}
         </span>
       ))}
     </>
@@ -103,7 +103,7 @@ function Confirmation({ list }: { list: ProductVerdictList }) {
       {CONFIRMATION_TEXT[c.status]}
       {c.reason ? (
         <>
-          {" · "}
+          {" / "}
           <ReasonCodes codes={[c.reason]} />
         </>
       ) : null}
@@ -115,7 +115,7 @@ function Confirmation({ list }: { list: ProductVerdictList }) {
 function NoVerdicts({ list }: { list: ProductVerdictList }) {
   return (
     <p className={s.empty}>
-      제품 판정 없음 · <Confirmation list={list} /> · 취약점이 없다는 뜻이 아닙니다
+      제품 판정 없음 / <Confirmation list={list} /> / 취약점이 없다는 뜻이 아닙니다
     </p>
   );
 }
@@ -179,7 +179,7 @@ export function VerdictBody({ r, compact = false }: { r: ProductVerdictShown; co
       </div>
       {showChecks ? (
         <div className={s.help}>
-          {`검사: 정책 ${CHECK_TEXT[r.checks.policy]} · 신원 ${CHECK_TEXT[r.checks.identity]} · 데이터 ${CHECK_TEXT[r.checks.data]} · 근거 호출 ${r.evidenceCalls}건 · 관찰 ${dateTimeOf(r.observedAt) || r.observedAt}`}
+          {`검사: 정책 ${CHECK_TEXT[r.checks.policy]} / 신원 ${CHECK_TEXT[r.checks.identity]} / 데이터 ${CHECK_TEXT[r.checks.data]} / 근거 호출 ${r.evidenceCalls}건 / 관찰 ${dateTimeOf(r.observedAt) || r.observedAt}`}
         </div>
       ) : null}
       {r.oracleReasonCodes.length ? (
@@ -195,13 +195,13 @@ export function VerdictBody({ r, compact = false }: { r: ProductVerdictShown; co
       <div className={s.help}>
         {/* 확정도 발견(finding)이 아니라 계약 §3 그대로 '검토 대상 후보 N건'이다. 뒤에 붙인 설명 문장은 뺐다(사용자 11/23) */}
         {r.oracleValue === "confirmed"
-          ? `확정 판정 · 검토 대상 취약점 ${r.candidateRefs.length}건`
+          ? `확정 판정 / 검토 대상 취약점 ${r.candidateRefs.length}건`
           : `연결된 취약점 ${r.candidateRefs.length}건`}
       </div>
       {r.recordStatus === "policy_source_unavailable" ? (
         <div className={cx(s.note, s.warn)} role="note">
           <Icon name="alert" />
-          <span>{`${RECORD_STATUS_TEXT.policy_source_unavailable} · 당시 정책 동결본을 읽지 못해 대조하지 못했습니다(값은 저장된 그대로)`}</span>
+          <span>{`${RECORD_STATUS_TEXT.policy_source_unavailable} / 당시 정책 동결본을 읽지 못해 대조하지 못했습니다(값은 저장된 그대로)`}</span>
         </div>
       ) : null}
       {showSeal && r.evidenceSeal ? (
@@ -235,13 +235,13 @@ function ShownRow({ r }: { r: ProductVerdictShown }) {
   const n = r.candidateRefs.length;
   // 확정도 finding 이 아니라 계약 §3 그대로 '검토 대상'. 연결이 없으면 '0건'이 확정이 없다는 말처럼 읽혀 따로 쓴다(사용자 11/25)
   let link = "위 취약점 목록과 연결된 항목 없음";
-  if (n) link = r.oracleValue === "confirmed" ? `확정 판정 · 검토 대상 취약점 ${n}건` : `연결된 취약점 ${n}건`;
+  if (n) link = r.oracleValue === "confirmed" ? `확정 판정 / 검토 대상 취약점 ${n}건` : `연결된 취약점 ${n}건`;
   return (
     <li className={s["pv-row"]} data-verdict={r.verdictId}>
       <Value v={r.oracleValue} />
       <div className={s["pv-main"]}>
         <div className={s["pv-t"]}>
-          <b className={s.mono}>{r.resourceType}</b> · 교차 계정 조회
+          <b className={s.mono}>{r.resourceType}</b> / 교차 계정 조회
         </div>
         {r.oracleReasonCodes.length || failed.length || r.productReasonCodes.length ? (
           <div className={s["pv-chips"]}>
@@ -269,7 +269,7 @@ function ShownRow({ r }: { r: ProductVerdictShown }) {
         {r.recordStatus === "policy_source_unavailable" ? (
           <div className={cx(s.note, s.warn)} role="note">
             <Icon name="alert" />
-            <span>{`${RECORD_STATUS_TEXT.policy_source_unavailable} · 당시 정책 동결본을 읽지 못해 대조하지 못했습니다(값은 저장된 그대로)`}</span>
+            <span>{`${RECORD_STATUS_TEXT.policy_source_unavailable} / 당시 정책 동결본을 읽지 못해 대조하지 못했습니다(값은 저장된 그대로)`}</span>
           </div>
         ) : null}
         {r.evidenceSeal && r.evidenceSeal.status !== "confirmed" ? (
@@ -290,7 +290,7 @@ export function HiddenVerdict({ id, seal }: { id: string | null; seal: EvidenceS
   return (
     <>
       <span className={cx(s.vd, s.und)}>값 숨김</span>{" "}
-      <span>{`${id ? `판정 #${id} · ` : ""}${seal ? EVIDENCE_SEAL_TEXT[seal.status] : RECORD_STATUS_TEXT.record_integrity_failed}`}</span>
+      <span>{`${id ? `판정 #${id} / ` : ""}${seal ? EVIDENCE_SEAL_TEXT[seal.status] : RECORD_STATUS_TEXT.record_integrity_failed}`}</span>
     </>
   );
 }
@@ -302,7 +302,7 @@ function HiddenRow({ id, seal }: { id: string | null; seal: EvidenceSeal | null 
       <div className={s["pv-main"]}>
         <span
           className={s["pv-link"]}
-        >{`${id ? `판정 #${id} · ` : ""}${seal ? EVIDENCE_SEAL_TEXT[seal.status] : RECORD_STATUS_TEXT.record_integrity_failed}`}</span>
+        >{`${id ? `판정 #${id} / ` : ""}${seal ? EVIDENCE_SEAL_TEXT[seal.status] : RECORD_STATUS_TEXT.record_integrity_failed}`}</span>
       </div>
     </li>
   );
@@ -338,7 +338,7 @@ export function ProductVerdictReport({
         <h2>제품 확정 단계 판정</h2>
         {list && !state ? (
           <span className={s.n}>
-            {`${list.items.length}건 · `}
+            {`${list.items.length}건 / `}
             <SourceText list={list} />
           </span>
         ) : null}

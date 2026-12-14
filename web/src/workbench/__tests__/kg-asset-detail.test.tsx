@@ -84,7 +84,7 @@ describe("자산 지식 그래프 — 노드 상세에 포함 근거 · 출처",
     serveE01();
     g.mockResolvedValue(ready(kgCase()));
     render(<AssetGraphTab taskId="41" active />);
-    await screen.findByText(/포함 자산 1 · 출처/);
+    await screen.findByText(/포함 자산 1 \/ 출처/);
     const detail = await pick(/#101/);
     const kg = within(detail).getByTestId("kg-asset-detail");
     expect(within(kg).getByText("직접 연결")).toBeInTheDocument();
@@ -121,8 +121,8 @@ describe("자산 지식 그래프 — 노드 상세에 포함 근거 · 출처",
     const kg = within(detail).getByTestId("kg-asset-detail");
     expect(within(kg).getByText("범위 일치")).toBeInTheDocument();
     expect(kg).toHaveTextContent("포함 관계 같은 origin(저장 필드 파생)");
-    expect(kg).toHaveTextContent("자산 필드 파생 · 같은 origin");
-    expect(kg).toHaveTextContent("작업 #41 범위 #20 · 수동");
+    expect(kg).toHaveTextContent("자산 필드 파생 / 같은 origin");
+    expect(kg).toHaveTextContent("작업 #41 범위 #20 / 수동");
     const issues = screen.getByRole("note", { name: "문제" });
     expect(issues).toHaveTextContent("문제 1");
     expect(issues).toHaveTextContent(/부모 후보가 여럿이라/);
@@ -147,7 +147,7 @@ describe("자산 지식 그래프 — 노드 상세에 포함 근거 · 출처",
     render(<AssetGraphTab taskId="41" active />);
     expect(await screen.findByText("직접 원천 작업 #40")).toBeInTheDocument();
     const kg = within(await pick(/#101/)).getByTestId("kg-asset-detail");
-    expect(kg).toHaveTextContent("작업 #40 연결 · 수동 등록");
+    expect(kg).toHaveTextContent("작업 #40 연결 / 수동 등록");
     expect(within(kg).getAllByText("읽기 전용 상속").length).toBeGreaterThanOrEqual(2); // 포함 · 출처
   });
 
@@ -157,7 +157,7 @@ describe("자산 지식 그래프 — 노드 상세에 포함 근거 · 출처",
     render(<AssetGraphTab taskId="41" active />);
     await screen.findByText(/포함 자산 1/);
     const kg = within(await pick(/#101/)).getByTestId("kg-asset-detail");
-    expect(kg).toHaveTextContent(/사실 #901 · 상태 confirmed · 모델 주장\(관측, 검증 안 됨\)/);
+    expect(kg).toHaveTextContent(/사실 #901 \/ 상태 confirmed \/ 모델 주장\(관측, 검증 안 됨\)/);
     expect(within(kg).getByText("탐색 앵커")).toBeInTheDocument();
   });
 
@@ -183,7 +183,7 @@ describe("자산 지식 그래프 — KG 조회 실패(§11-1: 조회 실패로�
     serveE01();
     g.mockResolvedValue({ state: "error", failure: "too_large", retryable: false });
     render(<AssetGraphTab taskId="41" active />);
-    expect(await screen.findByRole("alert")).toHaveTextContent(/포함 근거 조회 실패 · 그래프가 조회 상한/);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/포함 근거 조회 실패 \/ 그래프가 조회 상한/);
     expect(screen.getAllByRole("button", { name: "다시 읽기" }).length).toBeGreaterThan(0); // 그래프 쪽 다시 읽기는 있다
     expect(screen.getByRole("alert").querySelector("button")).toBeNull();
     expect(screen.queryByText(/소유 미조회|정책 출처 미조회/)).toBeNull();
@@ -233,10 +233,10 @@ describe("자산 지식 그래프 — 조회 시점과 경쟁", () => {
     const [, signalA] = g.mock.calls[0];
     expect(signalA?.aborted).toBe(true);
     await act(async () => a.resolve(ready(kgCase())));
-    expect(screen.queryByText(/작업 #41 · 포함 자산/)).toBeNull();
+    expect(screen.queryByText(/작업 #41 \/ 포함 자산/)).toBeNull();
     expect(screen.getByText(/KG 조회 v1\)를 불러오는 중/)).toBeInTheDocument();
     await act(async () => b.resolve(ready(kgCase(), "42")));
-    expect(screen.getByText(/작업 #42 · 포함 자산 1/)).toBeInTheDocument();
+    expect(screen.getByText(/작업 #42 \/ 포함 자산 1/)).toBeInTheDocument();
   });
 
   it("다시 들어오면 이전 근거를 지우고 새로 읽는다 — 새 조회 실패를 이전 근거로 가리지 않는다(§9 Q16)", async () => {

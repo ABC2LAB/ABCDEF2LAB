@@ -19,13 +19,13 @@ it("실제 승인 origin·경로·메서드와 예측 불가능한 쓰기·상�
   expect(screen.getByRole("note")).toHaveTextContent(
     "어떤 쓰기 요청이 나갈지 미리 모두 알 수 없으며, 대상 데이터나 상태가 바뀔 수 있습니다",
   );
-  expect(screen.getByText(/자동 모드:/)).toHaveTextContent("요청마다 수동 확인하지 않고 보냅니다");
+  expect(screen.getByText(/AI 자동 승인:/)).toHaveTextContent("요청마다 수동 확인하지 않고 보냅니다");
 });
 it("C21 자동 범위 승인과 요청별 수동 승인을 구분한다", () => {
   render(
     <ApprovedWriteNotice scope={{ ...scope, methods: ["GET", "POST"], approval_mode: "workbench_selective_v1" }} />,
   );
-  expect(screen.getByText(/사용자 승인 모드:/)).toHaveTextContent("요청마다 사람이 내용을 확인하고 승인한 뒤");
+  expect(screen.getByText(/사용자 승인:/)).toHaveTextContent("요청마다 사람이 내용을 확인하고 승인한 뒤");
   expect(screen.queryByText(/수동 확인하지 않고/)).toBeNull();
 });
 it.each([

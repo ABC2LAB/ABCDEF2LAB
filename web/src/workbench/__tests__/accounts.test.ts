@@ -70,7 +70,7 @@ describe("getAccounts (실 GET · 매핑)", () => {
         { label: "User@x", credential_configured: true }, // 라벨 형식 밖 → 버림
         { credential_configured: true }, // 라벨 없음 → 버림
       ],
-      account_statement: "소유·승인된 일회용 시험 계정입니다.",
+      account_statement: "소유/승인된 일회용 시험 계정입니다.",
     });
     const r = await getAccounts(target);
     expect(api).toHaveBeenCalledWith(
@@ -349,7 +349,7 @@ describe("login_method 꼬리표", () => {
   it("마우스 설명: 배운 단계 · 방법 칸 이름을 싣고, 검증됨은 다시 로그인한 확인을 앞에 둔다", () => {
     const l = badge({ state: "learned", learned, method });
     expect(l?.title).toContain("탐색 단계에서 배움");
-    expect(l?.title).toContain("POST /login · form · 세션 sid");
+    expect(l?.title).toContain("POST /login / form / 세션 sid");
     expect(l?.title).toContain("'검증됨'이 됩니다");
     const v = badge({ state: "verified", learned, verified, method });
     if (!v) throw new Error("검증됨 꼬리표가 없음");

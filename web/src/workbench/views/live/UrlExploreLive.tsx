@@ -68,8 +68,8 @@ function Stat({ label, value }: { label: string; value: number }) {
  */
 function stateText(d: WorkflowDiscovery): string {
   let base = "미방문";
-  if (d.visited) base = d.status !== null ? `방문 ${d.status}` : "방문 · 응답 코드 없음";
-  return d.observationError ? `${base} · ${observationErrorLabel(d.observationError)}` : base;
+  if (d.visited) base = d.status !== null ? `방문 ${d.status}` : "방문 / 응답 코드 없음";
+  return d.observationError ? `${base} / ${observationErrorLabel(d.observationError)}` : base;
 }
 
 /**
@@ -218,7 +218,7 @@ export function UrlExploreLive() {
           {/* §4 운영자 전용 고지 — 내보내기·공유·모델 입력 금지 */}
           <div className={s.note} role="note">
             <Icon name="info" />
-            <span>발견 목록은 운영자 전용입니다. 내보내기·공유·모델 입력에 넣지 않습니다.</span>
+            <span>발견 목록은 운영자 전용입니다. 내보내기/공유/모델 입력에 넣지 않습니다.</span>
           </div>
           {!available ? <p className={s.empty}>실제 워크플로 진단을 선택하세요.</p> : null}
           {failed ? (
@@ -308,7 +308,7 @@ export function UrlExploreLive() {
                 </div>
                 <CloseInspButton label="경로 상세" />
               </div>
-              <p className={s.empty}>발견 목록 줄을 누르면 그 경로의 상태 · 출처 · 요청 모양이 여기에 나옵니다.</p>
+              <p className={s.empty}>발견 목록 줄을 누르면 그 경로의 상태 / 출처 / 요청 모양이 여기에 나옵니다.</p>
             </>
           )}
         </aside>

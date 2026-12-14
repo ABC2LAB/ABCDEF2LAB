@@ -22,7 +22,7 @@ function failText(error: unknown): string {
   const status = error instanceof ApiError ? error.status : 0;
   const text: Record<number, string> = {
     0: "판정 상세를 읽지 못했습니다(연결 실패).",
-    401: "판정 상세를 읽지 못했습니다 · 다시 로그인해 주세요.",
+    401: "판정 상세를 읽지 못했습니다 / 다시 로그인해 주세요.",
     403: "이 점검의 판정을 볼 권한이 없습니다.",
     409: "이 점검에 결속된 회차가 없어 판정을 읽을 수 없습니다.",
     // 저장 판정 진위 실패 · 이 후보를 참조하는 판정이 둘 이상(OD05) · 상한 초과
@@ -34,7 +34,7 @@ function failText(error: unknown): string {
 
 /** no_link 한 줄. 판정 목록에 같은 점검의 다른 판정이 있을 수 있다 */
 export const NO_LINK_TEXT =
-  "이 후보에 이어진 확정 판정이 없습니다. 판정이 없다거나 취약점이 없다는 뜻은 아닙니다 · 이 점검의 판정은 보고서의 판정 목록에서 봅니다";
+  "이 후보에 이어진 확정 판정이 없습니다. 판정이 없다거나 취약점이 없다는 뜻은 아닙니다 / 이 점검의 판정은 보고서의 판정 목록에서 봅니다";
 
 export function VerdictDetailCard({ taskId, entryId }: { taskId: string; entryId: string }) {
   const candidate = candidateIdOf(entryId);
@@ -81,7 +81,7 @@ export function VerdictDetailCard({ taskId, entryId }: { taskId: string; entryId
           <VerdictBody r={r} />
           {d.missingRequirements.length ? (
             <div className={s.help}>
-              {`확정에 모자란 검사: ${d.missingRequirements.map((k) => REQUIREMENT_TEXT[k] ?? k).join(" · ")}`}
+              {`확정에 모자란 검사: ${d.missingRequirements.map((k) => REQUIREMENT_TEXT[k] ?? k).join(" / ")}`}
             </div>
           ) : null}
         </>

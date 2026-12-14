@@ -107,9 +107,9 @@ const shownReason = (i: FollowupItem) => !!i.reason && !(i.reason === "no_linked
 function basisText(i: FollowupItem): string {
   const parts = [
     shownReason(i) ? reasonText(i.reason as string) : null,
-    i.review ? `${i.review.reviewer} · 판본 ${i.review.revision} · ${when(i.review.reviewed_at)}` : null,
+    i.review ? `${i.review.reviewer} / 판본 ${i.review.revision} / ${when(i.review.reviewed_at)}` : null,
   ].filter(Boolean);
-  return parts.length ? parts.join(" · ") : "—";
+  return parts.length ? parts.join(" / ") : "—";
 }
 
 /**
@@ -124,7 +124,7 @@ function ClosureBar({ page, run }: { page: FollowupPage; run: string }) {
     <section className={s["fu-close"]} aria-label="종결 현황">
       <div className={s["fu-close-h"]}>
         <b>종결 현황</b>
-        <span className={s.help}>{`조치 ${total}건 기준 · 비교 회차 #${run}`}</span>
+        <span className={s.help}>{`조치 ${total}건 기준 / 비교 회차 #${run}`}</span>
         <span className={s["fu-pct"]}>
           <b>{`${pct}%`}</b> 종결
         </span>
@@ -238,7 +238,7 @@ function FollowupPanel({
         const conflict = e instanceof ApiError && e.status === 409;
         setMsg({
           text: conflict
-            ? "보고서 · 관찰 · 승인 상태가 바뀌어 저장하지 않았어요. 다시 읽은 뒤 판정해 주세요."
+            ? "보고서 / 관찰 / 승인 상태가 바뀌어 저장하지 않았어요. 다시 읽은 뒤 판정해 주세요."
             : `판정을 저장하지 못했어요${e instanceof ApiError ? ` (HTTP ${e.status})` : ""}.`,
           err: true,
         });
@@ -249,7 +249,7 @@ function FollowupPanel({
     <section aria-label={`이행점검 ${item.title}`}>
       <div className={s["vi-head"]}>
         <div>
-          <div className={s.eyebrow}>{`이행점검 · 후속 #${current} 기준`}</div>
+          <div className={s.eyebrow}>{`이행점검 / 후속 #${current} 기준`}</div>
           <h2>{item.title}</h2>
         </div>
         <CloseInspButton label="이행점검 상세" />
@@ -267,7 +267,7 @@ function FollowupPanel({
             [
               "마지막 판정",
               item.review
-                ? `판본 ${item.review.revision} · ${item.review.reviewer} · ${when(item.review.reviewed_at)}`
+                ? `판본 ${item.review.revision} / ${item.review.reviewer} / ${when(item.review.reviewed_at)}`
                 : "판정 전",
             ],
           ]}
@@ -282,7 +282,7 @@ function FollowupPanel({
               item.original_requests.length ? (
                 <span key="req" className={s["fu-mono"]}>
                   {item.original_requests
-                    .map((r) => `${r.method} ${r.path}${r.vuln_class ? ` · ${r.vuln_class}` : ""}`)
+                    .map((r) => `${r.method} ${r.path}${r.vuln_class ? ` / ${r.vuln_class}` : ""}`)
                     .join("\n")}
                 </span>
               ) : (
@@ -328,7 +328,7 @@ function FollowupPanel({
                 <span>
                   <span
                     className={s["fu-mono"]}
-                  >{`#${obs.number} ${obs.method} ${obs.path} · ${obs.http_status}`}</span>
+                  >{`#${obs.number} ${obs.method} ${obs.path} / ${obs.http_status}`}</span>
                   <span className={s.help}>{` ${finding.title}`}</span>
                 </span>
               </label>
@@ -356,7 +356,7 @@ function FollowupPanel({
           <div className={s["fu-set"]}>
             <label className={s["fu-opt"]}>
               <input type="checkbox" checked={comparable} onChange={(e) => setComparable(e.target.checked)} />
-              <span>계정 · 입력 등 조건이 원래 관찰과 같아요</span>
+              <span>계정 / 입력 등 조건이 원래 관찰과 같아요</span>
             </label>
             {result === "fixed" ? (
               <label className={s["fu-opt"]}>
@@ -478,7 +478,7 @@ export function useReportFollowup(
               >
                 {usable.map(({ row }) => (
                   <option key={row.id} value={row.task_id}>
-                    {`#${row.task_id} · ${when(row.finished_at ?? row.started_at)}`}
+                    {`#${row.task_id} / ${when(row.finished_at ?? row.started_at)}`}
                   </option>
                 ))}
               </select>
@@ -491,7 +491,7 @@ export function useReportFollowup(
               failed.length ? `읽지 못한 회차 ${failed.length}개` : null,
             ]
               .filter(Boolean)
-              .join(" · ")}
+              .join(" / ")}
           </span>
         </div>
         {!runs.length ? (
@@ -525,8 +525,8 @@ export function useReportFollowup(
               <input
                 type="search"
                 className={s["fu-find"]}
-                aria-label="취약점 이름 · 경로 찾기"
-                placeholder="취약점 이름 · 경로"
+                aria-label="취약점 이름 / 경로 찾기"
+                placeholder="취약점 이름 / 경로"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
               />
@@ -615,10 +615,9 @@ export function useReportFollowup(
       />
     ) : (
       <>
+        {/* 제목 '조치를 고르세요'는 뺌(사용자 12/14) — 빈 칸은 닫기 버튼을 오른쪽에 두려고 남긴다 */}
         <div className={s["vi-head"]}>
-          <div>
-            <h2>조치를 고르세요</h2>
-          </div>
+          <div />
           <CloseInspButton label="이행점검 상세" />
         </div>
         <p className={s.empty}>가운데 조치를 누르면 여기서 원래 조치를 보고 판정해요.</p>

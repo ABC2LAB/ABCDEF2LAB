@@ -61,10 +61,10 @@ const CONFIDENCE_TEXT: Record<KgObservation["claimedConfidence"], string> = {
 };
 /** 관측 참조는 근거가 아니라 참조다 — 모델 주장·검증 안 된 참조임을 같이 적는다(§4.3) */
 export function observationText(o: KgObservation): string {
-  const head = `${OBS_KIND_TEXT[o.kind]} #${o.nodeId} · 상태 ${o.sourceState}`;
+  const head = `${OBS_KIND_TEXT[o.kind]} #${o.nodeId} / 상태 ${o.sourceState}`;
   return o.authority === "model_claim"
-    ? `${head} · 모델 주장(${CONFIDENCE_TEXT[o.claimedConfidence]}, 검증 안 됨)`
-    : `${head} · 검증 안 된 참조`;
+    ? `${head} / 모델 주장(${CONFIDENCE_TEXT[o.claimedConfidence]}, 검증 안 됨)`
+    : `${head} / 검증 안 된 참조`;
 }
 
 export const ISSUE_TEXT: Record<IssueCode, string> = {
@@ -92,7 +92,7 @@ export const FAILURE_TEXT: Record<KgFailure, string> = {
   method: "허용되지 않은 조회 방식입니다.",
   scope_unavailable: "이 점검의 작업 문맥을 하나로 확인할 수 없습니다.",
   too_large:
-    "그래프가 조회 상한(노드 2,000 · 관계 5,000 · 출처 5,000 · 문제 5,000 · 16MiB)을 넘었습니다. 잘라서 보이지 않습니다.",
+    "그래프가 조회 상한(노드 2,000 / 관계 5,000 / 출처 5,000 / 문제 5,000 / 16MiB)을 넘었습니다. 잘라서 보이지 않습니다.",
   store_unavailable: "자산 저장소를 지금 읽지 못했습니다.",
   offline: "엔진에 연결하지 못했습니다.",
   contract: "응답이 KG 조회 v1 계약과 달라 그리지 않습니다.",
@@ -198,16 +198,16 @@ export function buildKgView(g: KgGraph): KgView {
 export function provenanceTitle(p: KgProvenance): string {
   switch (p.kind) {
     case "task_asset_link":
-      return `작업 #${p.taskId} 연결 · ${LINK_SOURCE_TEXT[p.source]}`;
+      return `작업 #${p.taskId} 연결 / ${LINK_SOURCE_TEXT[p.source]}`;
     case "asset_task_ids":
-      return `작업 #${p.taskId} 연결 · 출처 행 없음`;
+      return `작업 #${p.taskId} 연결 / 출처 행 없음`;
     case "task_scope":
-      return `작업 #${p.taskId} 범위 #${p.scopeId} · ${SCOPE_SOURCE_TEXT[p.source]}`;
+      return `작업 #${p.taskId} 범위 #${p.scopeId} / ${SCOPE_SOURCE_TEXT[p.source]}`;
     case "exploration_anchor":
       return `작업 #${p.taskId} 탐색 앵커 #${p.nodeId}`;
     case "task_relation":
       return `작업 #${p.taskId} ← 직접 원천 작업 #${p.sourceTaskId}`;
     case "asset_fields":
-      return `자산 필드 파생 · ${RULE_TEXT[p.rule]} (부모 #${p.parentAssetId})`;
+      return `자산 필드 파생 / ${RULE_TEXT[p.rule]} (부모 #${p.parentAssetId})`;
   }
 }

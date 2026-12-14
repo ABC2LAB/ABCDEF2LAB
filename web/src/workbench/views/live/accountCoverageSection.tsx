@@ -59,13 +59,13 @@ const authText = (v: string) => (v ? (AUTH_TEXT[v] ?? v) : "기록 없음");
  * (#1052 리뷰 P3-1), 확인 요청 수를 같이 보여 '탐색함'이 넓은 탐색으로 읽히지 않게 한다.
  */
 export const explorationText = (e: NonNullable<AccountCoverage["accounts"][number]["exploration"]>): string =>
-  `${EXPLORE_STATE_TEXT[e.state] ?? e.state} · 요청 ${e.requests} · 그 계정 세션 확인 ${e.confirmedRequests}`;
+  `${EXPLORE_STATE_TEXT[e.state] ?? e.state} / 요청 ${e.requests} / 그 계정 세션 확인 ${e.confirmedRequests}`;
 
 const accountLoginText = (a: AccountCoverage["accounts"][number]) => {
   const exploration = a.exploration?.auth ?? "";
   const diagnosis = a.diagnosis.auth;
   if (exploration && diagnosis && exploration !== diagnosis)
-    return `탐색 ${authText(exploration)} · 진단 ${authText(diagnosis)}`;
+    return `탐색 ${authText(exploration)} / 진단 ${authText(diagnosis)}`;
   return authText(diagnosis || exploration);
 };
 
@@ -74,7 +74,7 @@ export function accessCellText(cell: AccessCell | undefined): string {
   if (!cell) return "요청 안 함";
   const parts = CELL_ORDER.filter((k) => (cell.counts[k] ?? 0) > 0).map((k) => `${CELL_TEXT[k]} ${cell.counts[k]}`);
   if (!parts.length) return "요청 안 함";
-  return cell.lastStatus ? `${parts.join(" · ")} (${cell.lastStatus})` : parts.join(" · ");
+  return cell.lastStatus ? `${parts.join(" / ")} (${cell.lastStatus})` : parts.join(" / ");
 }
 
 /** 다중 계정 진단 요약 한 줄. 결속 계정이 없으면 null. */
@@ -83,8 +83,8 @@ export function coverageSummaryText(c: AccountCoverage): string | null {
   if (entered === 0) return null;
   if (c.journal === "invalid")
     return `입력한 계정 ${entered}개 중 그 계정 세션으로 탐색한 계정 ${explored}개입니다. 진단 기록을 확인할 수 없어 다중 계정 진단 범위는 모릅니다.`;
-  if (allAccountsCovered) return `입력한 계정 ${entered}개 모두 그 계정 세션으로 탐색 · 진단 요청을 보냈습니다.`;
-  return `입력한 계정 ${entered}개 중 그 계정 세션으로 탐색한 계정 ${explored}개 · 진단 요청을 보낸 계정 ${diagnosed}개입니다. 다중 계정 진단 완료가 아닙니다.`;
+  if (allAccountsCovered) return `입력한 계정 ${entered}개 모두 그 계정 세션으로 탐색 / 진단 요청을 보냈습니다.`;
+  return `입력한 계정 ${entered}개 중 그 계정 세션으로 탐색한 계정 ${explored}개 / 진단 요청을 보낸 계정 ${diagnosed}개입니다. 다중 계정 진단 완료가 아닙니다.`;
 }
 
 export function AccountCoverageSection({ taskId, active }: { taskId: string | null; active: boolean }) {
@@ -100,9 +100,9 @@ export function AccountCoverageSection({ taskId, active }: { taskId: string | nu
   if (!c && !poll.error) return null;
   return (
     <section className={s.isec} aria-label="계정별 진단 현황">
-      <h2>계정별 진단 현황 (시험 계정 · 관찰)</h2>
+      <h2>계정별 진단 현황 (시험 계정 / 관찰)</h2>
       <p className={s.help}>
-        그 계정 세션으로 실제로 보낸 요청만 셉니다(전송 통제 관찰). 칸은 관찰이고 판정이 아닙니다 — 접근 성공 · 위반은
+        그 계정 세션으로 실제로 보낸 요청만 셉니다(전송 통제 관찰). 칸은 관찰이고 판정이 아닙니다 — 접근 성공 / 위반은
         확정 단계 판정만 정합니다. 미검증 영역은 '취약점 없음'이 아닙니다.
       </p>
       {poll.error ? (
@@ -142,7 +142,7 @@ function AccountCoverageBody({ c }: { c: AccountCoverage }) {
       {c.journal === "invalid" ? <p className={s.help}>전송 통제 기록을 검증하지 못해 진단 칸을 모릅니다.</p> : null}
       {c.accounts.length > 0 ? (
         <div style={wrapStyle}>
-          <table style={tableStyle} aria-label="계정별 로그인 · 탐색 · 진단">
+          <table style={tableStyle} aria-label="계정별 로그인 / 탐색 / 진단">
             <thead>
               <tr>
                 <th scope="col" style={{ ...thCol, textAlign: "left" }}>
@@ -177,11 +177,11 @@ function AccountCoverageBody({ c }: { c: AccountCoverage }) {
                   <td style={tdStyle}>
                     {c.journal === "invalid"
                       ? "기록 확인 불가"
-                      : `${a.diagnosis.requests}건 · 경로 ${a.diagnosis.paths}`}
-                    {c.journal !== "invalid" && a.diagnosis.denied ? ` · 거부 ${a.diagnosis.denied}` : ""}
+                      : `${a.diagnosis.requests}건 / 경로 ${a.diagnosis.paths}`}
+                    {c.journal !== "invalid" && a.diagnosis.denied ? ` / 거부 ${a.diagnosis.denied}` : ""}
                   </td>
                   <td style={tdStyle}>
-                    {a.unverified.length ? a.unverified.map((r) => UNVERIFIED_TEXT[r]).join(" · ") : "없음"}
+                    {a.unverified.length ? a.unverified.map((r) => UNVERIFIED_TEXT[r]).join(" / ") : "없음"}
                   </td>
                 </tr>
               ))}
@@ -241,7 +241,7 @@ function AccountCoverageBody({ c }: { c: AccountCoverage }) {
             c.exploration.mixedSessions ? `탐색에서 세션이 섞인 요청 ${c.exploration.mixedSessions}건` : "",
           ]
             .filter(Boolean)
-            .join(" · ") || "모든 요청이 한 계정 또는 비로그인으로 귀속됐습니다."}
+            .join(" / ") || "모든 요청이 한 계정 또는 비로그인으로 귀속됐습니다."}
         </p>
       )}
     </>

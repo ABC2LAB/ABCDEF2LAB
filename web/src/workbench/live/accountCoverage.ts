@@ -428,18 +428,18 @@ export function accountSplitLines(c: AccountCoverage): string[] {
   const exploration =
     r.explorationCap === null ? counted(r.explorationRequests) : share(r.explorationRequests, r.explorationCap, "상한");
   const lines = [
-    `요청 몫(측정만, 계정별 한도 없음) · 회차 대상 요청 ${r.runRequests}건 중 탐색 ${exploration} · 진단 ${counted(r.diagnosisRequests)} · 확정 ${share(r.confirmationRequests, r.confirmationCap, "몫")}`,
+    `요청 몫(측정만, 계정별 한도 없음) / 회차 대상 요청 ${r.runRequests}건 중 탐색 ${exploration} / 진단 ${counted(r.diagnosisRequests)} / 확정 ${share(r.confirmationRequests, r.confirmationCap, "몫")}`,
   ];
   const diagnosis = (n: number) => (c.journal === "invalid" ? "모름" : `${n}`);
-  const anon = `비로그인 탐색 ${c.anonymous.exploration ? c.anonymous.exploration.requests : "모름"} · 진단 ${diagnosis(c.anonymous.diagnosis.requests)}`;
+  const anon = `비로그인 탐색 ${c.anonymous.exploration ? c.anonymous.exploration.requests : "모름"} / 진단 ${diagnosis(c.anonymous.diagnosis.requests)}`;
   const accounts = c.accounts.map((a) => {
     const login = sp.loginKnown ? sp.login[a.label] : undefined;
     const loginText = login
-      ? `로그인 ${loginTotal(login)}${login.confirmationBorrowed ? `(빌린 방법 ${login.confirmationBorrowed})` : ""}${login.contrastProbes ? ` · 대조 시도 ${login.contrastProbes}` : ""}`
+      ? `로그인 ${loginTotal(login)}${login.confirmationBorrowed ? `(빌린 방법 ${login.confirmationBorrowed})` : ""}${login.contrastProbes ? ` / 대조 시도 ${login.contrastProbes}` : ""}`
       : "로그인 모름";
-    return `${a.label} 탐색 ${a.exploration ? a.exploration.requests : "모름"} · 진단 ${diagnosis(a.diagnosis.requests)} · ${loginText}`;
+    return `${a.label} 탐색 ${a.exploration ? a.exploration.requests : "모름"} / 진단 ${diagnosis(a.diagnosis.requests)} / ${loginText}`;
   });
-  lines.push(`계정별 요청 · ${[anon, ...accounts].join(" / ")}`);
+  lines.push(`계정별 요청 / ${[anon, ...accounts].join(" / ")}`);
   const budget: string[] = [];
   if (c.exploration.reason === "cap_exhausted") budget.push("탐색이 상한에서 멈춤");
   const capped = c.accounts.filter((a) => a.exploration?.state === "not_explored_budget").map((a) => a.label);
@@ -452,11 +452,11 @@ export function accountSplitLines(c: AccountCoverage): string[] {
   if (m) {
     const of = (n: number | null) => (n === null ? "" : `/${n}`);
     budget.push(
-      `모델 호출 ${m.requests}${of(m.budgetRequests)}회 · 입력 토큰 ${m.inputTokens}${of(m.budgetInputTokens)} · 출력 토큰 ${m.outputTokens}${of(m.budgetOutputTokens)}`,
+      `모델 호출 ${m.requests}${of(m.budgetRequests)}회 / 입력 토큰 ${m.inputTokens}${of(m.budgetInputTokens)} / 출력 토큰 ${m.outputTokens}${of(m.budgetOutputTokens)}`,
     );
     if (!m.usageKnown && m.unknownUsageCalls)
       budget.push(`토큰은 ${m.unknownUsageCalls}회 호출을 예약 상한으로 정산한 상한값`);
   } else budget.push("모델 사용량 모름");
-  lines.push(budget.join(" · "));
+  lines.push(budget.join(" / "));
   return lines;
 }

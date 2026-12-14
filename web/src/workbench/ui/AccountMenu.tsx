@@ -239,7 +239,7 @@ export function AccountMenu() {
         >
           <Icon name="login" />
           <span>
-            로그인<small>아이디 · 비밀번호</small>
+            로그인<small>아이디 / 비밀번호</small>
           </span>
         </button>
       ) : null}

@@ -79,7 +79,7 @@ export function TargetAccountsLive() {
             {targetsFailed ? <p className={s.empty}>대상 목록을 불러오지 못했습니다.</p> : null}
             {!targets && !targetsFailed ? <p className={s.empty}>대상 목록 불러오는 중…</p> : null}
             {targets && targets.length === 0 ? (
-              <p className={s.empty}>승인된 대상이 없습니다. 대상을 먼저 등록 · 승인하면 그 대상의 계정이 보입니다.</p>
+              <p className={s.empty}>승인된 대상이 없습니다. 대상을 먼저 등록 / 승인하면 그 대상의 계정이 보입니다.</p>
             ) : null}
             {targets && targets.length > 0 ? (
               <select
@@ -92,7 +92,7 @@ export function TargetAccountsLive() {
                 {targets.map((t) => (
                   <option key={t.id} value={t.id}>
                     {t.origin}
-                    {t.state ? ` · ${t.state}` : ""}
+                    {t.state ? ` / ${t.state}` : ""}
                   </option>
                 ))}
               </select>

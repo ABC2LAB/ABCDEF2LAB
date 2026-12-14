@@ -112,7 +112,7 @@ export const urlStateLabels = {
   ready: "실행 전 검증 완료",
   preparing: "진단 준비 중",
   running: "엔진 실행 중",
-  stopping: "중지·마감 중",
+  stopping: "중지/마감 중",
   completed: "실행 마감",
   cancelled: "중지됨",
   failed: "진단 실패",
@@ -126,7 +126,7 @@ export const urlPhaseLabels = {
   authority: "실행 권위 결속",
   gateway: "Gateway 준비",
   execution: "대상 진단",
-  closure: "감사·마감",
+  closure: "감사/마감",
   report: "결과 저장",
 } as const;
 export type URLDiagnosisJob = {
@@ -1137,13 +1137,13 @@ export function matchURLHandle(job: URLDiagnosisJob, handle: URLJobHandle): URLD
 export const urlReasonLabels: Record<string, string> = {
   installation_unavailable: "설치자의 보호된 실행 설정을 사용할 수 없어요.",
   installation_model_invalid:
-    "모델 설치·제공자·비용 한도 또는 승인 만료·소비 여부를 확인해야 해요. 운영자에게 새 승인을 요청해 주세요.",
-  installation_check_failed: "모델 키·프로필 또는 보호된 설치가 바뀌었거나 사용할 수 없어요. 운영자가 확인해야 해요.",
+    "모델 설치/제공자/비용 한도 또는 승인 만료/소비 여부를 확인해야 해요. 운영자에게 새 승인을 요청해 주세요.",
+  installation_check_failed: "모델 키/프로필 또는 보호된 설치가 바뀌었거나 사용할 수 없어요. 운영자가 확인해야 해요.",
   approval_expired: "설치된 진단 승인이 만료됐어요.",
   external_transfer_consent_required:
     "이 설치의 외부 전송 동의가 없어 외부 모델 점검을 시작할 수 없어요. 새 점검 화면에서 관리자가 한 번 동의해 주세요.",
-  model_budget_invalid: "승인된 모델 요청·토큰·USD 예산을 결속할 수 없어요.",
-  model_usage_unknown: "모델 응답·사용량·비용을 확인하지 못했어요. 예약을 유지하고 후속 호출을 차단했어요.",
+  model_budget_invalid: "승인된 모델 요청/토큰/USD 예산을 결속할 수 없어요.",
+  model_usage_unknown: "모델 응답/사용량/비용을 확인하지 못했어요. 예약을 유지하고 후속 호출을 차단했어요.",
   status_read_failed:
     "실행 상태를 정한 횟수만큼 다시 물어도 확인하지 못해 실행을 멈췄어요. 결과를 확인하지 못했어요. 취소나 완료로 보지 않아요.",
   diagnostic_logging_incomplete:
@@ -1168,14 +1168,14 @@ export const urlReasonLabels: Record<string, string> = {
   reset_state_unavailable: "대상 리셋 상태를 확인하지 못해 시작하지 않았어요.",
   target_changed: "실행 준비 뒤 대상 승인 세대가 바뀌어 시작하지 않았어요.",
   target_approval_changed: "대상 승인이 바뀌어 점검을 대상에 묶지 못해 시작하지 않았어요.",
-  budget_exhausted: "승인된 실행·모델 예산이 소진됐어요.",
+  budget_exhausted: "승인된 실행/모델 예산이 소진됐어요.",
   unknown: "준비 또는 실행 결과를 확인하지 못했어요.",
   // 실행 실패 · 결과 불명 · 중지 사유(#979 B1, 계약 run-outcome-states §3.1, 사용자 11/29). 중지(cancelled)는 운영자 중지와
   // 그 밖의 까닭(대상 철회 · 계정 변경 · 재확인 실패 · 진행 저장 실패 · 시간 한도)이 갈려 보이게 쓴다
   stop_requested: "운영자가 점검을 멈췄어요.",
   target_ended: "대상 승인이 철회되거나 만료돼 점검을 멈췄어요.",
-  account_binding_changed: "결속한 시험 계정이 해제·만료되거나 바뀌어 점검을 멈췄어요.",
-  authority_recheck_failed: "실행 중 설치·위임을 다시 확인하지 못해 점검을 멈췄어요.",
+  account_binding_changed: "결속한 시험 계정이 해제/만료되거나 바뀌어 점검을 멈췄어요.",
+  authority_recheck_failed: "실행 중 설치/위임을 다시 확인하지 못해 점검을 멈췄어요.",
   progress_save_failed: "점검 진행 상태를 저장하지 못해 점검을 멈췄어요.",
   run_time_limit_reached: "회차 실행 시간 한도에 닿아 점검이 끊겼어요.",
   installation_changed: "실행 중 설치 내용이 바뀌어 점검을 멈췄어요.",
@@ -1254,7 +1254,7 @@ export function urlBusyReason(cause: unknown): URLBusyReason | undefined {
  */
 export const urlBusyReasonLabels: Record<URLBusyReason, string> = {
   run_active: "다른 점검이 진행 중이라 새 점검을 시작하지 않았어요. 그 점검이 끝나면 시작해 주세요.",
-  run_stopping: "다른 점검이 중지·마감 중이라 시작하지 않았어요. 잠시 뒤 상태를 다시 조회해 주세요.",
+  run_stopping: "다른 점검이 중지/마감 중이라 시작하지 않았어요. 잠시 뒤 상태를 다시 조회해 주세요.",
   candidate_verification_active: "선택 후보 검증이 진행 중이라 시작하지 않았어요. 검증이 끝나면 시작해 주세요.",
   closure_unconfirmed:
     "이전 점검의 결과나 마감을 확인하지 못해 시작하지 않았어요. 조금 기다리거나 운영자에게 알려 주세요.",
@@ -1264,7 +1264,7 @@ export const urlBusyReasonLabels: Record<URLBusyReason, string> = {
   multiple_blockers: "여러 작업이 새 시작을 막고 있어요. 운영자 확인이 필요해요.",
   // 시작 전 E② 감사 Host 확인(#1046). 복구 필요는 운영자가 서버에서 오프라인으로 풀어야 하고 멈춘 작업 해제와는 다른 길이다
   e2_host_recovery_required:
-    "E② 복구 필요 · 이전 점검이 남긴 전송 통제 감사 기록이 열려 있어 새 점검을 시작하지 않았어요. 운영자가 서버에서 오프라인 E② 복구를 마친 뒤 다시 시작해 주세요. 멈춘 작업 해제로는 풀리지 않아요.",
+    "E② 복구 필요 / 이전 점검이 남긴 전송 통제 감사 기록이 열려 있어 새 점검을 시작하지 않았어요. 운영자가 서버에서 오프라인 E② 복구를 마친 뒤 다시 시작해 주세요. 멈춘 작업 해제로는 풀리지 않아요.",
   e2_host_unavailable:
     "E② 감사 Host가 응답하지 않거나 다른 실행이 쓰고 있어 새 점검을 시작하지 않았어요. 잠시 뒤 다시 시작하고, 계속되면 운영자에게 알려 주세요.",
 };
@@ -1276,15 +1276,15 @@ export function urlDiagnosisError(cause: unknown): string {
     if (cause.status === 404)
       return "저장된 요청을 찾지 못했어요. 실행되지 않았다고 단정하거나 자동 재전송하지 않아요.";
     if (cause.message === "budget_exhausted")
-      return "승인된 실행·모델 예산이 소진됐어요. 새 실행을 자동으로 만들지 않아요.";
+      return "승인된 실행/모델 예산이 소진됐어요. 새 실행을 자동으로 만들지 않아요.";
     if (cause.message === "external_transfer_confirmation_required")
-      return "외부 모델 점검은 비용 상한 · 범위 시작 확인에 체크해야 시작할 수 있어요.";
+      return "외부 모델 점검은 비용 상한 / 범위 시작 확인에 체크해야 시작할 수 있어요.";
     if (cause.message === "approval_required")
       return "설치자 승인이 필요해요. URL 입력이나 사용자 확인만으로 실행 권위가 생기지 않아요.";
     const busy = urlBusyReason(cause);
     if (busy) return urlBusyReasonLabels[busy];
-    if (cause.status === 409) return "승인 범위·설정 세대·실행 상태가 바뀌었어요. 현재 상태를 다시 조회해 주세요.";
-    if (cause.status === 422) return "입력 또는 서버 응답 계약을 확인하지 못했어요. 실행·완료로 판단하지 않아요.";
+    if (cause.status === 409) return "승인 범위/설정 세대/실행 상태가 바뀌었어요. 현재 상태를 다시 조회해 주세요.";
+    if (cause.status === 422) return "입력 또는 서버 응답 계약을 확인하지 못했어요. 실행/완료로 판단하지 않아요.";
     if (cause.status === 503) return "준비 서비스의 응답을 확인하지 못했어요. 같은 진단의 상태만 다시 조회해 주세요.";
   }
   return "응답을 확인하지 못했어요. 자동 재전송하지 않고 같은 진단의 상태만 다시 조회해 주세요.";

@@ -95,7 +95,7 @@ const fmtTime = (iso: string): string => {
 export function e3ConfirmationShareText(share: PolicyLimits["e3Confirmation"]): string {
   if (!share) return "정하지 않음(이전 회차)";
   if (share.requests === 0) return "꺼짐(0)";
-  return `${share.requests}건 · ${share.timeoutMs / 1000}초`;
+  return `${share.requests}건 / ${share.timeoutMs / 1000}초`;
 }
 
 /** 한 전송 규칙 — 승인된 origin·IP·경로·메서드·자격 헤더(이름만). methods 가 비면 '전부'가 아니라 '차단'으로 명시. */
@@ -237,7 +237,7 @@ export function UrlControlPolicyLive() {
           <div className={s.note} role="note">
             <Icon name="info" />
             <span>
-              승인된 전송 범위(어디로·무엇을·얼마나)와 감사 결속만 보입니다. 계정은 라벨만, 자격 값·감사 키·토큰 원문은
+              승인된 전송 범위(어디로/무엇을/얼마나)와 감사 결속만 보입니다. 계정은 라벨만, 자격 값/감사 키/토큰 원문은
               표시하지 않습니다. 범위는 여기서 고치지 않고 대상 등록에서 승인합니다.
             </span>
           </div>
@@ -313,17 +313,17 @@ export function UrlControlPolicyLive() {
                             : { ...chipBase, background: "var(--ok-bg)", color: "var(--ok)", borderColor: "var(--ok)" }
                         }
                       >
-                        {expired ? "유효기간 밖(만료·미발효)" : "유효기간 내"}
+                        {expired ? "유효기간 밖(만료/미발효)" : "유효기간 내"}
                       </span>
                     </div>
                     <p className={s.help}>
-                      ‘승인됨’은 전송 경계가 허용하는 범위일 뿐, 실제로 그만큼 보냈다는 뜻이 아닙니다 — 실제 전송·차단은
+                      ‘승인됨’은 전송 경계가 허용하는 범위일 뿐, 실제로 그만큼 보냈다는 뜻이 아닙니다 — 실제 전송/차단은
                       전송 통제 흐름에서 봅니다.
                     </p>
                   </section>
                 ) : null}
                 <section className={s.isec} aria-label="정책 메타">
-                  <h2>정책 · 승인 · 감사</h2>
+                  <h2>정책 / 승인 / 감사</h2>
                   <div style={chipRow}>
                     <span style={monoChip}>정책 {policy.policyRef}</span>
                     <span style={monoChip}>개정 {policy.policyRevision}</span>
@@ -338,7 +338,7 @@ export function UrlControlPolicyLive() {
                   <p className={s.help}>
                     결속 시험 계정:{" "}
                     {policy.accounts.length ? (
-                      <span className={s.mono}>{policy.accounts.join(" · ")}</span>
+                      <span className={s.mono}>{policy.accounts.join(" / ")}</span>
                     ) : (
                       "없음(자격 없이 전송)"
                     )}
@@ -350,7 +350,7 @@ export function UrlControlPolicyLive() {
                     <div className={cx(s.note, s.warn)} role="note">
                       <Icon name="alert" />
                       <span>
-                        지금은 정책 유효기간 밖입니다(만료·미발효). 이 정책으로는 새 전송을 신뢰할 수 없습니다.
+                        지금은 정책 유효기간 밖입니다(만료/미발효). 이 정책으로는 새 전송을 신뢰할 수 없습니다.
                       </span>
                     </div>
                   ) : null}
@@ -406,7 +406,7 @@ export function UrlControlPolicyLive() {
                     </span>
                     <span
                       style={neutralChip}
-                      title="E③ 확정 단계에 따로 떼어 둔 대상 요청 수·시간입니다. 모델 단계는 이 몫을 뺀 범위에서 돕니다."
+                      title="E③ 확정 단계에 따로 떼어 둔 대상 요청 수/시간입니다. 모델 단계는 이 몫을 뺀 범위에서 돕니다."
                     >
                       확정 단계 몫 <b>{e3ConfirmationShareText(policy.limits.e3Confirmation)}</b>
                     </span>
@@ -414,8 +414,8 @@ export function UrlControlPolicyLive() {
                 </section>
               </div>
               <div className={s.polcol}>
-                <section className={s.isec} aria-label="어디로·무엇을">
-                  <h2>승인된 전송 범위 (어디로 · 무엇을)</h2>
+                <section className={s.isec} aria-label="어디로/무엇을">
+                  <h2>승인된 전송 범위 (어디로 / 무엇을)</h2>
                   {missingMethods.length ? (
                     <div className={cx(s.note, s.warn)} role="note">
                       <Icon name="alert" />

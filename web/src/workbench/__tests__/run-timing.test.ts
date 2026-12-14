@@ -81,7 +81,7 @@ describe("점검 시작 · 경과 · 소요 표시 (diagnosis-run-timing.md 화�
     expect(runStartText(j)).toBeNull();
     expect(runStartMissingWhy(j)).toBe("서버가 시작 시각을 남기지 않은 이전 회차입니다");
     expect(runDurationSec(j)).toBeNull();
-    expect(runDurationMissingWhy(j)).toBe("시작·마감 시각이 둘 다 있을 때만 셉니다");
+    expect(runDurationMissingWhy(j)).toBe("시작/마감 시각이 둘 다 있을 때만 셉니다");
   });
 
   it("상태를 아직 못 읽었으면 값이 없다", () => {
@@ -102,7 +102,7 @@ describe("남은 시간 (diagnosis-run-timing.md §시간 상한, #991 화면 �
     const j = job("running_with_time_limit");
     const left = runTimeLeft(j, browser, LATE);
     expect(left).toEqual({ runSec: 6 * 60 + 57, modelSec: 3 * 60 + 7 });
-    expect(runTimeLeftText(left as NonNullable<typeof left>)).toBe(`${fmtDur(417)} · 모델 호출 ${fmtDur(187)} 남음`);
+    expect(runTimeLeftText(left as NonNullable<typeof left>)).toBe(`${fmtDur(417)} / 모델 호출 ${fmtDur(187)} 남음`);
     // 시계 차를 무시했으면 3분이 더 남은 것처럼 보였을 것
     expect(runTimeLeft(j, browser, 0)?.runSec).toBe(417 + 180);
   });
@@ -111,7 +111,7 @@ describe("남은 시간 (diagnosis-run-timing.md §시간 상한, #991 화면 �
     const j = job("running_with_time_limit");
     const after = runTimeLeft(j, browser + 4 * 60_000, LATE);
     expect(after).toEqual({ runSec: 2 * 60 + 57, modelSec: 0 });
-    expect(runTimeLeftText(after as NonNullable<typeof after>)).toBe(`${fmtDur(177)} · 모델 호출 마감됨`);
+    expect(runTimeLeftText(after as NonNullable<typeof after>)).toBe(`${fmtDur(177)} / 모델 호출 마감됨`);
     expect(runTimeLeft(j, browser + 60 * 60_000, LATE)).toEqual({ runSec: 0, modelSec: 0 });
   });
 

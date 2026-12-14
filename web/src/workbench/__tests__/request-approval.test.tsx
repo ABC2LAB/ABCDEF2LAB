@@ -145,7 +145,7 @@ it("409 on decision: server refused (not applied) — says so and reloads, no re
   const button = await mount();
   vi.mocked(apiFetch)
     .mockResolvedValueOnce(row)
-    .mockRejectedValueOnce(new ApiError(409, "이미 결정되었거나 만료·취소된 요청입니다"));
+    .mockRejectedValueOnce(new ApiError(409, "이미 결정되었거나 만료/취소된 요청입니다"));
   fireEvent.click(button);
   expect((await screen.findByRole("status")).textContent).toBe(NOT_SENT_TEXT.conflict);
   expect(screen.queryByText(/결정 결과 불명/)).toBeNull();
@@ -230,10 +230,10 @@ it("승인 미리보기는 서버가 준 경로 · 질의 · 본문 칸을 가�
 it("질의 · 본문이 없는 요청은 빈 칸 안내만, 예전 승인 기록의 '표시 제한' 안내는 그대로 보인다", () => {
   const empty = { ...row, input_preview: {} } as RequestApproval;
   const { unmount } = render(<ApprovalRequestCode row={empty} />);
-  expect(screen.getByText(/\(query · body 입력 없음\)/)).toBeInTheDocument();
+  expect(screen.getByText(/\(query \/ body 입력 없음\)/)).toBeInTheDocument();
   expect(screen.queryByText(/공개로 지정된/)).toBeNull();
   unmount();
-  const limit = "호스트가 공개로 지정한 경로와 입력만 표시합니다. 비공개 입력·상태 변경 영향은 확인되지 않았습니다.";
+  const limit = "호스트가 공개로 지정한 경로와 입력만 표시합니다. 비공개 입력/상태 변경 영향은 확인되지 않았습니다.";
   render(<ApprovalRequestCode row={{ ...row, input_preview: { "표시 제한": limit } } as RequestApproval} />);
   expect(screen.getByRole("note")).toHaveTextContent(`표시 제한: ${limit}`);
 });

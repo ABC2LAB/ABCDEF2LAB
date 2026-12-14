@@ -71,7 +71,7 @@ describe("PriceCapsLine (보고서 머리 토큰 밑 한 줄, 사용자 12/03)",
     expect(readDiagnosisRun).toHaveBeenCalledTimes(1);
     expect(line.textContent).toBe("단가 상한 입 $0.2 출 $1.5설치 때 상한 사용");
     // 자세한 글(왜 설치 상한을 썼는지)은 마우스 글로
-    expect(line.getAttribute("title")).toMatch(/단가 목록을 읽지 못함.*설치 때 승인한 상한 입력 \$0\.2 · 출력 \$1\.5/);
+    expect(line.getAttribute("title")).toMatch(/단가 목록을 읽지 못함.*설치 때 승인한 상한 입력 \$0\.2 \/ 출력 \$1\.5/);
   });
 
   it("저장 확인 전 404를 빈 값으로 굳히지 않는다", async () => {

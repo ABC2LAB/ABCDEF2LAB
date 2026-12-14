@@ -68,7 +68,7 @@ export function ExternalModelSettings({
     const apiKey = secret.current.value;
     secret.current.value = "";
     if (!expectedModel) {
-      setMessage("운영자가 외부 모델 승인 · 제공자 · 비용 한도를 먼저 설치해야 합니다.");
+      setMessage("운영자가 외부 모델 승인 / 제공자 / 비용 한도를 먼저 설치해야 합니다.");
       return;
     }
     if (!apiKey) {
@@ -146,7 +146,7 @@ export function ExternalModelSettings({
           </button>
         </div>
       )}
-      {!profile ? <p role="alert">운영자가 외부 모델 승인 · 제공자 · 비용 한도를 먼저 설치해야 합니다.</p> : null}
+      {!profile ? <p role="alert">운영자가 외부 모델 승인 / 제공자 / 비용 한도를 먼저 설치해야 합니다.</p> : null}
       <span role="status" className={s.help}>
         {checking ? "등록된 키 확인 중…" : message}
       </span>

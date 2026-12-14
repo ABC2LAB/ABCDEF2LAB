@@ -213,25 +213,25 @@ it("추이 차트: 대상 이름 줄 · 끝까지 못 간 점검 표식(진단 �
   render(<TrendChart groups={groups} onOpen={onOpen} />);
   // 대상마다 묶음 하나, 이름은 묶음 밑에
   for (const host of ["admin.example", "fail.example", "zero.example", "part.example", "shop.example"])
-    expect(screen.getByRole("listitem", { name: `${host} · 점검 1회` })).toBeInTheDocument();
+    expect(screen.getByRole("listitem", { name: `${host} / 점검 1회` })).toBeInTheDocument();
 
   // 대시보드 글엔 괄호 덧말을 쓰지 않는다(사용자 11/27)
-  const stopped = screen.getByRole("button", { name: /admin\.example — 중지 · 판정 없음$/ });
+  const stopped = screen.getByRole("button", { name: /admin\.example — 중지 \/ 판정 없음$/ });
   expect(within(stopped).getAllByText("■").length).toBeGreaterThan(0);
   expect(within(stopped).queryByText("0")).toBeNull();
 
-  const failed = screen.getByRole("button", { name: /fail\.example — 진단 실패 · 판정 없음$/ });
+  const failed = screen.getByRole("button", { name: /fail\.example — 진단 실패 \/ 판정 없음$/ });
   expect(within(failed).getAllByText("✕").length).toBeGreaterThan(0);
 
   // 정상으로 끝난 0건은 진짜 0 이다
-  const zero = screen.getByRole("button", { name: /zero\.example — 확정 0 · 검토 필요 0/ });
+  const zero = screen.getByRole("button", { name: /zero\.example — 확정 0 \/ 검토 필요 0/ });
   // 막대 자리의 0 하나 + 말풍선의 판정 세 갈래 수(정책상 허용은 대시보드에 없다, 사용자 11/30)
   expect(within(zero).getAllByText("0")).toHaveLength(4);
   expect(zero).not.toHaveTextContent("정책상 허용");
 
   // 중지했어도 남은 결과는 그리고, 일부라는 것을 적는다
-  const partial = screen.getByRole("button", { name: /part\.example — 중지 · 일부 결과 · 확정 0 · 검토 필요 2/ });
-  expect(within(partial).getByText("중지 · 남은 결과만")).toBeInTheDocument();
+  const partial = screen.getByRole("button", { name: /part\.example — 중지 \/ 일부 결과 \/ 확정 0 \/ 검토 필요 2/ });
+  expect(within(partial).getByText("중지 / 남은 결과만")).toBeInTheDocument();
 
   screen.getByRole("button", { name: /shop\.example — 확정 1/ }).click();
   expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ id: "5" }));
@@ -259,7 +259,7 @@ it("얇은 막대: max 를 주면 그 목록의 가장 큰 합에 대한 비율�
 
 it("전송 통제 낱말은 '막음'으로 하나다(줄의 '막음 n' = 정책으로 막음 + 미지원 경로 막음)", () => {
   const names = E2_PARTS.map(([, name]) => name);
-  expect(names).toEqual(["허용 · 응답 받음", "정책으로 막음", "미지원 경로 막음", "결과 불명 · 실패"]);
+  expect(names).toEqual(["허용 / 응답 받음", "정책으로 막음", "미지원 경로 막음", "결과 불명 / 실패"]);
   expect(names.join(" ")).not.toMatch(/거부|차단/);
 });
 
@@ -437,7 +437,7 @@ it("전송 통제 카드 머리는 수에서 뺀 점검(검증 실패 · 못 읽
   expect(e2CardSubOf(e2TallyOf(rows, (r) => runs.get(r.id)))).toBeNull();
   runs.set("2", endedWith("invalid"));
   runs.set("1", run("error"));
-  expect(e2CardSubOf(e2TallyOf(rows, (r) => runs.get(r.id)))).toBe("검증 실패 1건 뺌 · 못 읽음 1건 뺌");
+  expect(e2CardSubOf(e2TallyOf(rows, (r) => runs.get(r.id)))).toBe("검증 실패 1건 뺌 / 못 읽음 1건 뺌");
 });
 
 // ── #978 머지 뒤 리뷰(이경준): 503 은 조회 실패 · 흐름을 못 읽은 점검 ──
@@ -661,7 +661,7 @@ it("확정 수와 목록의 확정 줄 수가 같다 — E③ 확정 단계 확�
   render(<VulnTable rows={shown} onOpen={noop} />);
   const lines = screen.getAllByRole("listitem").map((li) => li.textContent ?? "");
   expect(lines).toHaveLength(4);
-  expect(lines.filter((l) => /^위험도 미평가orders · 교차 계정 조회.*확정/.test(l))).toHaveLength(2);
+  expect(lines.filter((l) => /^위험도 미평가orders \/ 교차 계정 조회.*확정/.test(l))).toHaveLength(2);
   expect(
     within(screen.getByRole("group", { name: "위험도로 거르기" }))
       .getAllByRole("button")
@@ -693,8 +693,8 @@ it("원형 조각은 위험도별: 심각 · 높음 · 중간 · 낮음 넷 + �
 
 it("원형: 0 이 아닌 위험도 조각만 그리고(등급 색), 합이 0 이면 빈 고리 하나", () => {
   const parts = sevParts([vuln("a", "c", "hi", "x"), vuln("b", "r", "hi", "x"), vuln("c", "u", "mid", "x")]);
-  const { container } = render(<Donut parts={parts} center={3} sub="전체" label="위험도별 · 전체 3" />);
-  const img = screen.getByRole("img", { name: "위험도별 · 전체 3" });
+  const { container } = render(<Donut parts={parts} center={3} sub="전체" label="위험도별 / 전체 3" />);
+  const img = screen.getByRole("img", { name: "위험도별 / 전체 3" });
   const segs = [...img.querySelectorAll("g circle")] as SVGCircleElement[];
   expect(segs.map((c) => c.querySelector("title")?.textContent)).toEqual(["높음 2", "중간 1"]);
   expect(segs.map((c) => c.style.stroke)).toEqual(["var(--ring-hi)", "var(--ring-mid)"]);
@@ -725,7 +725,7 @@ it("전체 취약점 표: 위험도 버튼 · 찾기 · 대상 고르기로 거�
   // 대상 고르기 · 찾기가 거르기 줄 왼쪽 맨 앞(사용자 12/01)
   const tools = screen.getByRole("combobox", { name: "대상" }).closest("div") as HTMLElement;
   expect(tools.firstElementChild).toContainElement(screen.getByRole("combobox", { name: "대상" }));
-  expect(tools.firstElementChild).toContainElement(screen.getByRole("searchbox", { name: "취약점 이름 · 경로 찾기" }));
+  expect(tools.firstElementChild).toContainElement(screen.getByRole("searchbox", { name: "취약점 이름 / 경로 찾기" }));
   expect(screen.queryByRole("group", { name: "판정으로 거르기" })).toBeNull();
   expect(screen.queryByRole("group", { name: "이행점검으로 거르기" })).toBeNull();
   const sev = screen.getByRole("group", { name: "위험도로 거르기" });
@@ -753,13 +753,13 @@ it("전체 취약점 표: 위험도 버튼 · 찾기 · 대상 고르기로 거�
   fireEvent.click(within(sev).getByRole("button", { name: /^전체/ }));
   expect(list()).toHaveLength(13);
 
-  fireEvent.change(screen.getByRole("searchbox", { name: "취약점 이름 · 경로 찾기" }), {
+  fireEvent.change(screen.getByRole("searchbox", { name: "취약점 이름 / 경로 찾기" }), {
     target: { value: "/api/c1" },
   });
   expect(list()).toHaveLength(1);
   fireEvent.click(within(list()[0] as HTMLElement).getByRole("button"));
   expect(onOpen).toHaveBeenCalledWith(rows[0]);
-  fireEvent.change(screen.getByRole("searchbox", { name: "취약점 이름 · 경로 찾기" }), { target: { value: "" } });
+  fireEvent.change(screen.getByRole("searchbox", { name: "취약점 이름 / 경로 찾기" }), { target: { value: "" } });
 
   fireEvent.change(screen.getByRole("combobox", { name: "대상" }), { target: { value: "a.example" } });
   expect(labels()).toEqual(["전체2", "높음1", "낮음1"]);

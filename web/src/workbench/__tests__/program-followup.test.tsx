@@ -350,7 +350,7 @@ describe("프로그램 재현 파서 · 조회", () => {
     expect(programErrorText(new ApiError(409, "followup_plan_changed"))).toContain("계획이 바뀌어");
     expect(programErrorText(new ApiError(503, "followup_execution_unavailable"))).toContain("다시 읽어 확인");
     expect(programErrorText(new ApiError(503, "brand_new_code"))).toBe(
-      "프로그램 재현 요청이 실패했어요 (HTTP 503 · brand_new_code)",
+      "프로그램 재현 요청이 실패했어요 (HTTP 503 / brand_new_code)",
     );
     expect(programErrorText(new ApiError(422, "invalid_contract"))).toContain("계약과 달라");
   });
@@ -519,7 +519,7 @@ describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당�
 
     fireEvent.click(row);
     const panel = screen.getByRole("complementary", { name: "이행점검 상세" });
-    expect(within(panel).getByText("프로그램 재현 · 담당자 판정과 별도")).toBeInTheDocument();
+    expect(within(panel).getByText("프로그램 재현 / 담당자 판정과 별도")).toBeInTheDocument();
     expect(within(panel).getByRole("heading", { name: "제품 확정 원본 제목" })).toBeInTheDocument();
     expect(within(panel).getByText("bola")).toBeInTheDocument();
     fireEvent.click(within(panel).getByRole("button", { name: "프로그램으로 다시 확인" }));
@@ -532,7 +532,7 @@ describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당�
 
     const plan = await within(panel).findByRole("heading", { name: "계획 확인" });
     const planBox = plan.parentElement as HTMLElement;
-    expect(planBox).toHaveTextContent(/최대 10건 · 다시 보내기 없음/);
+    expect(planBox).toHaveTextContent(/최대 10건 \/ 다시 보내기 없음/);
     expect(planBox).toHaveTextContent("10초");
     expect(within(row.closest("section") as HTMLElement).getByText("승인 대기")).toBeInTheDocument();
     fireEvent.click(within(planBox).getByRole("button", { name: "승인하고 실행" }));
@@ -648,15 +648,15 @@ describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당�
     await waitFor(() => expect(within(program).getAllByRole("button")).toHaveLength(1));
     fireEvent.click(within(program).getByRole("button"));
     const panel = screen.getByRole("complementary", { name: "이행점검 상세" });
-    expect(within(panel).getByText("프로그램 재현 · 담당자 판정과 별도")).toBeInTheDocument();
+    expect(within(panel).getByText("프로그램 재현 / 담당자 판정과 별도")).toBeInTheDocument();
     const review = await screen.findByRole("region", { name: "조치별 이행점검 결과" });
     fireEvent.click(within(review).getAllByRole("button")[0] as HTMLElement);
     await settle();
-    expect(within(panel).queryByText("프로그램 재현 · 담당자 판정과 별도")).toBeNull();
-    expect(within(panel).getByText("이행점검 · 후속 #50 기준")).toBeInTheDocument();
+    expect(within(panel).queryByText("프로그램 재현 / 담당자 판정과 별도")).toBeNull();
+    expect(within(panel).getByText("이행점검 / 후속 #50 기준")).toBeInTheDocument();
     // 다시 프로그램 줄을 누르면 프로그램 패널(담당자 표의 고른 줄은 풀린다)
     fireEvent.click(within(program).getByRole("button"));
-    expect(within(panel).getByText("프로그램 재현 · 담당자 판정과 별도")).toBeInTheDocument();
+    expect(within(panel).getByText("프로그램 재현 / 담당자 판정과 별도")).toBeInTheDocument();
     expect(within(review).getAllByRole("button")[0]).not.toHaveAttribute("aria-current");
   });
 

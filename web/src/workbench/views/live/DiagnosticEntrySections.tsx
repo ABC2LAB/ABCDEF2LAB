@@ -25,7 +25,7 @@ const captureStatusLabels: Record<ReproductionStep["capture"]["status"], string>
   failed: "캡처 실패",
   storage_unavailable: "캡처 저장소 사용 불가",
   capacity_omitted: "용량 초과로 생략",
-  binding_invalid: "현재 결속·이미지 검증 실패",
+  binding_invalid: "현재 결속/이미지 검증 실패",
 };
 
 function StoredScreenshot({ task, entry, step }: { task: string; entry: string; step: ReproductionStep }) {
@@ -71,7 +71,7 @@ function StoredScreenshot({ task, entry, step }: { task: string; entry: string; 
         setMessage(
           error instanceof ApiError && (error.status === 404 || error.status === 409)
             ? "현재 회차에서 이미지를 찾지 못했습니다. 현재 증거 버전을 다시 조회하세요."
-            : "현재 증거·권한·이미지 무결성을 확인하지 못했습니다. 이미지 사용을 중지했습니다.",
+            : "현재 증거/권한/이미지 무결성을 확인하지 못했습니다. 이미지 사용을 중지했습니다.",
         );
     } finally {
       if (!controller.signal.aborted) setBusy(false);
@@ -80,7 +80,7 @@ function StoredScreenshot({ task, entry, step }: { task: string; entry: string; 
   if (step.capture.status !== "captured")
     return (
       <p className={s.help}>
-        스크린샷 미확보 — 저장된 요청 시도와 관찰 기록을 확인하세요 · 상태{" "}
+        스크린샷 미확보 — 저장된 요청 시도와 관찰 기록을 확인하세요 / 상태{" "}
         {captureStatusLabels[step.capture.status] ?? "상태 미확인"}
       </p>
     );
@@ -101,7 +101,7 @@ function StoredScreenshot({ task, entry, step }: { task: string; entry: string; 
         </button>
       )}
       <figcaption className={s.help}>
-        {step.capture.captured_at} · SHA256 {step.capture.digest}
+        {step.capture.captured_at} / SHA256 {step.capture.digest}
       </figcaption>
       {message ? <p role="alert">{message}</p> : null}
     </figure>
@@ -115,7 +115,7 @@ function StoredScreenshot({ task, entry, step }: { task: string; entry: string; 
  */
 export function stepHeading(step: Pick<ReproductionStep, "number" | "title">): string {
   const title = stepTitleOf(step);
-  return title ? `요청 ${step.number} · ${title}` : `요청 ${step.number}`;
+  return title ? `요청 ${step.number} / ${title}` : `요청 ${step.number}`;
 }
 
 /**
@@ -127,7 +127,7 @@ export function pocCopyText(entry: RemediationEntry): string {
   const outcome = diagnosticOutcome(entry);
   const out = [
     `${outcome === "confirmed" ? "PoC" : "저장된 근거"} — ${entry.title || entry.entry_id}`,
-    `[${entrySeverityLabel(entry)} · ${diagnosticOutcomeLabels[outcome]}] ID ${entry.entry_id}`,
+    `[${entrySeverityLabel(entry)} / ${diagnosticOutcomeLabels[outcome]}] ID ${entry.entry_id}`,
     "",
   ];
   if (outcome !== "confirmed") out.push("이 기록은 취약점 확정이 아닙니다.", "");
@@ -143,7 +143,7 @@ export function pocCopyText(entry: RemediationEntry): string {
     }
     if (entry.steps_truncated) out.push("실행 관측이 잘렸습니다. 전체 재현 절차로 해석하지 마세요.", "");
   } else out.push("구조화된 실제 재현 단계 미확보. 실행하지 않은 절차를 생성하지 않습니다.", "");
-  out.push("요청 시도 · 응답 관찰:", entry.evidence || "저장된 증거 본문 없음");
+  out.push("요청 시도 / 응답 관찰:", entry.evidence || "저장된 증거 본문 없음");
   if (entry.truncated) out.push("", "실제 도구 출력이 잘렸습니다. 완전한 재현 증거가 아닙니다.");
   // 이어 붙인 뒤 한 번 더 가린다(칸 경계에 걸친 값). 클립보드용이라 엔티티 · 역슬래시로 숨긴 키까지 풀어 본다(#709 리뷰)
   return out.join("\n");
@@ -245,12 +245,12 @@ function EvidenceRaw({ entry }: { entry: RemediationEntry }) {
 export function DiagnosticEntryRequests({ task, entry }: { task: string; entry: RemediationEntry }) {
   return (
     <Isec>
-      <h3>① 요청 시도 · 응답 관찰</h3>
+      <h3>① 요청 시도 / 응답 관찰</h3>
       <RequestSteps task={task} entry={entry} />
       {entry.steps?.length ? null : (
         <section className={s.dcard} aria-label="증거">
           <div className={s["dcard-h"]}>
-            <h4>증거 · 전송 통제 기록</h4>
+            <h4>증거 / 전송 통제 기록</h4>
           </div>
           <EvidenceRaw entry={entry} />
         </section>

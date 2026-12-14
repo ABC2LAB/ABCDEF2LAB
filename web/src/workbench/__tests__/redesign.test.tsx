@@ -192,7 +192,7 @@ describe("레일 현재 표시", () => {
     expect(row).toHaveAttribute("aria-current", "true");
     // 상태 색 점 대신 현재 표시(mk)만 있다
     expect(row.querySelectorAll("span[aria-hidden]")).toHaveLength(1);
-    expect(within(row).getByText("탐색 완료 · 범위 확인 대기")).toBeInTheDocument();
+    expect(within(row).getByText("탐색 완료 / 범위 확인 대기")).toBeInTheDocument();
   });
 });
 
@@ -315,7 +315,7 @@ describe("범위 확인", () => {
     // 막대 · 범례(자동 포함 · 로그인 …) · 아래 '묶음 이름 · 경로 규칙' 글은 없다
     expect(within(found).queryByText(/^자동 포함/)).toBeNull();
     expect(within(found).queryByText(/^로그인/)).toBeNull();
-    expect(within(found).queryByText("묶음 이름 · 경로 규칙")).toBeNull();
+    expect(within(found).queryByText("묶음 이름 / 경로 규칙")).toBeNull();
     expect(screen.queryByText("AI 추정 묶음")).toBeNull();
   });
 
@@ -350,7 +350,7 @@ describe("범위 확인", () => {
     expect(within(insp).getByRole("checkbox", { name: "GET /api/products/1 점검에 포함" })).toBeChecked();
     expect(within(insp).getByText("자동 포함")).toBeInTheDocument();
     // 묶음 줄은 경로 규칙이라고 적는다
-    expect(within(insp).getByText("묶음").nextElementSibling).toHaveTextContent(/ · 경로 규칙$/);
+    expect(within(insp).getByText("묶음").nextElementSibling).toHaveTextContent(/ \/ 경로 규칙$/);
     // 데이터를 바꾸는 경로는 기본으로 빠져 있고 직접 넣는다. 넣으면 알약에 표시되고 상세 딱지도 바뀐다
     fireEvent.click(within(found).getByRole("button", { name: /^PUT \/api\/users\/2/ }));
     expect(getPill).not.toHaveAttribute("aria-current");
@@ -359,7 +359,7 @@ describe("범위 확인", () => {
     expect(within(insp).getByText("제외")).toBeInTheDocument();
     fireEvent.click(write);
     expect(write).toBeChecked();
-    expect(within(insp).getByText("포함 · 보낼 때 승인")).toBeInTheDocument();
+    expect(within(insp).getByText("포함 / 보낼 때 승인")).toBeInTheDocument();
     expect(within(found).getByRole("button", { name: /^PUT \/api\/users\/2.*점검에 포함/ })).toBeInTheDocument();
     for (const b of screen.getAllByRole("button", { name: /선택한 범위로 점검 시작/ })) expect(b).toBeEnabled();
     // 범위 밖 경로는 고를 수 없다
@@ -586,8 +586,8 @@ describe("범위 확인 · 발견한 API (자산 탐색 오른쪽 패널에서 �
     );
     const found = screen.getByRole("region", { name: /^발견한 API/ });
     // 탐색 중 상품·리뷰 하나만 나왔으면 나머지 묶음이 '아직 찾지 못한 묶음' (시안 카드 순서)
-    expect(within(found).getByText(/^아직 찾지 못한 묶음 · /)).toHaveTextContent(
-      "공개 페이지·API, 계정·인증, 장바구니·주문, 결제·쿠폰, 관리자, 정적 자원",
+    expect(within(found).getByText(/^아직 찾지 못한 묶음 \/ /)).toHaveTextContent(
+      "공개 페이지/API, 계정/인증, 장바구니/주문, 결제/쿠폰, 관리자, 정적 자원",
     );
     fireEvent.click(within(found).getByRole("radio", { name: "승인 필요" }));
     expect(within(found).getByText("승인이 필요한 경로가 아직 없습니다.")).toBeInTheDocument();
@@ -643,7 +643,7 @@ describe("자산 탐색", () => {
     expect(openInsp).toHaveBeenCalledTimes(1);
     const aside = screen.getByRole("complementary", { name: "기록 상세" });
     expect(aside.parentElement?.className).not.toMatch(/vb-fold/);
-    expect(within(aside).getByRole("region", { name: "GET /api/products/1 요청 · 응답" })).toBeInTheDocument();
+    expect(within(aside).getByRole("region", { name: "GET /api/products/1 요청 / 응답" })).toBeInTheDocument();
     expect(within(log).queryByRole("region")).toBeNull();
   });
 
@@ -688,7 +688,7 @@ describe("자산 탐색", () => {
     const done = { exploration_status: "COMPLETED" } as Partial<WorkflowSnapshot>;
     const { unmount } = view({ ...flow, ...done, mode: "ai_auto_v1", stage: "diagnosing", initial_completed: true });
     expect(document.getElementById("cNow")).toHaveTextContent(
-      /^탐색을 마쳤습니다 · 지금은 심화 진단 중 \(아래 기록에 심화 진단 요청이 이어서 쌓입니다\)$/,
+      /^탐색을 마쳤습니다 \/ 지금은 심화 진단 중 \(아래 기록에 심화 진단 요청이 이어서 쌓입니다\)$/,
     );
     unmount();
     // 사용자 승인 모드의 범위 확인 대기는 '탐색을 마쳤습니다'만
@@ -712,7 +712,7 @@ describe("자산 탐색", () => {
     // 방문 1 / 페이지 상한 4 → 25%
     const bar = screen.getByRole("progressbar", { name: /탐색 진행/ });
     expect(bar).toHaveAttribute("aria-valuenow", "25");
-    expect(screen.getByText(/^조회 1 · 데이터 변경 1 · 제외 1$/)).toBeInTheDocument();
+    expect(screen.getByText(/^조회 1 \/ 데이터 변경 1 \/ 제외 1$/)).toBeInTheDocument();
     // 탐색 단계에서는 GET 만 보낸다 (서버 Controller.Before)
     expect(document.getElementById("cSent")?.nextElementSibling).toHaveTextContent(/^조회만$/);
     // 첫 탐색 단계가 끝나면 막대는 끝까지 채우되(사용자 11/18 — 상한 대비 25% 로 멈춘 것처럼 보이지 않게), 서버가 탐색
@@ -728,12 +728,12 @@ describe("자산 탐색", () => {
     // 막대는 끝까지 채우되 값은 실제 방문 비율(#709 리뷰), 서버 상태가 없으면 '완료 확인 안 됨'을 화면 글로도
     expect(ended).toHaveAttribute("aria-valuenow", "25");
     expect((ended.querySelector("i") as HTMLElement).style.width).toBe("100%");
-    expect(ended).toHaveAttribute("aria-valuetext", "탐색 끝 · 완료 확인 안 됨 · 방문 1 / 페이지 상한 4");
+    expect(ended).toHaveAttribute("aria-valuetext", "탐색 끝 / 완료 확인 안 됨 / 방문 1 / 페이지 상한 4");
     // 색은 점검 진행 게이지와 같게 끝남 초록(사용자 11/19), 다 돌았는지 모른다는 건 위 탐색 줄이 말한다
     expect(ended.className).toMatch(/prog-ok/);
     // 상태가 없으면 위 탐색 줄 하나에 '끝까지 봤는지 확인 안 됨'까지 붙인다(사용자 11/19 — 아래 줄을 따로 두지 않음)
     expect(document.getElementById("cNow")).toHaveTextContent(
-      /^탐색을 마쳤습니다 · 끝까지 봤는지는 확인되지 않았습니다/,
+      /^탐색을 마쳤습니다 \/ 끝까지 봤는지는 확인되지 않았습니다/,
     );
     expect(screen.queryByText(/^탐색:/)).toBeNull();
     expect(screen.queryByText("첫 탐색 단계 끝남")).toBeNull();
@@ -763,7 +763,7 @@ describe("자산 탐색", () => {
     );
     const bar = screen.getByRole("progressbar", { name: /탐색 진행/ });
     expect(bar).toHaveAttribute("aria-valuenow", "75");
-    expect(bar).toHaveAttribute("aria-valuetext", "탐색 완료 · 방문 9 / 페이지 상한 12");
+    expect(bar).toHaveAttribute("aria-valuetext", "탐색 완료 / 방문 9 / 페이지 상한 12");
     expect(bar.querySelector("i")).toHaveStyle({ width: "100%" });
     expect(bar.className).toMatch(/prog-ok/); // 완료는 초록
     expect(document.getElementById("cNow")).toHaveTextContent(/^탐색을 마쳤습니다$/);
@@ -775,22 +775,22 @@ describe("자산 탐색", () => {
     [
       "한도 소진 사유는 status 뒤에 보인다",
       { exploration_status: "PARTIAL", exploration_reason: "cap_exhausted" },
-      "탐색을 마쳤습니다 · 일부 페이지는 탐색하지 못했습니다 (요청 상한 소진)",
+      "탐색을 마쳤습니다 / 일부 페이지는 탐색하지 못했습니다 (요청 상한 소진)",
     ],
     [
       "모델 오류 사유는 status 뒤에 보인다",
       { exploration_status: "PARTIAL", exploration_reason: "model_error" },
-      "탐색을 마쳤습니다 · 일부 페이지는 탐색하지 못했습니다 (모델 오류)",
+      "탐색을 마쳤습니다 / 일부 페이지는 탐색하지 못했습니다 (모델 오류)",
     ],
     [
       "status 와 모순되는 사유(PARTIAL 의 completed)는 화면에서 숨긴다",
       { exploration_status: "PARTIAL", exploration_reason: "completed" },
-      "탐색을 마쳤습니다 · 일부 페이지는 탐색하지 못했습니다",
+      "탐색을 마쳤습니다 / 일부 페이지는 탐색하지 못했습니다",
     ],
     [
       "표에 없는 Object 기본 속성 이름(constructor) 사유는 붙이지 않는다",
       { exploration_status: "PARTIAL", exploration_reason: "constructor" },
-      "탐색을 마쳤습니다 · 일부 페이지는 탐색하지 못했습니다",
+      "탐색을 마쳤습니다 / 일부 페이지는 탐색하지 못했습니다",
     ],
   ])("%s · 끝난 막대는 끝까지 채우고(점검 진행 게이지처럼 초록) 실제 방문 수 · 탐색 상태를 글로 보인다", (_n, over, text) => {
     // 방문 2 / 페이지 상한 8 = 25% — 서버는 PARTIAL 에서도 initial_completed 를 true 로 둔다
@@ -818,7 +818,7 @@ describe("자산 탐색", () => {
     const bar = screen.getByRole("progressbar", { name: /탐색 진행/ });
     expect(bar).toHaveAttribute("aria-valuenow", "25"); // 값은 실제 방문 비율(#709 리뷰)
     expect((bar.querySelector("i") as HTMLElement).style.width).toBe("100%");
-    expect(bar).toHaveAttribute("aria-valuetext", "탐색 끝 · 일부 완료 · 방문 2 / 페이지 상한 8");
+    expect(bar).toHaveAttribute("aria-valuetext", "탐색 끝 / 일부 완료 / 방문 2 / 페이지 상한 8");
     expect(bar.className).toMatch(/prog-ok/);
     expect(bar.className).not.toMatch(/prog-stop/);
     // 화면은 status 중심: 뜻을 더하는 사유만 뒤에 붙고, 겹치거나 모순되는 토큰은 빠진다(원본 영문 토큰 노출 금지)
@@ -907,7 +907,7 @@ describe("보고서 승인 기록 탭 (끝난 점검 저장 승인 이력)", () 
     expect(within(side).getAllByText("허용")).toHaveLength(2);
     fireEvent.click(rows()[1]);
     expect(rows()[0]).not.toHaveAttribute("aria-current");
-    expect(within(side).getByText(/보내지 않은 요청이라 경로 · 응답 기록이 없어요/)).toBeInTheDocument();
+    expect(within(side).getByText(/보내지 않은 요청이라 경로 \/ 응답 기록이 없어요/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "승인하고 보내기" })).toBeNull();
   });
 
@@ -931,9 +931,9 @@ describe("보고서 탐색 · 선택 범위 (사용자 11/19)", () => {
   it("탐색 수는 제목 옆 글로, 숫자 칸은 두지 않는다", () => {
     useUrl.setState({ flow: { ...flow, counts: { ...flow.counts, found: 6, visited: 4 } } });
     render(<WorkflowReport />);
-    const box = screen.getByRole("heading", { name: "탐색 · 선택 범위" }).closest("section") as HTMLElement;
+    const box = screen.getByRole("heading", { name: "탐색 / 선택 범위" }).closest("section") as HTMLElement;
     expect(box.querySelector("[class*='meters']")).toBeNull();
-    expect(box).toHaveTextContent(/발견한 API 6 · 방문 4/);
+    expect(box).toHaveTextContent(/발견한 API 6 \/ 방문 4/);
   });
 
   // 고른 경로 목록이 길어 앞 5줄만 보이고, 밑의 [나머지 n개 더 보기]를 누르면 그 밑으로 펼친다(사용자 11/25)
@@ -945,7 +945,7 @@ describe("보고서 탐색 · 선택 범위 (사용자 11/19)", () => {
     };
     useUrl.setState({ flow: many });
     render(<WorkflowReport />);
-    const box = screen.getByRole("heading", { name: "탐색 · 선택 범위" }).closest("section") as HTMLElement;
+    const box = screen.getByRole("heading", { name: "탐색 / 선택 범위" }).closest("section") as HTMLElement;
     expect(box).toHaveTextContent(/고른 경로 7/);
     const paths = () => [...box.querySelectorAll("[class*='r-t'] [class*='p']")].map((p) => p.textContent);
     expect(paths()).toEqual(["/p/0", "/p/1", "/p/2", "/p/3", "/p/4"]);
@@ -969,7 +969,7 @@ describe("탐색 막대 색은 점검 진행 게이지와 같게 (#765 리뷰)",
   const base = { ...flow, limits: { ...flow.limits, max_pages: 4 }, counts: { ...flow.counts, visited: 0 } };
   it.each([
     [
-      "탐색 전 실패(NOT_RUN · initial_completed=false → failed)",
+      "탐색 전 실패(NOT_RUN / initial_completed=false → failed)",
       { stage: "failed", initial_completed: false, exploration_status: "NOT_RUN" },
       "stop",
     ],
@@ -992,7 +992,7 @@ describe("탐색 막대 색은 점검 진행 게이지와 같게 (#765 리뷰)",
       initial_completed: false,
       exploration_status: "NOT_RUN",
     } as WorkflowSnapshot);
-    expect(bar.text).toBe("탐색 끝 · 안 함 · 방문 0 / 페이지 상한 4");
+    expect(bar.text).toBe("탐색 끝 / 안 함 / 방문 0 / 페이지 상한 4");
   });
 });
 
@@ -1114,7 +1114,7 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
     const getRow = within(log).getByRole("button", { name: /GET\s*\/api\/products\/1/ });
     fireEvent.click(getRow);
     expect(getRow).toHaveAttribute("aria-current", "true");
-    const box = within(aside).getByRole("region", { name: "GET /api/products/1 요청 · 응답" });
+    const box = within(aside).getByRole("region", { name: "GET /api/products/1 요청 / 응답" });
     expect(within(box).getByText("html_link")).toBeInTheDocument();
     expect(await within(box).findByText("허용")).toBeInTheDocument();
     expect(within(box).getByText("응답 받음")).toBeInTheDocument();
@@ -1122,19 +1122,19 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
     // 경로 틀 · 저장 안 된 이유(전수조사 11/26): 경로와 그 모양, 헤더 · 본문 칸의 이유 글 · 이유 코드
     expect(within(box).getByText("/api/products/{id}")).toBeInTheDocument();
     expect(within(box).getByText(/값을 가린 경로 틀/)).toBeInTheDocument();
-    expect(within(box).getAllByText(/헤더 · 본문 저장 안 함/)).toHaveLength(2);
-    expect(within(box).getAllByText(/헤더 · 본문 · 크기를 저장하지 않아요/)).toHaveLength(2);
+    expect(within(box).getAllByText(/헤더 \/ 본문 저장 안 함/)).toHaveLength(2);
+    expect(within(box).getAllByText(/헤더 \/ 본문 \/ 크기를 저장하지 않아요/)).toHaveLength(2);
     expect(within(box).getAllByText("not_stored")).toHaveLength(2);
     expect(box).not.toHaveTextContent("HTTP/1.1");
     expect(box).not.toHaveTextContent("HTTP status 200");
     expect(vi.mocked(e2req.readE2RequestDetail).mock.calls[0].slice(0, 3)).toEqual(["42", "call-1", A1]);
     // 식별자 없는 요청 줄: 보내지 않았거나 예전 점검 — 전송 기록을 열지 않는다
     fireEvent.click(within(log).getByRole("button", { name: /PUT\s*\/api\/users\/2/ }));
-    const put = within(aside).getByRole("region", { name: "PUT /api/users/2 요청 · 응답" });
+    const put = within(aside).getByRole("region", { name: "PUT /api/users/2 요청 / 응답" });
     expect(within(put).getByText(/요청 식별자가 없는 줄이에요/)).toBeInTheDocument();
     // 탐색 단계 줄: 탐색 경계 통과 · 원문 기록 없음
     fireEvent.click(within(log).getByRole("button", { name: /GET\s*\/about/ }));
-    const about = within(aside).getByRole("region", { name: "GET /about 요청 · 응답" });
+    const about = within(aside).getByRole("region", { name: "GET /about 요청 / 응답" });
     expect(within(about).getByText(/탐색 단계 요청이에요/)).toBeInTheDocument();
     expect(vi.mocked(e2req.readE2RequestDetail)).toHaveBeenCalledTimes(1);
   });
@@ -1299,7 +1299,7 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
     expect(within(log).getByText("/login").closest("[title]")).toHaveAttribute("title", "실제 요청 경로 원문");
     // 진단 요청 줄을 누르면 그 시도의 상세
     fireEvent.click(rows[1]);
-    expect(within(aside).getByText(/^진단 요청 ·/)).toBeInTheDocument();
+    expect(within(aside).getByText(/^진단 요청 \//)).toBeInTheDocument();
     expect(await within(aside).findByText("허용")).toBeInTheDocument();
     expect(vi.mocked(e2req.readE2RequestDetail).mock.calls[0].slice(0, 3)).toEqual(["42", "call-4", A(4)]);
     expect(rows[1]).toHaveAttribute("aria-current", "true");
@@ -1471,19 +1471,19 @@ describe("시안 짜임 (자산 탐색 · 범위 확인 기록 · 묶음)", () =
     expect(eventText("crawl_started")).toBe("탐색 시작");
     expect(eventText("page_failed")).toBe("관찰 실패");
     // 관찰 하나만 건너뛰거나 시계 어긋남을 표시한 기록도 코드가 아니라 글로 보인다
-    expect(eventText("exploration_observed_time_ahead")).toBe("관찰함 · 시계 어긋남");
+    expect(eventText("exploration_observed_time_ahead")).toBe("관찰함 / 시계 어긋남");
     expect(eventText("exploration_observed_skipped_time_missing")).toBe("시각 없는 기록이라 목록에 안 올림");
     expect(eventText("exploration_observed_skipped_not_forwarded")).toBe("보내지 않은 요청이라 목록에 안 올림");
     expect(eventText("exploration_observed_skipped_shape_invalid")).toBe("형식이 틀린 기록이라 목록에 안 올림");
-    expect(eventText("awaiting_selection")).toBe("탐색 완료 · 범위 확인 대기");
+    expect(eventText("awaiting_selection")).toBe("탐색 완료 / 범위 확인 대기");
     expect(eventText("constructor")).toBe("constructor");
     expect(eventText("new_server_kind")).toBe("new_server_kind");
   });
 
   it("묶음 규칙: 관리자 · 결제를 먼저 보고, {변수}는 따로 표시한다", () => {
     expect(group(ep("a", "GET", "/admin/users", "attested_read"))).toBe("관리자");
-    expect(group(ep("b", "POST", "/api/checkout", "possible"))).toBe("결제·쿠폰");
-    expect(group(ep("c", "GET", "/api/orders/{id}", "attested_read"))).toBe("장바구니·주문");
+    expect(group(ep("b", "POST", "/api/checkout", "possible"))).toBe("결제/쿠폰");
+    expect(group(ep("c", "GET", "/api/orders/{id}", "attested_read"))).toBe("장바구니/주문");
     render(<Pth p="/api/orders/{id}/items" />);
     expect(screen.getByText("{id}").tagName).toBe("I");
   });
@@ -1568,17 +1568,17 @@ describe("시안 짜임 (자산 탐색 · 범위 확인 기록 · 묶음)", () =
     expect(e).not.toHaveTextContent(/secret-value/);
     // 숫자 칸 상자 (이름 · 수 · 설명): 발견한 API 설명은 종류별 합이 발견 수와 맞는다(읽기 1 + 쓰기 1 + 범위 밖 1 = 3)
     expect(document.getElementById("cFound")?.parentElement).toHaveTextContent(
-      /^발견한 API3조회 1 · 데이터 변경 1 · 제외 1$/,
+      /^발견한 API3조회 1 \/ 데이터 변경 1 \/ 제외 1$/,
     );
     // '승인 후 전송'은 데이터 변경과 같은 수라 칸이 없고, 막은 요청은 전송 통제가 막은 요청 수
     expect(document.getElementById("cAp")).toBeNull();
     expect(screen.queryByText(/^승인 후 전송/)).toBeNull();
-    expect(document.getElementById("cSkip")?.parentElement).toHaveTextContent(/^막은 요청0범위 밖 · 안전 규칙$/);
+    expect(document.getElementById("cSkip")?.parentElement).toHaveTextContent(/^막은 요청0범위 밖 \/ 안전 규칙$/);
     // 위 줄에 '알려진 링크'(방문 + 방문 대기)는 없다
     expect(screen.queryByText(/알려진 링크/)).toBeNull();
     expect(document.getElementById("cKnown")).toBeNull();
     // 탐색 완료 · 확인 대기 (시안 cState)
-    expect(screen.getByText("탐색 완료 · 확인 대기")).toBeInTheDocument();
+    expect(screen.getByText("탐색 완료 / 확인 대기")).toBeInTheDocument();
   });
 
   it("점검 취소: 시안처럼 보통 버튼, 확인 상자가 열리면 초점은 취소 버튼으로, 계속 점검이면 처음 버튼으로", () => {
@@ -1785,7 +1785,7 @@ describe("점검 진행", () => {
       "자산 탐색|run|25|방문 1/4",
       "범위 확인|wait|0|",
       "심화 점검|wait|0|",
-      "정리 · 저장|wait|0|",
+      "정리 / 저장|wait|0|",
     ]);
     // 범위 확인 대기: 사람을 기다리는 단계는 빗금(hold)
     expect(seg({ ...flow, stage: "awaiting_selection" }).slice(0, 2)).toEqual([
@@ -1801,13 +1801,13 @@ describe("점검 진행", () => {
     // 계획이 없으면 마감 / 시작
     expect(seg({ ...flow, stage: "diagnosing", deep_runs: 4, deep_closed: 1 })[2]).toBe("심화 점검|run|25|1/4 마감");
     // 끝났지만 결과 저장 미확인이면 마지막 칸은 빗금, 저장되면 전부 끝
-    expect(seg({ ...flow, stage: "completed" })[3]).toBe("정리 · 저장|hold|0|결과 저장 확인 중");
+    expect(seg({ ...flow, stage: "completed" })[3]).toBe("정리 / 저장|hold|0|결과 저장 확인 중");
     expect(seg({ ...flow, stage: "completed" }, true).every((x) => x.includes("|done|100|"))).toBe(true);
     // 심화 점검 중 멈추면 그 자리에서 멈춘 모양, AI 자동 모드는 범위 칸 이름이 다르다
     expect(seg({ ...flow, mode: "ai_auto_v1", stage: "stopped", deep_runs: 2, deep_closed: 1 }).slice(1, 4)).toEqual([
       "범위 선택 (AI)|done|100|AI 선택",
       "심화 점검|stop|50|중지됨",
-      "정리 · 저장|wait|0|",
+      "정리 / 저장|wait|0|",
     ]);
     // 서버가 계획을 상한(20개)만큼 꽉 채워 주면 앞부분만 받은 것일 수 있어 계획 수 대신 심화 점검 마감 수로
     const twenty = Array.from({ length: 20 }, (_, i) => ({ id: i + 1, state: "done", title: `계획 ${i + 1}` }));
@@ -1856,7 +1856,7 @@ describe("점검 진행", () => {
     expect(within(stats).getByText("계획").parentElement).toHaveTextContent(/^계획20\+목록 일부만 받음$/);
     expect(document.getElementById("lGauge")).toHaveAttribute(
       "aria-label",
-      "점검 단계 진행: 단계 3/4 심화 점검 · 1/3 마감",
+      "점검 단계 진행: 단계 3/4 심화 점검 / 1/3 마감",
     );
   });
 
@@ -2013,7 +2013,7 @@ describe("점검 진행", () => {
       </ShellContext.Provider>,
     );
     const queue = await screen.findByRole("region", { name: "승인 요청" });
-    expect(within(queue).getByText("허용 1 · 거부 1 · 만료 1")).toBeInTheDocument();
+    expect(within(queue).getByText("허용 1 / 거부 1 / 만료 1")).toBeInTheDocument();
     expect(within(queue).queryByText(/대기/)).toBeNull();
     // 끝난 회차는 실시간 승인 API 를 부르지 않는다(계약: 저장 이력 경로만)
     expect(vi.mocked(api.fetchRequestApprovals)).not.toHaveBeenCalled();
@@ -2027,7 +2027,7 @@ describe("점검 진행", () => {
     // 최근 것부터: 만료 → 거부 → 허용. 보낸 허용 요청만 경로가 있다
     expect(rows.map((r) => r.querySelector("[class*='tag']")?.textContent)).toEqual(["만료", "거부", "허용"]);
     expect(rows[2]).toHaveTextContent("/api/items/{id}");
-    expect(rows[2]).toHaveTextContent("보냄 · 결과 기록됨");
+    expect(rows[2]).toHaveTextContent("보냄 / 결과 기록됨");
     expect(rows[1]).toHaveTextContent("경로 기록 없음");
     expect(rows[1]).toHaveTextContent("보내지 않음");
     // 거르기: 있는 결과만
@@ -2038,7 +2038,7 @@ describe("점검 진행", () => {
     ).toEqual(["허용 1", "거부 1", "만료 1"]);
     fireEvent.click(rows[1]);
     expect(rows[1]).toHaveAttribute("aria-expanded", "true");
-    expect(within(side).getByText(/보내지 않은 요청이라 경로 · 응답 기록이 없어요/)).toBeInTheDocument();
+    expect(within(side).getByText(/보내지 않은 요청이라 경로 \/ 응답 기록이 없어요/)).toBeInTheDocument();
     expect(within(side).queryByRole("button", { name: "승인하고 보내기" })).toBeNull();
   });
 
@@ -2154,18 +2154,18 @@ describe("점검 진행", () => {
     );
     // 맨 위 단계 게이지: 자산 탐색 · 범위 확인 끝, 심화 점검 계획 1/2
     const gauge = document.getElementById("lGauge") as HTMLElement;
-    expect(gauge).toHaveAttribute("aria-label", "점검 단계 진행: 단계 3/4 심화 점검 · 계획 1/2");
+    expect(gauge).toHaveAttribute("aria-label", "점검 단계 진행: 단계 3/4 심화 점검 / 계획 1/2");
     // 모양(사용자 11/18 '지금 단계 크게 + 작은 점'): 단계 점 넷(끝남 둘 · 지금 · 아직) · '단계 3/4' · 지금 단계 글 · 막대 하나
     const dots = [...gauge.querySelectorAll("li")];
     expect(dots.map((d) => d.getAttribute("title"))).toEqual([
-      "자산 탐색 · 탐색 완료",
-      "범위 확인 · 범위 고름",
-      "심화 점검 · 계획 1/2",
-      "정리 · 저장",
+      "자산 탐색 / 탐색 완료",
+      "범위 확인 / 범위 고름",
+      "심화 점검 / 계획 1/2",
+      "정리 / 저장",
     ]);
     expect(dots.map((d) => /done/.test(d.className))).toEqual([true, true, false, false]);
     expect(dots[2].className).toMatch(/run/);
-    expect(gauge).toHaveTextContent(/^단계 3\/4심화 점검 중 · 계획 1\/2$/);
+    expect(gauge).toHaveTextContent(/^단계 3\/4심화 점검 중 \/ 계획 1\/2$/);
     expect((gauge.querySelector("i") as HTMLElement).style.width).toBe("50%");
     // 상태 카드 한 장: 지금(진행 중 계획 제목) · 계획 완료 수 · 심화 점검 마감 수
     const card = screen.getByRole("region", { name: "지금 상태" });
@@ -2177,7 +2177,7 @@ describe("점검 진행", () => {
     const stat = (k: string) => within(stats).getByText(k).parentElement as HTMLElement;
     expect(stat("계획")).toHaveTextContent(/^계획1\/2완료$/);
     expect(stat("심화 점검")).toHaveTextContent(/^심화 점검1\/3마감$/);
-    await waitFor(() => expect(stat("발견한 취약점")).toHaveTextContent(/^발견한 취약점3심각 · 높음 1$/));
+    await waitFor(() => expect(stat("발견한 취약점")).toHaveTextContent(/^발견한 취약점3심각 \/ 높음 1$/));
     await waitFor(() => expect(stat("확인 필요")).toHaveTextContent(/^확인 필요2승인 대기$/));
     expect(stat("확인 필요").className).toMatch(/warn/);
     // 계획 단계 목록 · '계획 보기/접기'는 없다(완료 수만 숫자 칸에, 사용자 11/17)
@@ -2212,14 +2212,14 @@ describe("점검 진행", () => {
     expect(finds.querySelector("[class*=vbar]")).toHaveTextContent(
       /^검토 필요심각 0높음 1중간 0낮음 0위험도 미평가 2$/,
     );
-    expect(within(finds).getByText("3건 · 최근 순")).toBeInTheDocument();
+    expect(within(finds).getByText("3건 / 최근 순")).toBeInTheDocument();
     expect(within(finds).getByText(/검증 전 취약점입니다/)).toBeInTheDocument();
     const rows = [...(document.getElementById("lFinds") as HTMLElement).children] as HTMLElement[];
     expect(rows.map((r) => r.textContent?.replace(/\d{2}:\d{2}:\d{2}/, "HH:MM:SS"))).toEqual([
-      "높음취약점 #12관측 HH:MM:SS · 검토 필요",
-      "위험도 미평가취약점 #11관측 HH:MM:SS · 검토 필요",
+      "높음취약점 #12관측 HH:MM:SS / 검토 필요",
+      "위험도 미평가취약점 #11관측 HH:MM:SS / 검토 필요",
       // 정보성(info)으로 온 후보는 줄은 그대로, 딱지는 위험도 미평가(사용자 12/02)
-      "위험도 미평가취약점 #9관측 HH:MM:SS · 검토 필요",
+      "위험도 미평가취약점 #9관측 HH:MM:SS / 검토 필요",
     ]);
     // 목록 응답엔 제목 · 경로 · 증거가 없어 줄은 그대로 두고, 누르면 오른쪽에 보고서 자료로 상세를 띄운다(사용자 11/23)
     expect(within(finds).queryAllByRole("button")).toHaveLength(3);

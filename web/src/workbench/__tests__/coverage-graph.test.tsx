@@ -107,7 +107,7 @@ describe("parseCoverageGraph — 응답은 데이터(절대 규칙 4)", () => {
     };
     expect(label("a:100")).toBe("엔드포인트 #100");
     expect(label("a:101")).toBe("엔드포인트 #101");
-    expect(label("a:3")).toBe(":3000 · 200");
+    expect(label("a:3")).toBe(":3000 / 200");
     expect(label("c:1")).toBe("회사 #1");
   });
 });
@@ -191,7 +191,7 @@ describe("표시 경로(display_path) — 원문", () => {
     const graph = parseCoverageGraph(raw);
     const visible = visibleCoverageGraph(graph, new Map());
     expect(visible.nodes.some((n) => n.key === endpoints[FOLD_LIMIT].key)).toBe(false);
-    expect(labels(raw)).toMatchObject({ "a:100": "/users/100 · #100", "a:101": "/users/101" });
+    expect(labels(raw)).toMatchObject({ "a:100": "/users/100 / #100", "a:101": "/users/101" });
   });
 
   it("중복 원문 경로는 긴 화면 이름과 접근성 이름에서도 자산 번호로 구분한다", async () => {
@@ -207,14 +207,14 @@ describe("표시 경로(display_path) — 원문", () => {
     render(<CoverageGraphSection taskId="1" active />);
     const graph = within(await screen.findByTestId("coverage-graph"));
     for (const id of [21, 22]) {
-      const button = graph.getByRole("button", { name: `엔드포인트 ${path} · #${id} · 미검사` });
-      expect(button.querySelector("text")?.textContent).toMatch(new RegExp(`… · #${id}$`));
+      const button = graph.getByRole("button", { name: `엔드포인트 ${path} / #${id} / 미검사` });
+      expect(button.querySelector("text")?.textContent).toMatch(new RegExp(`… / #${id}$`));
       fireEvent.keyDown(button, { key: "Enter" });
       const detail = within(screen.getByTestId("coverage-graph-detail"));
-      expect(detail.getByRole("heading", { name: `엔드포인트 ${path} · #${id}` })).toBeInTheDocument();
-      expect(detail.getByText(`경로 ${path} — 저장된 경로 원문입니다(요청 · 진단 근거 아님)`)).toBeInTheDocument();
+      expect(detail.getByRole("heading", { name: `엔드포인트 ${path} / #${id}` })).toBeInTheDocument();
+      expect(detail.getByText(`경로 ${path} — 저장된 경로 원문입니다(요청 / 진단 근거 아님)`)).toBeInTheDocument();
     }
-    const unique = graph.getByRole("button", { name: "엔드포인트 /api/users/456 · 미검사" });
+    const unique = graph.getByRole("button", { name: "엔드포인트 /api/users/456 / 미검사" });
     expect(unique.querySelector("text")?.textContent).toBe("/api/users/456");
   });
 
@@ -222,8 +222,8 @@ describe("표시 경로(display_path) — 원문", () => {
     const g = parseCoverageGraph(MASKED_FIXTURE);
     expect(g.dropped).toEqual({ nodes: 0, edges: 0 });
     expect(labels(MASKED_FIXTURE)).toMatchObject({
-      "a:22": "/{id}/{id}/{id} · #22",
-      "a:23": "/{id}/{id}/{id} · #23",
+      "a:22": "/{id}/{id}/{id} / #22",
+      "a:23": "/{id}/{id}/{id} / #23",
       "a:24": "/",
     });
     expect(g.nodes.find((n) => n.key === "a:22")?.pathDetail).toBe("pattern_only");
@@ -232,7 +232,7 @@ describe("표시 경로(display_path) — 원문", () => {
   it("이전 응답(칸 없음)도 그대로 읽는다", () => {
     const g = parseCoverageGraph(LEGACY_FIXTURE);
     expect(g.dropped).toEqual({ nodes: 0, edges: 0 });
-    expect(labels(LEGACY_FIXTURE)).toEqual({ "a:14": ":443 · 200", "a:22": "엔드포인트 #22" });
+    expect(labels(LEGACY_FIXTURE)).toEqual({ "a:14": ":443 / 200", "a:22": "엔드포인트 #22" });
   });
 
   it("계약 밖 모양 · 엔드포인트 아닌 노드의 칸 · 경로 붙은 origin 은 쓰지 않는다", () => {
@@ -284,7 +284,7 @@ describe("표시 경로(display_path) — 원문", () => {
     const detail = screen.getByTestId("coverage-graph-detail");
     expect(detail).toHaveTextContent("origin https://api.example.test");
     expect(detail).toHaveTextContent("경로 /api/users/123 — 저장된 경로 원문입니다");
-    expect(detail).toHaveTextContent("요청 · 진단 근거 아님");
+    expect(detail).toHaveTextContent("요청 / 진단 근거 아님");
     expect(detail).not.toHaveTextContent("{id}");
   });
 
@@ -319,12 +319,12 @@ describe("표시 경로 상세 수준(path_detail_state)", () => {
     expect(by.get("a:22")?.pathDetail).toBe("exact");
     expect(by.get("a:24")?.pathDetail).toBe("exact");
     expect(by.get("a:25")?.pathDetail).toBe("unavailable");
-    expect(line(by, "a:22")).toBe("경로 /api/users/123 — 저장된 경로 원문입니다(요청 · 진단 근거 아님)");
+    expect(line(by, "a:22")).toBe("경로 /api/users/123 — 저장된 경로 원문입니다(요청 / 진단 근거 아님)");
     expect(line(by, "a:25")).toBe("상세 경로 표시 불가 — 이 자산은 표시할 경로가 없습니다");
     expect(line(by, "a:14")).toBeNull();
     const old = nodes(MASKED_FIXTURE);
     expect(line(old, "a:22")).toBe(
-      "표시 경로 /{id}/{id}/{id} — 이전 기록이라 경로 조각을 가린 구조입니다(요청 · 진단 근거 아님)",
+      "표시 경로 /{id}/{id}/{id} — 이전 기록이라 경로 조각을 가린 구조입니다(요청 / 진단 근거 아님)",
     );
   });
 
@@ -334,7 +334,7 @@ describe("표시 경로 상세 수준(path_detail_state)", () => {
     expect(line(by, "a:22")).toBeNull();
     const old = nodes({ nodes: [node("e:1", "endpoint", { asset_id: 1, display_path: "/{id}" })], edges: [] });
     expect(old.get("e:1")?.pathDetail).toBeNull();
-    expect(line(old, "e:1")).toBe("표시 경로 /{id} — 상세 수준을 확인할 수 없습니다(요청 · 진단 근거 아님)");
+    expect(line(old, "e:1")).toBe("표시 경로 /{id} — 상세 수준을 확인할 수 없습니다(요청 / 진단 근거 아님)");
   });
 
   it("서버가 만들 수 없는 짝 · 모르는 값 · 엔드포인트 밖 칸은 상세 수준으로 쓰지 않는다", () => {
@@ -376,7 +376,7 @@ describe("표시 경로 상세 수준(path_detail_state)", () => {
 });
 
 describe("visibleCoverageGraph — 접힘", () => {
-  it(`같은 부모 · 같은 종류가 ${FOLD_LIMIT}개를 넘으면 나머지를 '…' 하나로, 펼치면 ${FOLD_STEP}개씩`, () => {
+  it(`같은 부모 / 같은 종류가 ${FOLD_LIMIT}개를 넘으면 나머지를 '…' 하나로, 펼치면 ${FOLD_STEP}개씩`, () => {
     const g = parseCoverageGraph(sample(45, 3));
     const v = visibleCoverageGraph(g, new Map());
     const eps = v.nodes.filter((n) => !n.fold && n.node.kind === "endpoint");
@@ -445,7 +445,7 @@ describe("CoverageGraphSection — 그리기", () => {
     expect(svg.querySelectorAll("[data-node]")).toHaveLength(4 + FOLD_LIMIT);
     expect(svg.querySelectorAll("line")).toHaveLength(3 + FOLD_LIMIT + 1);
     expect(svg.querySelectorAll("[data-node][data-state='out']")).toHaveLength(2);
-    expect(screen.getByTestId("coverage-graph-stats")).toHaveTextContent("범위 안 27 · 검사함 4");
+    expect(screen.getByTestId("coverage-graph-stats")).toHaveTextContent("범위 안 27 / 검사함 4");
     const legend = screen.getByTestId("coverage-graph-legend");
     expect(legend.querySelectorAll("[data-legend]")).toHaveLength(7);
     expect(within(svg).getByRole("button", { name: /엔드포인트 5개 더/ })).toBeInTheDocument();
@@ -462,10 +462,10 @@ describe("CoverageGraphSection — 그리기", () => {
     expect(svg.querySelectorAll("[data-fold]")).toHaveLength(0);
     expect(apiFetch).toHaveBeenCalledTimes(1);
 
-    const service = within(svg).getByRole("button", { name: /서비스 :3000 · 200/ });
+    const service = within(svg).getByRole("button", { name: /서비스 :3000 \/ 200/ });
     fireEvent.keyDown(service, { key: "Enter" });
     const detail = screen.getByTestId("coverage-graph-detail");
-    expect(detail).toHaveTextContent("서비스 :3000 · 200");
+    expect(detail).toHaveTextContent("서비스 :3000 / 200");
     expect(detail).toHaveTextContent("속한 자산: 서브도메인 app.example.test");
     expect(detail).toHaveTextContent("직접 포함한 자산 25");
     expect(detail).toHaveTextContent("취약점이 없다는 뜻은 아닙니다");
@@ -476,7 +476,7 @@ describe("CoverageGraphSection — 그리기", () => {
     raw.edges.push({ src: "a:100", dst: "nope" });
     serve(raw);
     render(<CoverageGraphSection taskId="1" active />);
-    expect(await screen.findByRole("note")).toHaveTextContent("노드 0 · 간선 1건은 그리지 않았습니다");
+    expect(await screen.findByRole("note")).toHaveTextContent("노드 0 / 간선 1건은 그리지 않았습니다");
   });
 
   it("빈 그래프 · 503 · 오류를 서로 다른 글로 — 빈 그림으로 대신하지 않는다", async () => {

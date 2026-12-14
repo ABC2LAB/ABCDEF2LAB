@@ -311,7 +311,7 @@ describe("서버 목록에서 새 세션으로 기존 Job 다시 연결", () => 
     const rowY = screen.getByRole("button", { name: /52\.\s*같은 이름/ });
     // 주소 · 모드는 그 점검 상태를 한 번 읽어 채운다(목록 응답엔 없다)
     await waitFor(() => expect(rowX).toHaveTextContent("사용자 승인"));
-    await waitFor(() => expect(rowY).toHaveTextContent("AI 자동"));
+    await waitFor(() => expect(rowY).toHaveTextContent("AI 자동 승인"));
     expect(rowX).toHaveTextContent(urlHost(b.input.target_url));
     // 시각은 서버가 확인한 값만: 시작(MM-DD HH:MM) · 소요
     expect(rowX).toHaveTextContent(/\d{2}-\d{2} \d{2}:\d{2} 시작/);
@@ -529,7 +529,7 @@ describe("서버 목록에서 새 세션으로 기존 Job 다시 연결", () => 
     };
     expect(row).toHaveTextContent(labels[approval]);
     const pill = row.querySelector(`.${s.pill}`);
-    expect(pill).toHaveTextContent(`엔진 실행 중 · ${labels[approval]}`);
+    expect(pill).toHaveTextContent(`엔진 실행 중 / ${labels[approval]}`);
     expect(pill).toHaveClass(s.wait);
     expect(posts()).toEqual([]);
   });
@@ -597,7 +597,7 @@ describe("서버 목록에서 새 세션으로 기존 Job 다시 연결", () => 
     ];
     route = (url) => (url.pathname.endsWith("/runs") ? json(page(rows)) : undefined);
     render(<Harness initial="running" />);
-    expect(await screen.findByRole("button", { name: /상태 확인 필요 · 결과 불명/ })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /상태 확인 필요 \/ 결과 불명/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /job-0/ })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "테스트 이동 finished" }));
     expect(document.querySelectorAll("[data-url-run-id]")).toHaveLength(0);

@@ -238,8 +238,8 @@ const CLEARED_TEXT = {
 
 /** 방법 객체 → "POST /login · form · 세션 connect.sid". 칸 이름만이고 값은 없다 */
 function methodText(m: TargetLoginMethodObject): string {
-  const session = m.sessionNames.length ? ` · 세션 ${m.sessionNames.join(", ")}` : "";
-  return `${m.httpMethod} ${m.path} · ${m.format}${session}`;
+  const session = m.sessionNames.length ? ` / 세션 ${m.sessionNames.join(", ")}` : "";
+  return `${m.httpMethod} ${m.path} / ${m.format}${session}`;
 }
 
 /**
@@ -260,7 +260,7 @@ export function loginMethodBadge(m: TargetAccount["loginMethod"]): LoginMethodBa
         : "모델이 점검 중 이 계정으로 로그인에 성공하면 그 방법을 배웁니다",
     };
   }
-  const learned = `${STAGE_TEXT[m.learned.stage]} 단계에서 배움(${dateTimeOf(m.learned.at)}) · ${methodText(m.method)}`;
+  const learned = `${STAGE_TEXT[m.learned.stage]} 단계에서 배움(${dateTimeOf(m.learned.at)}) / ${methodText(m.method)}`;
   if (m.state === "verified" && m.verified) {
     return {
       text: "로그인 방법 검증됨",
@@ -653,7 +653,7 @@ const WRITE_FAILURE_TEXT: Record<string, string> = {
   invalid_target_login: "로그인 방식이 서버 형식에 맞지 않거나 로그인 경로가 이 대상의 승인 경로 밖입니다.",
   invalid_account_credential:
     "자격 형식이 맞지 않습니다. 사용자명은 앞뒤 공백 없이 1~256바이트, 비밀번호는 1~512바이트로 입력하세요. 줄바꿈은 사용할 수 없습니다.",
-  invalid_account_label: "계정 라벨 형식이 맞지 않습니다(소문자 · 숫자 · _ · -).",
+  invalid_account_label: "계정 라벨 형식이 맞지 않습니다(소문자 / 숫자 / _ / -).",
   invalid_account_request: "서버가 계정 요청 형식을 받지 않았습니다.",
   invalid_product_request: "서버가 요청 형식을 받지 않았습니다.",
   target_not_found: "이 대상을 찾지 못했습니다(삭제됐거나 다른 운영자의 대상). 대상 목록을 다시 읽으세요.",
@@ -666,14 +666,14 @@ const WRITE_FAILURE_TEXT: Record<string, string> = {
   authentication_changed: "로그인 세션이 바뀌었습니다. 다시 로그인한 뒤 시도하세요.",
   invalid_login_response: "서버 응답 형식이 맞지 않아 결과를 확인하지 못했습니다. 목록을 다시 읽으세요.",
   credential_not_cleared: "서버가 자격 철회를 확인하지 못했습니다. 목록을 다시 읽어 '자격 없음'인지 확인하세요.",
-  invalid_account_role: "역할은 일반 회원 · 관리자 중 하나만 고를 수 있습니다.",
-  account_credential_required: "역할은 자격(아이디 · 비밀번호)을 먼저 저장한 계정에만 정할 수 있습니다.",
+  invalid_account_role: "역할은 일반 회원 / 관리자 중 하나만 고를 수 있습니다.",
+  account_credential_required: "역할은 자격(아이디 / 비밀번호)을 먼저 저장한 계정에만 정할 수 있습니다.",
   role_not_confirmed: "서버가 역할 저장을 확인하지 못했습니다. 목록을 다시 읽어 역할 표시를 확인하세요.",
   verification_only_not_confirmed: "서버가 검증 전용 진술을 확인하지 못했습니다. 계정 목록을 다시 읽으세요.",
   credential_not_confirmed:
     "서버가 자격 등록을 확인하지 못했습니다. 목록의 '자격 등록됨' 표시를 확인하고 다시 입력하세요.",
 };
-export const WRITE_FAILURE_DEFAULT = "작업을 처리하지 못했습니다. 권한 · 대상 상태를 확인하고 다시 시도하세요.";
+export const WRITE_FAILURE_DEFAULT = "작업을 처리하지 못했습니다. 권한 / 대상 상태를 확인하고 다시 시도하세요.";
 const REASON_CODE = /^[a-z][a-z0-9_]{0,63}$/;
 
 export function accountWriteFailureText(e: unknown): string {

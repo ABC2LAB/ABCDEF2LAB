@@ -130,8 +130,8 @@ it("shows two sections in order and never offers remediation generation or promp
   expect(screen.queryByRole("dialog")).toBeNull();
   // 보안 조치 · AI 수정 작업용 프롬프트 칸은 뺐다 — 저장 조치(bundle)가 있어도 보이거나 만들거나 복사하지 않는다
   expect(screen.queryByRole("heading", { name: /보안 조치|AI 수정 작업용 프롬프트/ })).toBeNull();
-  expect(screen.queryByText(/자세한 조치|조치 · 프롬프트/)).toBeNull();
-  expect(screen.queryByRole("button", { name: /AI 수정 프롬프트 복사|생성·저장|전체 프롬프트/ })).toBeNull();
+  expect(screen.queryByText(/자세한 조치|조치 \/ 프롬프트/)).toBeNull();
+  expect(screen.queryByRole("button", { name: /AI 수정 프롬프트 복사|생성\/저장|전체 프롬프트/ })).toBeNull();
   expect(readCopyPrompt).not.toHaveBeenCalled();
   expect(generateRemediation).not.toHaveBeenCalled();
   expect(apiFetchBlob).not.toHaveBeenCalled();
@@ -366,7 +366,7 @@ it.each([
   renderPanel(entry);
   expect(screen.getByRole("heading", { name: "② AI 분석" })).toBeVisible();
   // ① 은 E②가 기록한 시도와 관찰이며 미송신·응답 없음도 포함할 수 있다.
-  expect(screen.getByRole("heading", { name: "① 요청 시도 · 응답 관찰" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "① 요청 시도 / 응답 관찰" })).toBeVisible();
   expect(screen.queryByText(/① 확인된 취약점/)).not.toBeInTheDocument();
   // 상세 보고는 ARTEX 발견 상세처럼 카드에 펼쳐 둔다(높이를 묶은 상자) — 저장된 글 그대로 보인다
   expect(
@@ -383,20 +383,20 @@ it("거부된 E② 시도를 실제 송신·응답으로 표시하지 않는다"
   entry.outcome = "review";
   entry.steps = [{ ...step, path: "/api/me", observation: "전송 시도=false, HTTP 상태=0, 응답 완료=false" }];
   const panel = renderPanel(entry);
-  expect(screen.getByRole("heading", { name: "① 요청 시도 · 응답 관찰" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "① 요청 시도 / 응답 관찰" })).toBeVisible();
   expect(screen.getByRole("list", { name: "결과별 수" })).toHaveTextContent(/^결과 모름1$/);
   fireEvent.click(screen.getByRole("button", { name: "요청 보기" }));
   const dialog = screen.getByRole("dialog", { name: "요청 보기" });
   expect(within(dialog).getByText("전송 시도=false, HTTP 상태=0, 응답 완료=false")).toBeVisible();
-  expect(screen.queryByText(/실제 요청·응답|실제로 보내고/)).toBeNull();
+  expect(screen.queryByText(/실제 요청\/응답|실제로 보내고/)).toBeNull();
   panel.unmount();
 
   render(<DiagnosticEntrySections task="42" entry={entry} onReload={vi.fn()} layout="page" />);
   expect(screen.getByText(/전송되지 않았거나 응답이 없는 시도도 포함/)).toBeVisible();
   expect(screen.getByRole("region", { name: "요청 요약" })).toHaveTextContent(/요청 1개/);
-  expect(screen.queryByText(/실제 요청·응답|실제로 보내고/)).toBeNull();
-  expect(pocCopyText(entry)).toContain("요청 시도 · 응답 관찰:");
-  expect(pocCopyText(entry)).not.toContain("실제 요청 · 응답:");
+  expect(screen.queryByText(/실제 요청\/응답|실제로 보내고/)).toBeNull();
+  expect(pocCopyText(entry)).toContain("요청 시도 / 응답 관찰:");
+  expect(pocCopyText(entry)).not.toContain("실제 요청 / 응답:");
 });
 
 it("요청 단계가 있으면 증거 원문 칸 대신 요청 보기, 단계가 없으면 증거 원문 그대로 (사용자 12/09)", () => {
@@ -422,7 +422,7 @@ it("reports source load failure without presenting generated steps", () => {
   renderPanel(entry);
   expect(screen.getByRole("alert")).toHaveTextContent("근거 불러오기 실패");
   expect(screen.queryByRole("heading", { name: /요청 1/ })).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: /생성·저장/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /생성\/저장/ })).toBeNull();
 });
 
 it("distinguishes missing current images from integrity failures", async () => {
@@ -439,9 +439,9 @@ it("distinguishes missing current images from integrity failures", async () => {
 it("실행 단계 제목은 '요청 n' — 서버 기본 제목('저장된 실행 관찰 n')은 되풀이하지 않는다 (사용자 11/20)", () => {
   expect(stepHeading({ number: 1, title: "저장된 실행 관찰 1" })).toBe("요청 1");
   expect(stepHeading({ number: 2, title: "" })).toBe("요청 2");
-  expect(stepHeading({ number: 3, title: "계정 B로 계정 A 주문 조회" })).toBe("요청 3 · 계정 B로 계정 A 주문 조회");
+  expect(stepHeading({ number: 3, title: "계정 B로 계정 A 주문 조회" })).toBe("요청 3 / 계정 B로 계정 A 주문 조회");
   // 제목의 값은 가리지 않는다(DLP 폐기)
-  expect(stepHeading({ number: 4, title: "token=synthetic-step-secret" })).toBe("요청 4 · token=synthetic-step-secret");
+  expect(stepHeading({ number: 4, title: "token=synthetic-step-secret" })).toBe("요청 4 / token=synthetic-step-secret");
   const e = fixture();
   const step = e.steps?.[0];
   if (!step) throw new Error("fixture");
