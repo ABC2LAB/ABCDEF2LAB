@@ -642,8 +642,10 @@ describe("서버 방식 확인 (catalog)", () => {
       "로그인",
       "분석 모델",
       "점검 범위",
-      "쓰기 요청",
+      "진단 모드",
     ]);
+    // 탐색 흐름 없는 옛 설치는 고를 진단 모드가 없어 '—'(사용자 12/14 — '쓰기 요청' 줄을 '진단 모드' 줄로)
+    expect(within(sum).getByText("진단 모드").nextElementSibling).toHaveTextContent(/^—$/);
     expect(within(sum).getByText("점검 범위").nextElementSibling).toHaveTextContent(/^— 연결 전/);
     expect(within(sum).getByText("로그인").nextElementSibling).toHaveTextContent(/^로그인 없이$/);
     // 탐색 흐름 없는 옛 설치 프로필은 점검 설정(진단 모드 · 제외 경로)이 없다
@@ -889,12 +891,13 @@ describe("서버 방식 확인 (catalog)", () => {
       target: { value: "https://target.example/" },
     });
     const sum = screen.getByRole("complementary", { name: "점검 요약" });
-    expect(within(sum).getByText("쓰기 요청").nextElementSibling).toHaveTextContent("승인 후 전송");
+    // 요약 '진단 모드' 줄은 점검 설정 라디오와 같은 이름(사용자 12/14 — 전엔 '쓰기 요청 · 승인 후 전송'으로 이름이 달랐다)
+    const modeRow = () => within(sum).getByText("진단 모드").nextElementSibling;
+    expect(within(sum).queryByText("쓰기 요청")).toBeNull();
+    expect(modeRow()).toHaveTextContent(/^사용자 승인$/);
     expect(within(sum).queryByText("쓰기 요청은 승인 후 전송")).toBeNull();
     fireEvent.click(screen.getByRole("radio", { name: /AI 자동 승인/ }));
-    expect(within(sum).getByText("쓰기 요청").nextElementSibling).toHaveTextContent(
-      "건별 확인 없이 (대상 쓰기 승인 시)",
-    );
+    expect(modeRow()).toHaveTextContent(/^AI 자동 승인$/);
     expect(within(sum).queryByText("대상이 쓰기를 승인했으면 건별 확인 없이 전송")).toBeNull();
     // 사이트 줄과 겹치는 '이 사이트에만 요청' · 늘 같은 '모든 요청 · 승인 기록 남김'도 없다
     expect(within(sum).queryByText("이 사이트에만 요청")).toBeNull();
@@ -3890,7 +3893,10 @@ it.each([
   // 요약 '쓰기 요청' 줄이 말한다(안전 장치 목록의 긴 승인 방식 줄은 겹쳐 뺐다, 사용자 11/18)
   await screen.findByText("승인된 사이트 및 경로에만 요청");
   const sum = screen.getByRole("complementary", { name: "점검 요약" });
-  expect(within(sum).getByText("쓰기 요청").nextElementSibling).toHaveTextContent(short);
+  // 진단 모드 이름 밑에 범위 확인 뒤 서버 승인 방식 한 줄
+  expect(within(sum).getByText("진단 모드").nextElementSibling).toHaveTextContent(
+    new RegExp(`^AI 자동 승인${short.replace(/[()]/g, "\\$&")}$`),
+  );
   expect(within(sum).queryByText(/임의 query 로 진행/)).toBeNull();
 });
 
@@ -3940,7 +3946,9 @@ it("선택적 승인 범위는 읽기 사전 승인과 쓰기 건별 확인을 �
   // 요약 '쓰기 요청' 줄이 범위 확인 뒤에는 서버 승인 방식을 따른다 (리뷰 #507). 같은 뜻 긴 줄은 안전 장치에서 뺐다(사용자 11/18)
   expect(screen.queryByText("쓰기 메서드 요청은 한 건씩 승인한 것만 보냄")).toBeNull();
   const sum = screen.getByRole("complementary", { name: "점검 요약" });
-  expect(within(sum).getByText("쓰기 요청").nextElementSibling).toHaveTextContent("쓰기 요청 한 건씩 승인");
+  expect(within(sum).getByText("진단 모드").nextElementSibling).toHaveTextContent(
+    /^사용자 승인쓰기 요청 한 건씩 승인$/,
+  );
   expect(within(sum).queryByText(/^범위 확인 전 기본 원칙/)).toBeNull();
   expect(screen.getByText("https://target.example / / / GET")).toBeInTheDocument();
   expect(screen.getByRole("heading", { name: "안전 장치" })).toBeInTheDocument();

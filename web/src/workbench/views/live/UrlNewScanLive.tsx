@@ -83,8 +83,9 @@ const MODES = [
   ["user_approval_v1", "사용자 승인"],
   ["ai_auto_v1", "AI 자동 승인"],
 ] as const;
+const MODE_NAME: Readonly<Record<WorkflowMode, string>> = Object.fromEntries(MODES) as Record<WorkflowMode, string>;
 
-// 요약 '쓰기 요청' 줄의 짧은 말 (범위 확인 뒤 scope.approval_mode). 안전 장치 목록의 긴 승인 방식 줄은 이 줄과 겹쳐
+// 요약 '진단 모드' 줄 밑 짧은 말 (범위 확인 뒤 scope.approval_mode). 안전 장치 목록의 긴 승인 방식 줄은 이 줄과 겹쳐
 // 뺐다(사용자 11/18) — 임의 query 등 자세한 건 '정책 전체 보기'
 const APPROVAL_MODE_SHORT: Readonly<Record<ApprovalMode, string>> = {
   preauthorized_scope: "쓰기 요청 없음 (읽기만)",
@@ -604,10 +605,10 @@ export function UrlNewScanLive() {
   // 요약 사이트 줄: 범위 확인 뒤엔 서버가 받은 주소, 그 전엔 친 글 그대로(다듬은 주소는 끝에 / 가 붙어 치는 동안 글이 튄다)
   const site = shown?.target_url ?? tv.trim();
   const scope = job?.scope;
-  // 요약 '쓰기 요청': 범위 확인 뒤에는 서버 승인 방식, 그 전에는 진단 모드 기준
-  let writeSummary = "승인 후 전송";
-  if (scope) writeSummary = approvalRule(scope.approval_mode, scope.methods);
-  else if (profile?.workflow && mv === "ai_auto_v1") writeSummary = "건별 확인 없이 (대상 쓰기 승인 시)";
+  // 요약 '진단 모드' 줄: 고른 진단 모드 이름(점검 설정 라디오와 같은 이름, 사용자 12/14 — 전엔 '쓰기 요청' 줄로 '승인 후 전송'
+  // 처럼 다른 말이었다). 탐색 흐름이 없는 옛 설치는 고를 모드가 없어 '—'. 범위 확인 뒤엔 서버 승인 방식을 밑에 한 줄로(리뷰 #507)
+  const modeName = profile?.workflow || shown?.workflow_mode ? MODE_NAME[mv] : null;
+  const approvalLine = scope ? approvalRule(scope.approval_mode, scope.methods) : null;
   const to = job ? scanViewFor(job, flowStage) : null;
   const started = !!job && job.state !== "ready" && job.state !== "awaiting_approval";
   const ended = !!job && URL_ENDED_STATES.includes(job.state);
@@ -1183,8 +1184,11 @@ export function UrlNewScanLive() {
               <dd>
                 — <Unwired why={NO_INPUT} />
               </dd>
-              <dt>쓰기 요청</dt>
-              <dd>{writeSummary}</dd>
+              <dt>진단 모드</dt>
+              <dd>
+                {modeName ?? "—"}
+                {approvalLine ? <div className={s.help}>{approvalLine}</div> : null}
+              </dd>
             </dl>
           </div>
           <div className={s.isec}>
