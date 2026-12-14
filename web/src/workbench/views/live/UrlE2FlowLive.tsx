@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode, useEffect, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useState } from "react";
 
 import { ApiError } from "@/lib/diagnosis/api";
 import { endedURLRun } from "@/lib/diagnosis/diagnosis-runs";
@@ -8,7 +8,6 @@ import {
   type DecisionClass,
   decisionClass,
   type E2Attempt,
-  type E2Call,
   type E2Counts,
   type E2Flow,
   e2PathPlaceholderText,
@@ -18,33 +17,81 @@ import {
 } from "@/lib/diagnosis/e2flow";
 
 import { cx } from "../../lib/cx";
+import { fetchRequestApprovals } from "../../live/api";
 import { clockOf } from "../../live/map";
 import { useUrl } from "../../live/urlDiagnosis";
+import { usePoll } from "../../live/usePoll";
 import { useShell } from "../../shell";
 import { HelpTip } from "../../ui/parts";
 import s from "../../workbench.module.css";
+import { useSavedApprovals } from "./savedApprovals";
 import { BackButton, UrlHead } from "./urlParts";
 import { Pth } from "./workflowViews";
 
 /**
- * 결과 딱지 이름: 바로 읽히는 말로(사용자 12/15 가독성). 정책을 통과해 나간 요청은 '보냄'으로 써서 사람이 누르는 '승인'과
- * 헷갈리지 않게 한다. 색은 대시보드 전송 통제 원과 같은 뜻(막음 초록, 결과 불명 회색)
+ * 결과 딱지(사용자 12/15 가독성): 전송 통제 결과에 승인 기록을 붙여 한 낱말로. 사용자가 승인해서 나간 쓰기는 '승인 후 보냄',
+ * 승인 요청에서 거부한 요청은 '사용자 거부', 승인 없이 정책에 걸린 요청은 '자동 차단'. 승인 기록을 못 읽으면 둘을 가를 수
+ * 없어 '막음'으로만 쓴다(사용자 거부를 자동 차단으로 적지 않게)
  */
-const CLASS_LABEL: Record<DecisionClass, string> = {
-  allow: "보냄",
-  deny: "막음",
-  transient: "보내지 못함",
+type Kind =
+  | "sent"
+  | "sentOk"
+  | "auto"
+  | "blocked"
+  | "userDenied"
+  | "expired"
+  | "cancelled"
+  | "waiting"
+  | "failed"
+  | "unknown";
+const KIND_LABEL: Record<Kind, string> = {
+  sent: "보냄",
+  sentOk: "승인 후 보냄",
+  auto: "자동 차단",
+  blocked: "막음",
+  userDenied: "사용자 거부",
+  expired: "승인 만료",
+  cancelled: "승인 취소",
+  waiting: "승인 대기",
+  failed: "보내지 못함",
   unknown: "결과 불명",
 };
-const CLASS_ORDER: readonly DecisionClass[] = ["allow", "deny", "transient", "unknown"];
-/** 보냄 / 막음 거르기는 0건이어도 둔다(승인 요청 거르기와 같은 규칙, 사용자 12/15). 나머지는 있을 때만 */
-const ALWAYS_FILTER: ReadonlySet<DecisionClass> = new Set(["allow", "deny"]);
-const EMPTY_FILTER_TEXT: Record<DecisionClass, string> = {
-  allow: "보낸 요청이 없습니다.",
-  deny: "막은 요청이 없습니다.",
-  transient: "보내지 못한 요청이 없습니다.",
-  unknown: "결과 불명 요청이 없습니다.",
+/** 딱지 색: 보냄 파랑, 막음 초록(막아야 할 것을 막음, 대시보드 원과 같은 뜻), 사용자 거부 빨강(승인 요청 화면 '거부'와 같은 색) */
+const KIND_TONE: Record<Kind, string> = {
+  sent: "ef-allow",
+  sentOk: "ef-allow",
+  auto: "ef-deny",
+  blocked: "ef-deny",
+  userDenied: "deny",
+  expired: "ef-unknown",
+  cancelled: "ef-unknown",
+  waiting: "ap",
+  failed: "ef-transient",
+  unknown: "ef-unknown",
 };
+/** 위 숫자 칸 = 거르기. 칸 하나가 결과 묶음 하나(승인 대기는 아직 결과가 없어 '전체'에만) */
+type Bucket = "sent" | "blocked" | "unsure";
+const BUCKET_OF: Record<Kind, Bucket | null> = {
+  sent: "sent",
+  sentOk: "sent",
+  auto: "blocked",
+  blocked: "blocked",
+  userDenied: "blocked",
+  expired: "blocked",
+  cancelled: "blocked",
+  waiting: null,
+  failed: "unsure",
+  unknown: "unsure",
+};
+const EMPTY_FILTER_TEXT: Record<Bucket, string> = {
+  sent: "보낸 요청이 없습니다.",
+  blocked: "막은 요청이 없습니다.",
+  unsure: "결과 불명이거나 보내지 못한 요청이 없습니다.",
+};
+type Mark = "pending" | "allowed" | "denied" | "expired" | "cancelled";
+/** 진행 중 점검의 승인 목록을 다시 읽는 간격(전송 기록은 2초, 승인은 그보다 느리게) */
+const APPROVAL_RETRY_MS = 4000;
+
 /** 첫 진단 의도 전에는 실행 저널이 없어 서버가 journal "none"(이전 서버는 404 "전송 통제 기록이 아직 없습니다")을 준다 — 실패가 아니라 대기 상태다. */
 const PRE_DIAGNOSIS_RETRY_MS = 10000;
 const FLOW_RETRY_MS = 2000;
@@ -123,12 +170,15 @@ export function UrlE2FlowLive() {
   const flow = state.task === task ? state.flow : null;
   const failed = state.task === task && state.failed;
   const waiting = state.task === task && state.waiting;
+  const marks = useApprovalMarks(task, ended, visible);
   // 거르기는 점검마다 따로(다른 점검으로 가면 전체부터)
-  const [filter, setFilter] = useState<{ task: string | null; only: DecisionClass | null }>({ task: null, only: null });
+  const [filter, setFilter] = useState<{ task: string | null; only: Bucket | null }>({ task: null, only: null });
   const only = filter.task === task ? filter.only : null;
-  const pickFilter = (k: DecisionClass | null) => setFilter({ task, only: k });
-  const rows = flow?.journal === "verified" ? rowsOf(flow) : [];
-  const shown = only ? rows.filter((r) => r.a && r.cls === only) : rows;
+  const pickFilter = (k: Bucket | null) => setFilter({ task, only: k === only ? null : k });
+  const groups = flow?.journal === "verified" ? groupsOf(flow, marks) : [];
+  const shown = only ? groups.filter((g) => BUCKET_OF[g.kind] === only) : groups;
+  // 요청 없이 끝난 AI 호출은 한 줄로 모아 맨 아래(시간이 없다)
+  const idle = flow?.journal === "verified" ? flow.calls.filter((c) => !c.attempts.length) : [];
   return (
     <>
       <UrlHead
@@ -166,9 +216,9 @@ export function UrlE2FlowLive() {
           ) : null}
           {flow?.journal === "verified" ? (
             <>
-              {/* 위 안내 상자 / 설명 문장 / 열 개 수 줄 / 마지막 사건 번호를 빼고 숫자 칸 넷으로(사용자 12/15 가독성) */}
+              {/* 숫자 칸 넷이 곧 거르기 버튼(사용자 12/15 가독성 — 수와 거르기를 따로 두지 않음). 누른 칸을 다시 누르면 전체 */}
               <section aria-label="전송 통제 요약">
-                <SummaryCells counts={flow.counts} />
+                <SummaryCells counts={flow.counts} only={only} onPick={pickFilter} />
                 {flow.model_writes && (flow.model_writes.responded_2xx > 0 || flow.model_writes.unverified > 0) ? (
                   <p className={cx(s.note, s.warn, s["ef-warn"])} role="note">
                     데이터를 바꾸는 요청 2xx 응답 {flow.model_writes.responded_2xx}건 / 결과 확인 필요{" "}
@@ -176,64 +226,44 @@ export function UrlE2FlowLive() {
                   </p>
                 ) : null}
               </section>
-              {/* 한 요청 = 한 줄(시간 / 메서드 / 경로 / 결과 / 응답), 최근 것이 위(자산 탐색 탐색 기록과 같이). 판정과 사유는
-                  '결과' 한 칸으로 합쳤다(사용자 12/15) */}
+              {/* 같은 메서드 / 경로 / 결과는 한 줄로 묶고 횟수를 적는다(실제 점검 312줄이 79줄로). 최근 것이 위 */}
               <section className={s.isec} aria-label="요청 기록">
-                <h2>
+                <h2 className={s.tipline}>
                   요청 기록{" "}
                   <HelpTip label="요청 기록 설명">
-                    이전 회차 기록은 경로의 값을 가린 틀(/users/&#123;id&#125;)로 보일 수 있습니다.
+                    <Legend />
                   </HelpTip>
                 </h2>
-                {!rows.length ? (
+                {!groups.length && !idle.length ? (
                   <p className={s.empty}>기록된 요청이 없습니다. 취약점이 없다는 뜻은 아닙니다.</p>
-                ) : (
-                  <>
-                    {/* biome-ignore lint/a11y/useSemanticElements: 켜고 끄는 거르기 버튼 묶음 (fieldset 은 폼 입력 묶음이라 맞지 않음) */}
-                    <div className={cx(s.seg, s["apq-fil"])} role="group" aria-label="결과로 거르기">
-                      {CLASS_ORDER.filter((k) => ALWAYS_FILTER.has(k) || rows.some((r) => r.cls === k)).map((k) => (
-                        <button
-                          key={k}
-                          type="button"
-                          aria-pressed={only === k}
-                          onClick={() => pickFilter(only === k ? null : k)}
-                        >
-                          {CLASS_LABEL[k]}
-                        </button>
-                      ))}
+                ) : null}
+                {only && !shown.length ? <p className={s.empty}>{EMPTY_FILTER_TEXT[only]}</p> : null}
+                {shown.length || (!only && idle.length) ? (
+                  <div className={s.log}>
+                    <div className={cx(s.lh, s["ef-cols"])}>
+                      <span>시간</span>
+                      <span>메서드</span>
+                      <span>경로</span>
+                      <span>결과</span>
+                      <span className={s["ef-n"]}>횟수</span>
+                      <span>응답</span>
                     </div>
-                    {only && !shown.length ? (
-                      <p className={s.empty}>{EMPTY_FILTER_TEXT[only]}</p>
-                    ) : (
-                      <div className={s.log}>
-                        <div className={cx(s.lh, s["ef-cols"])}>
-                          <span>시간</span>
-                          <span>메서드</span>
-                          <span>경로</span>
-                          <span>결과</span>
-                          <span>응답</span>
-                        </div>
-                        {shown.map((r) =>
-                          r.a ? (
-                            <AttemptRow key={r.key} a={r.a} cls={r.cls} />
-                          ) : (
-                            <div key={r.key} className={cx(s.lr, s.sys)}>
-                              <span>—</span>
-                              <span>
-                                요청 없이 끝난 AI 호출 <code>{r.call.call_ref}</code>
-                              </span>
-                            </div>
-                          ),
-                        )}
+                    {shown.map((g) => (
+                      <GroupRow key={g.key} g={g} />
+                    ))}
+                    {!only && idle.length ? (
+                      <div className={cx(s.lr, s.sys)} title={idle.map((c) => c.call_ref).join(", ")}>
+                        <span>—</span>
+                        <span>요청 없이 끝난 AI 호출 {idle.length}건</span>
                       </div>
-                    )}
-                    {flow.omitted_calls ? (
-                      <p className={s.help}>
-                        오래된 호출 {flow.omitted_calls}개는 목록에서 뺐습니다. 위 숫자에는 들어 있습니다.
-                      </p>
                     ) : null}
-                  </>
-                )}
+                  </div>
+                ) : null}
+                {flow.omitted_calls ? (
+                  <p className={s.help}>
+                    오래된 호출 {flow.omitted_calls}개는 목록에서 뺐습니다. 위 숫자에는 들어 있습니다.
+                  </p>
+                ) : null}
               </section>
             </>
           ) : null}
@@ -243,92 +273,186 @@ export function UrlE2FlowLive() {
   );
 }
 
-type FlowRow = { key: string; call: E2Call; a: E2Attempt | null; cls: DecisionClass | null; at: number; order: number };
-
 /**
- * 목록 줄: 요청마다 한 줄, 요청 없이 끝난 호출도 한 줄. 최근 것이 위(자산 탐색 탐색 기록과 같이) — 시간으로 놓고, 같은 시간이거나
- * 시간이 없으면 사건 번호(클수록 나중)로
+ * 시도 ID → 승인 결과. 진행 중이면 실시간 승인 목록(4초마다), 끝난 점검은 저장 승인 이력(계약 saved-request-approvals). 승인 ID 는
+ * 그 요청의 E② 시도 ID 와 같다. 승인 기록이 없는 회차(AI 자동 승인 모드, 저장 이력 404)는 빈 목록, 못 읽으면 null
  */
-function rowsOf(flow: E2Flow): FlowRow[] {
-  return flow.calls
-    .flatMap((call): FlowRow[] =>
-      call.attempts.length
-        ? call.attempts.map((a) => ({
-            key: a.attempt_id,
-            call,
-            a,
-            cls: decisionClass(a),
-            at: Date.parse(a.at) || 0,
-            order: a.index,
-          }))
-        : [{ key: `call:${call.call_ref}`, call, a: null, cls: null, at: 0, order: call.closed_index ?? 0 }],
-    )
-    .sort((x, y) => y.at - x.at || y.order - x.order);
+function useApprovalMarks(task: string | null, ended: boolean, visible: boolean): ReadonlyMap<string, Mark> | null {
+  const live = usePoll(() => fetchRequestApprovals(task as string), [task], {
+    enabled: visible && !!task && !ended,
+    intervalMs: visible && !ended ? APPROVAL_RETRY_MS : 0,
+  });
+  const saved = useSavedApprovals(ended ? task : null, visible);
+  if (ended) {
+    if (saved.data) return new Map(saved.data.approvals.map((a) => [a.id, a.state]));
+    return saved.error instanceof ApiError && saved.error.status === 404 ? new Map() : null;
+  }
+  if (!live.data) return null;
+  return new Map((live.data.approvals ?? []).map((a) => [a.attempt_id, a.state]));
+}
+
+function kindOf(cls: DecisionClass, mark: Mark | undefined, known: boolean): Kind {
+  if (cls === "allow") return mark === "allowed" ? "sentOk" : "sent";
+  if (cls === "transient") return "failed";
+  if (cls === "deny") {
+    if (mark === "denied") return "userDenied";
+    if (mark === "expired") return "expired";
+    if (mark === "cancelled") return "cancelled";
+    return known ? "auto" : "blocked";
+  }
+  return mark === "pending" ? "waiting" : "unknown";
 }
 
 /**
- * 위 숫자 칸 넷: 전체 / 보낸 / 막은 / 결과 불명. 서버 누계(전체 저널)로 센다. 대시보드 전송 통제 원과 같은 셈 — 보낸 요청 =
- * 전체 − 막음(거부 + 미지원) − 결과 불명 / 실패. 막음 + 결과 불명이 전체보다 많으면 맞지 않는 기록이라 보낸 요청을 세지 않는다
+ * 결과 칸 옆 짧은 까닭. 보내고 다 받은 요청은 응답 칸의 상태 코드로 충분해 비운다. 정책에 걸려 막은 요청도 비운다 — 딱지로
+ * 충분하다(사용자 12/15, '정책 밖(…)' 글 뺌). 승인으로 갈린 결과(사용자 거부 / 만료 / 취소 / 대기)도 딱지가 다 말한다
  */
-function SummaryCells({ counts: c }: { counts: E2Counts }) {
+function whyOf(a: E2Attempt, kind: Kind): string {
+  if (kind === "userDenied" || kind === "expired" || kind === "cancelled" || kind === "waiting") return "";
+  if (a.stage === "intent") return "보내기 전 판정만 있음";
+  if (a.reason === "complete") return a.response_received ? "" : "응답 미확인";
+  if (a.reason === "policy_denied") return "";
+  if (kind === "sent" || kind === "sentOk") return a.reason === "withheld" ? "응답 잘림 / 보류" : "";
+  return REASON_LABEL[a.reason];
+}
+
+type Group = {
+  key: string;
+  last: E2Attempt;
+  kind: Kind;
+  why: string;
+  n: number;
+  /** 상태 코드 → 횟수(응답 없는 시도는 세지 않음) */
+  codes: Map<number, number>;
+  at: number;
+  order: number;
+};
+
+/**
+ * 목록 줄: 메서드 / 경로 / 결과(딱지 + 까닭)가 같은 요청을 한 줄로 묶는다. 줄의 시간과 응답 순서는 묶음의 마지막 요청 기준,
+ * 최근 것이 위(자산 탐색 탐색 기록과 같이) — 시간으로 놓고, 같은 시간이거나 시간이 없으면 사건 번호(클수록 나중)로
+ */
+function groupsOf(flow: E2Flow, marks: ReadonlyMap<string, Mark> | null): Group[] {
+  const by = new Map<string, Group>();
+  for (const call of flow.calls)
+    for (const a of call.attempts) {
+      const kind = kindOf(decisionClass(a), marks?.get(a.attempt_id), marks !== null);
+      const why = whyOf(a, kind);
+      const key = [a.method, a.path_pattern, kind, why].join("\n");
+      const at = Date.parse(a.at) || 0;
+      const g = by.get(key) ?? { key, last: a, kind, why, n: 0, codes: new Map(), at, order: a.index };
+      g.n++;
+      if (a.status_code) g.codes.set(a.status_code, (g.codes.get(a.status_code) ?? 0) + 1);
+      if (at > g.at || (at === g.at && a.index > g.order)) Object.assign(g, { last: a, at, order: a.index });
+      by.set(key, g);
+    }
+  return [...by.values()].sort((x, y) => y.at - x.at || y.order - x.order);
+}
+
+/**
+ * 위 숫자 칸 넷(누르면 거르기): 전체 / 보낸 / 막은 / 결과 불명. 서버 누계(전체 저널)로 센다. 대시보드 전송 통제 원과 같은 셈 —
+ * 보낸 요청 = 전체 − 막음(거부 + 미지원) − 결과 불명 / 실패. 막음 + 결과 불명이 전체보다 많으면 맞지 않는 기록이라 보낸 요청을
+ * 세지 않는다
+ */
+function SummaryCells({
+  counts: c,
+  only,
+  onPick,
+}: {
+  counts: E2Counts;
+  only: Bucket | null;
+  onPick: (k: Bucket | null) => void;
+}) {
   const blocked = c.denied + c.unsupported;
   const unsure = c.unknown + c.transient;
   const mismatch = blocked + unsure > c.attempts;
-  const cells: [string, string, ReactNode, string][] = [
-    ["efTotal", "전체 요청", c.attempts, ""],
-    ["efSent", "보낸 요청", mismatch ? "—" : c.attempts - blocked - unsure, mismatch ? "수가 맞지 않음" : ""],
-    ["efBlocked", "막은 요청", blocked, ""],
-    ["efUnsure", "결과 불명 / 실패", unsure, ""],
+  const cells: [Bucket | null, string, string, ReactNode, string][] = [
+    [null, "efTotal", "전체 요청", c.attempts, ""],
+    ["sent", "efSent", "보낸 요청", mismatch ? "—" : c.attempts - blocked - unsure, mismatch ? "수가 맞지 않음" : ""],
+    ["blocked", "efBlocked", "막은 요청", blocked, ""],
+    ["unsure", "efUnsure", "결과 불명 / 실패", unsure, ""],
   ];
   return (
-    <div className={s.meters}>
-      {cells.map(([id, k, v, sub]) => (
-        <div className={s.cell} key={id}>
-          <div className={s.k}>{k}</div>
-          <div className={s.v} id={id}>
+    // biome-ignore lint/a11y/useSemanticElements: 켜고 끄는 거르기 버튼 묶음 (fieldset 은 폼 입력 묶음이라 맞지 않음)
+    <div className={cx(s.meters, s["ef-cells"])} role="group" aria-label="결과로 거르기">
+      {cells.map(([k, id, label, v, sub]) => (
+        <button className={s.cell} key={id} type="button" aria-pressed={only === k} onClick={() => onPick(k)}>
+          <span className={s.k}>{label}</span>
+          <span className={s.v} id={id}>
             {v}
-          </div>
-          {sub ? <div className={s.sub}>{sub}</div> : null}
-        </div>
+          </span>
+          {sub ? <span className={s.sub}>{sub}</span> : null}
+        </button>
       ))}
     </div>
   );
 }
 
-/**
- * 결과 칸 옆 짧은 까닭. 보내고 다 받은 요청은 응답 칸의 상태 코드로 충분해 비운다. 정책에 걸려 막은 요청도 비운다 — 딱지
- * '막음'으로 충분하다(사용자 12/15, '정책 밖(…)' 글 뺌)
- */
-function whyOf(a: E2Attempt, cls: DecisionClass): string {
-  if (a.stage === "intent") return "보내기 전 판정만 있음";
-  if (a.reason === "complete") return a.response_received ? "" : "응답 미확인";
-  if (a.reason === "policy_denied") return "";
-  if (cls === "allow" && a.reason === "withheld") return "응답 잘림 / 보류";
-  return REASON_LABEL[a.reason];
-}
-
-function ResultTag({ cls }: { cls: DecisionClass }) {
-  return <span className={cx(s.tag, s[`ef-${cls}`])}>{CLASS_LABEL[cls]}</span>;
+/** (?) 안 딱지 뜻(사용자 12/15 '막음이 뭘 의미하는 거야') */
+function Legend() {
+  const rows: [Kind, string][] = [
+    ["sent", "정책 검사를 통과해 대상에 나가 응답을 받은 요청"],
+    ["sentOk", "승인 요청에서 승인해 나간 요청"],
+    ["auto", "정책에 걸려 보내기 전에 막은 요청(승인 범위 밖 경로, 승인 안 된 메서드, 삭제나 결제 같은 위험 요청)"],
+    ["userDenied", "승인 요청에서 거부해 나가지 않은 요청"],
+    ["blocked", "보내기 전에 막은 요청(승인 기록을 못 읽어 자동 차단인지 사용자 거부인지 모를 때)"],
+  ];
+  return (
+    <span className={s["ef-legend"]}>
+      {rows.map(([k, t]) => (
+        <Fragment key={k}>
+          <span className={cx(s.tag, s[KIND_TONE[k]])}>{KIND_LABEL[k]}</span>
+          <span>{t}</span>
+        </Fragment>
+      ))}
+      <span className={s["ef-legend-note"]}>
+        같은 메서드, 경로, 결과는 한 줄로 묶고 횟수를 적습니다. 이전 회차 기록은 경로의 값을 가린
+        틀(/users/&#123;id&#125;)로 보일 수 있습니다.
+      </span>
+    </span>
+  );
 }
 
 function StatusCode({ code }: { code: number }) {
   return <span className={cx(s.sc, s[`s${String(code)[0]}`])}>{code}</span>;
 }
 
-function AttemptRow({ a, cls }: { a: E2Attempt; cls: DecisionClass | null }) {
-  const c = cls ?? decisionClass(a);
-  const why = whyOf(a, c);
+/** 응답 칸: 묶음 안의 상태 코드를 많은 순으로 둘까지, 나머지는 '+n'(마우스 올리면 다) */
+function Codes({ codes }: { codes: Map<number, number> }) {
+  if (!codes.size) return <>—</>;
+  const all = [...codes.entries()].sort((x, y) => y[1] - x[1] || x[0] - y[0]);
+  const title = all.map(([c, n]) => `${c} ${n}회`).join(", ");
+  return (
+    <span className={s["ef-codes"]} title={title}>
+      {all.slice(0, 2).map(([c]) => (
+        <StatusCode key={c} code={c} />
+      ))}
+      {all.length > 2 ? <span className={s["ef-why"]}>+{all.length - 2}</span> : null}
+    </span>
+  );
+}
+
+function GroupRow({ g }: { g: Group }) {
+  const a = g.last;
   const hidden = e2PathPlaceholderText(a.path_pattern);
   return (
-    <div className={cx(s.lr, s["ef-cols"])} data-class={c} data-attempt={a.attempt_id}>
+    <div
+      className={cx(s.lr, s["ef-cols"])}
+      data-class={decisionClass(a)}
+      data-kind={g.kind}
+      data-attempt={a.attempt_id}
+    >
       <span className={s.t}>{clockOf(a.at) || "—"}</span>
       <span className={cx(s.m, s[a.method])}>{a.method}</span>
       <span className={s.p}>{hidden ?? <Pth p={a.path_pattern} />}</span>
       <span className={s["ef-res"]}>
-        <ResultTag cls={c} />
-        {why ? <span className={s["ef-why"]}>{why}</span> : null}
+        <span className={cx(s.tag, s[KIND_TONE[g.kind]])}>{KIND_LABEL[g.kind]}</span>
+        {g.why ? <span className={s["ef-why"]}>{g.why}</span> : null}
       </span>
-      <span>{a.status_code ? <StatusCode code={a.status_code} /> : "—"}</span>
+      <span className={s["ef-n"]}>{g.n}</span>
+      <span>
+        <Codes codes={g.codes} />
+      </span>
     </div>
   );
 }

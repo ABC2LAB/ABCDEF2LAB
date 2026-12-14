@@ -5,6 +5,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ApiError, apiFetch } from "@/lib/diagnosis/api";
 import { e2Attempt, e2Flow } from "@/lib/diagnosis/e2flow-fixtures";
 
+import { fetchRequestApprovals } from "../live/api";
+import { readSavedApprovals } from "../live/savedApprovals";
 import { resetUrl, useUrl } from "../live/urlDiagnosis";
 import { type Shell, ShellContext, type View } from "../shell";
 import { UrlE2FlowLive } from "../views/live/UrlE2FlowLive";
@@ -42,10 +44,24 @@ vi.mock("@/lib/diagnosis/api", async (original) => ({
   ...(await original<typeof import("@/lib/diagnosis/api")>()),
   apiFetch: vi.fn(),
 }));
+// 승인 기록(시도 ID 로 결과 딱지를 가른다): 진행 중은 실시간 승인 목록, 끝난 점검은 저장 승인 이력
+vi.mock("../live/api", async (original) => ({
+  ...(await original<typeof import("../live/api")>()),
+  fetchRequestApprovals: vi.fn(),
+}));
+vi.mock("../live/savedApprovals", async (original) => ({
+  ...(await original<typeof import("../live/savedApprovals")>()),
+  readSavedApprovals: vi.fn(),
+}));
+/** 승인 목록 응답(시도 ID → 승인 결과만 쓴다) */
+const liveApprovals = (rows: [string, string][]) =>
+  ({ run: {}, approvals: rows.map(([attempt_id, state]) => ({ attempt_id, state })) }) as never;
 beforeEach(() => {
   vi.resetAllMocks();
   resetUrl();
   useUrl.setState({ job: { task_id: "42" } as never });
+  vi.mocked(fetchRequestApprovals).mockResolvedValue(liveApprovals([]));
+  vi.mocked(readSavedApprovals).mockResolvedValue({ run_ref: "run-42", approvals: [] });
 });
 afterEach(() => {
   cleanup();
@@ -57,7 +73,8 @@ it("실제 task·16사유·10누계·시도와 (이전 기록의) 가린 경로�
   );
   const { container } = render(at());
   await shownRow();
-  expect(attemptRow()).toHaveTextContent("GET/orders/{id}보냄200");
+  // 시간 / 메서드 / 경로 / 결과 / 횟수 / 응답
+  expect(attemptRow()).toHaveTextContent("GET/orders/{id}보냄1200");
   expect(screen.getByText(/오래된 호출 7개는 목록에서 뺐습니다/)).toBeInTheDocument();
   expect(screen.getByText(/데이터를 바꾸는 요청 2xx 응답 2건 \/ 결과 확인 필요 1건/)).toBeInTheDocument();
   expect(screen.queryByText(/예시 데이터/)).toBeNull();
@@ -99,8 +116,8 @@ it("시도 행에 실제 요청 경로 원문을 보이고, 서로 다른 경로
   expect(screen.queryByText(/\{protected\}/)).toBeNull();
   // 차단된 시도는 경로가 보여도 보낸 요청으로 분류하지 않는다
   expect(row("/api/orders/789/items").getAttribute("data-class")).toBe("deny");
-  // 판정과 사유는 '결과' 한 칸. 정책에 걸려 막은 줄은 딱지 '막음'만('정책 밖(…)' 글 뺌, 사용자 12/15)
-  expect(row("/api/orders/789/items")).toHaveTextContent(/막음—$/);
+  // 판정과 사유는 '결과' 한 칸. 정책에 걸려 막은 줄은 딱지만('정책 밖(…)' 글 뺌, 사용자 12/15). 승인 기록이 없으니 자동 차단
+  await waitFor(() => expect(row("/api/orders/789/items")).toHaveTextContent(/자동 차단1—$/));
   expect(list.textContent).not.toMatch(/정책 밖/);
   expect(within(row("/users/123")).getByText("보냄")).toBeInTheDocument();
   // 보내고 다 받은 줄은 까닭을 비운다(응답 칸 상태 코드로 충분)
@@ -135,8 +152,9 @@ it("위 숫자 칸 넷은 서버 누계로 센다: 보낸 요청 = 전체 − �
   expect(again.container.querySelector("#efSent")?.textContent).toBe("—");
   expect(screen.getByText("수가 맞지 않음")).toBeInTheDocument();
 });
-it("결과로 거르기: 보냄 / 막음은 늘 두고 나머지는 있을 때만, 다시 누르면 전체(사용자 12/15)", async () => {
+it("숫자 칸이 곧 거르기: 누르면 그 결과만, 다시 누르면 전체, 0건이면 빈 안내(사용자 12/15)", async () => {
   const f = e2Flow({ last_index: 4 });
+  f.counts = { ...f.counts, attempts: 3, allowed: 3, unknown: 1 };
   f.calls[0].attempts = [
     e2Attempt({ attempt_id: "1".repeat(32), index: 1, path_pattern: "/a" }),
     e2Attempt({ attempt_id: "2".repeat(32), index: 2, path_pattern: "/b", reason: "unknown" }),
@@ -145,21 +163,132 @@ it("결과로 거르기: 보냄 / 막음은 늘 두고 나머지는 있을 때�
   vi.mocked(apiFetch).mockResolvedValue(f);
   render(at());
   const list = await screen.findByRole("region", { name: "요청 기록" });
-  const fil = within(list).getByRole("group", { name: "결과로 거르기" });
-  expect(
-    within(fil)
-      .getAllByRole("button")
-      .map((b) => b.textContent),
-  ).toEqual(["보냄", "막음", "결과 불명"]);
+  const fil = screen.getByRole("group", { name: "결과로 거르기" });
+  // 따로 있던 거르기 버튼 줄은 없다(숫자 칸 넷이 그 자리)
+  expect(within(list).queryByRole("group")).toBeNull();
+  const cell = (name: RegExp) => within(fil).getByRole("button", { name });
+  expect(cell(/^전체 요청/)).toHaveAttribute("aria-pressed", "true");
   const paths = () => [...list.querySelectorAll("[data-class]")].map((b) => b.children[2]?.textContent);
   expect(paths()).toEqual(["/c", "/b", "/a"]);
-  fireEvent.click(within(fil).getByRole("button", { name: "결과 불명" }));
+  fireEvent.click(cell(/^결과 불명 \/ 실패/));
   expect(paths()).toEqual(["/b"]);
-  fireEvent.click(within(fil).getByRole("button", { name: "막음" }));
+  expect(cell(/^전체 요청/)).toHaveAttribute("aria-pressed", "false");
+  fireEvent.click(cell(/^막은 요청/));
   expect(within(list).getByText("막은 요청이 없습니다.")).toBeInTheDocument();
-  expect(within(fil).getByRole("button", { name: "막음" })).toHaveAttribute("aria-pressed", "true");
-  fireEvent.click(within(fil).getByRole("button", { name: "막음" }));
+  expect(cell(/^막은 요청/)).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(cell(/^막은 요청/));
   expect(paths()).toEqual(["/c", "/b", "/a"]);
+  fireEvent.click(cell(/^보낸 요청/));
+  expect(paths()).toEqual(["/c", "/a"]);
+  fireEvent.click(cell(/^전체 요청/));
+  expect(paths()).toEqual(["/c", "/b", "/a"]);
+});
+it("같은 메서드 / 경로 / 결과는 한 줄로 묶고 횟수, 응답은 많은 상태 코드 둘까지 + 나머지 수(사용자 12/15)", async () => {
+  const f = e2Flow({ last_index: 9 });
+  f.calls[0].attempts = [
+    e2Attempt({ attempt_id: "1".repeat(32), index: 1, path_pattern: "/x", status_code: 200 }),
+    e2Attempt({ attempt_id: "2".repeat(32), index: 2, path_pattern: "/x", status_code: 404 }),
+    e2Attempt({ attempt_id: "3".repeat(32), index: 3, path_pattern: "/x", status_code: 200 }),
+    e2Attempt({ attempt_id: "4".repeat(32), index: 4, path_pattern: "/x", status_code: 500 }),
+    e2Attempt({ attempt_id: "5".repeat(32), index: 5, path_pattern: "/y" }),
+    e2Attempt({ attempt_id: "6".repeat(32), index: 6, method: "POST", path_pattern: "/x" }),
+  ];
+  vi.mocked(apiFetch).mockResolvedValue(f);
+  render(at());
+  const list = await screen.findByRole("region", { name: "요청 기록" });
+  const rows = () => [...list.querySelectorAll("[data-class]")] as HTMLElement[];
+  expect(rows().map((r) => r.children[1]?.textContent + (r.children[2]?.textContent ?? ""))).toEqual([
+    "POST/x",
+    "GET/y",
+    "GET/x",
+  ]);
+  const x = rows()[2];
+  // 묶음 줄은 마지막 요청(사건 번호 4)을 가리키고 횟수 4
+  expect(x).toHaveAttribute("data-attempt", "4".repeat(32));
+  expect(x.children[4]).toHaveTextContent(/^4$/);
+  expect(x.children[5]).toHaveTextContent(/^200404\+1$/);
+  expect(x.children[5].firstElementChild).toHaveAttribute("title", "200 2회, 404 1회, 500 1회");
+  expect(rows()[1].children[4]).toHaveTextContent(/^1$/);
+});
+it("승인 기록을 이어 결과를 가른다: 승인 후 보냄 / 사용자 거부 / 자동 차단(사용자 12/15)", async () => {
+  const f = e2Flow({ last_index: 9 });
+  const denied = { decision: "denied", reason: "policy_denied", forward_attempted: false } as const;
+  const none = { request_written: false, response_received: false, response_complete: false, status_code: 0 };
+  f.calls[0].attempts = [
+    e2Attempt({ attempt_id: "1".repeat(32), index: 1, method: "POST", path_pattern: "/w", status_code: 201 }),
+    e2Attempt({ attempt_id: "2".repeat(32), index: 2, method: "POST", path_pattern: "/w", ...denied, ...none }),
+    e2Attempt({ attempt_id: "3".repeat(32), index: 3, method: "DELETE", path_pattern: "/w", ...denied, ...none }),
+    e2Attempt({ attempt_id: "4".repeat(32), index: 4, path_pattern: "/r" }),
+  ];
+  vi.mocked(apiFetch).mockResolvedValue(f);
+  vi.mocked(fetchRequestApprovals).mockResolvedValue(
+    liveApprovals([
+      ["1".repeat(32), "allowed"],
+      ["2".repeat(32), "denied"],
+    ]),
+  );
+  render(at());
+  const kindOf = (id: string) =>
+    (document.querySelector(`[data-attempt="${id}"]`) as HTMLElement | null)?.querySelector("[class*='tag']")
+      ?.textContent;
+  await waitFor(() => expect(kindOf("1".repeat(32))).toBe("승인 후 보냄"));
+  expect(kindOf("2".repeat(32))).toBe("사용자 거부");
+  expect(kindOf("3".repeat(32))).toBe("자동 차단");
+  expect(kindOf("4".repeat(32))).toBe("보냄");
+  // 사용자 거부 / 승인 후 보냄도 막은 요청 / 보낸 요청 칸으로 걸러진다
+  fireEvent.click(
+    within(screen.getByRole("group", { name: "결과로 거르기" })).getByRole("button", { name: /^막은 요청/ }),
+  );
+  expect(document.querySelectorAll("[data-attempt]")).toHaveLength(2);
+  expect(fetchRequestApprovals).toHaveBeenCalledWith("42");
+  expect(readSavedApprovals).not.toHaveBeenCalled();
+});
+it("승인 기록을 못 읽으면 막은 요청을 자동 차단이라 하지 않고 '막음'으로만(사용자 거부일 수 있다)", async () => {
+  const f = e2Flow();
+  f.calls[0].attempts = [
+    e2Attempt({
+      decision: "denied",
+      reason: "policy_denied",
+      forward_attempted: false,
+      request_written: false,
+      response_received: false,
+      response_complete: false,
+      status_code: 0,
+    }),
+  ];
+  vi.mocked(apiFetch).mockResolvedValue(f);
+  vi.mocked(fetchRequestApprovals).mockRejectedValue(new Error("down"));
+  render(at());
+  await shownRow();
+  expect(attemptRow()?.querySelector("[class*='tag']")?.textContent).toBe("막음");
+  expect(screen.queryByText("자동 차단", { selector: "[data-attempt] *" })).toBeNull();
+});
+it("끝난 점검은 저장 승인 이력으로 가른다(실시간 승인 목록은 부르지 않음), 이력 404 는 승인 없는 회차", async () => {
+  useUrl.setState({ job: { task_id: "42", state: "completed" } as never });
+  const f = e2Flow();
+  f.calls[0].attempts = [
+    e2Attempt({
+      decision: "denied",
+      reason: "policy_denied",
+      forward_attempted: false,
+      request_written: false,
+      response_received: false,
+      response_complete: false,
+      status_code: 0,
+    }),
+  ];
+  vi.mocked(apiFetch).mockResolvedValue(f);
+  vi.mocked(readSavedApprovals).mockResolvedValue({
+    run_ref: "run-42",
+    approvals: [{ id: "a".repeat(32), state: "denied" } as never],
+  });
+  const view = render(at());
+  await waitFor(() => expect(attemptRow()?.querySelector("[class*='tag']")?.textContent).toBe("사용자 거부"));
+  expect(fetchRequestApprovals).not.toHaveBeenCalled();
+  view.unmount();
+  vi.mocked(readSavedApprovals).mockRejectedValue(new ApiError(404, "없음"));
+  render(at());
+  await waitFor(() => expect(attemptRow()?.querySelector("[class*='tag']")?.textContent).toBe("자동 차단"));
 });
 it("요청 기록 목록은 칸 안에서 스크롤하고(.log), 요청 없이 끝난 호출도 한 줄로 남긴다", async () => {
   const f = e2Flow();
@@ -169,7 +298,10 @@ it("요청 기록 목록은 칸 안에서 스크롤하고(.log), 요청 없이 �
   const list = await screen.findByRole("region", { name: "요청 기록" });
   const box = list.querySelector("[data-class]")?.parentElement as HTMLElement;
   expect(box).toHaveClass(s.log);
-  expect(within(box).getByText("call-2").parentElement).toHaveTextContent("요청 없이 끝난 AI 호출 call-2");
+  const idle = within(box).getByText("요청 없이 끝난 AI 호출 1건").parentElement as HTMLElement;
+  expect(idle).toHaveAttribute("title", "call-2");
+  // 시간이 없어 맨 아래
+  expect(box.lastElementChild).toBe(idle);
 });
 it("more=true는 즉시 다음 index를 읽고 같은 시도를 교체한다", async () => {
   const first = e2Flow({ last_index: 10, more: true });

@@ -4092,10 +4092,64 @@ select.inp {
 .lr.cov-cols {
   grid-template-columns: 56px minmax(180px, 2fr) minmax(96px, 1fr) minmax(120px, 1.2fr) 56px minmax(96px, 0.9fr);
 }
-/* 전송 통제 흐름: 시간 / 메서드 / 경로 / 결과(딱지 + 까닭) / 응답(사용자 12/15 가독성 — 판정과 사유를 한 칸으로) */
+/* 전송 통제 흐름: 시간 / 메서드 / 경로 / 결과(딱지 + 까닭) / 횟수 / 응답(사용자 12/15 가독성 — 판정과 사유를 한 칸으로,
+   같은 요청은 한 줄로 묶어 횟수) */
 .lh.ef-cols,
 .lr.ef-cols {
-  grid-template-columns: 62px 56px minmax(200px, 2fr) minmax(180px, 1.3fr) 48px;
+  grid-template-columns: 62px 56px minmax(200px, 1.4fr) minmax(170px, 1fr) 44px 88px;
+}
+.ef-n {
+  text-align: right;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.lh .ef-n {
+  font-family: inherit;
+}
+.ef-codes {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 6px;
+}
+/* 위 숫자 칸 넷 = 거르기 버튼. 칸 모양은 그대로(.meters .cell), 누른 칸은 옅은 강조 바탕 + 밑줄 */
+.ef-cells {
+  overflow: hidden;
+}
+.ef-cells > button.cell {
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  background: none;
+  border-style: solid;
+  border-color: var(--rule);
+  border-width: 0 0 0 1px;
+  cursor: pointer;
+}
+.ef-cells > button.cell:first-child {
+  border-left-width: 0;
+}
+.ef-cells > button.cell:hover {
+  background: var(--well);
+}
+.ef-cells > button.cell[aria-pressed="true"] {
+  background: var(--accent-bg);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+/* (?) 안 딱지 뜻: 딱지 | 설명 두 칸 */
+.ef-legend {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 10px;
+  align-items: baseline;
+  font-weight: 400;
+}
+.ef-legend-note {
+  grid-column: 1 / -1;
+  color: var(--ink-3);
+}
+.help-tip-note:has(.ef-legend) {
+  width: min(460px, calc(100vw - 48px));
 }
 .ef-res {
   display: flex;
