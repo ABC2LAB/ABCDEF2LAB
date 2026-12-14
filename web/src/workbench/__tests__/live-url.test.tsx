@@ -4795,11 +4795,12 @@ describe("새 점검의 E③ 확정 단계 안내 · 대상 리셋 확인", () =
       "PUT /accounts/tester-c/role",
     ]);
     expect(sent.slice(-2).map((b) => JSON.parse(b).role)).toEqual(["member", "admin"]);
-    // 칸 값은 보내자마자 비운다. 저장한 줄은 '저장됨'
+    // 칸 값은 보내자마자 비운다. 저장한 줄에도 '저장됨' 글자나 비밀번호 칸 괄호 덧말은 없다(사용자 12/15)
     for (const el of within(box).getAllByLabelText(/^계정 [ABC] (아이디|비밀번호)$/)) expect(el).toHaveValue("");
-    expect(row("A")).toHaveTextContent("저장됨");
-    expect(row("C")).toHaveTextContent("저장됨");
-    expect(row("B")).not.toHaveTextContent("저장됨");
+    for (const k of ["A", "B", "C"]) {
+      expect(row(k)).not.toHaveTextContent("저장됨");
+      expect(within(row(k)).getByLabelText(`계정 ${k} 비밀번호`)).toHaveAttribute("placeholder", "비밀번호");
+    }
     expect(within(box).getByRole("button", { name: "계정 C 검증 전용 해제" })).toBeInTheDocument();
     // 저장하면 대상의 시험 계정 유무를 다시 읽어 이번 회차가 시험 계정으로 로그인함을 바로 보인다(상태 줄 · 요약)
     await waitFor(() => expect(summary).toHaveTextContent("시험 계정 로그인"));

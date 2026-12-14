@@ -299,7 +299,7 @@ export function QuickTestAccount({
     return targetId ? "확인 중" : "대상 승인 전";
   };
   // 아이디 · 비밀번호 칸(두 모양 같음). 값은 상태에 두지 않는다(위 ※)
-  const inputsOf = (x: Slot, saved: boolean) => (
+  const inputsOf = (x: Slot) => (
     <>
       <input
         ref={x.user}
@@ -321,7 +321,8 @@ export function QuickTestAccount({
         className={s.inp}
         type="password"
         aria-label={`계정 ${x.key} 비밀번호`}
-        placeholder={saved ? "비밀번호 (새로 넣으면 바꿈)" : "비밀번호"}
+        // 저장한 줄도 괄호 덧말 없이 '비밀번호'(사용자 12/15)
+        placeholder="비밀번호"
         autoComplete="off"
         data-1p-ignore
         data-lpignore="true"
@@ -387,7 +388,6 @@ export function QuickTestAccount({
       <section className={s["acct-rows"]} aria-label="시험 계정">
         {slots.map((x) => {
           const a = find(x.label);
-          const saved = stateOf(a) === "자격 등록됨";
           return (
             // biome-ignore lint/a11y/useSemanticElements: 이름 · 아이디 · 비밀번호 한 줄 묶음(fieldset 테두리 없이)
             <div role="group" aria-label={`계정 ${x.key}`} key={`${targetId}:${x.key}:${x.label}`}>
@@ -398,9 +398,9 @@ export function QuickTestAccount({
                   <small className={x.role === "admin" ? s.adm : undefined}>
                     {x.role === "admin" ? "관리자" : ACCOUNT_ROLE_TEXT[x.role]}
                   </small>
-                  {saved ? <small>저장됨</small> : null}
+                  {/* '저장됨' 글자는 뺐다(사용자 12/15) */}
                 </span>
-                {inputsOf(x, saved)}
+                {inputsOf(x)}
               </div>
               {hasRoleWarning(x, a) ? <div className={s["acct-rows-tags"]}>{roleWarnings(x, a)}</div> : null}
             </div>
@@ -480,7 +480,7 @@ export function QuickTestAccount({
                 </button>
               ) : null}
             </div>
-            <div className={s["acct-pair-in"]}>{inputsOf(x, state === "자격 등록됨")}</div>
+            <div className={s["acct-pair-in"]}>{inputsOf(x)}</div>
           </div>
         );
       })}
