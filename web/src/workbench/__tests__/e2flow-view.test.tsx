@@ -344,7 +344,6 @@ it("오른쪽 패널은 고른 묶음의 실제 기록만: 판정 / 사유 / 승
   );
   expect(kv).toEqual({
     판정: "통과",
-    사유: "응답 받음",
     승인: "승인",
     규칙: "write-held",
     횟수: "2회",
@@ -360,7 +359,9 @@ it("오른쪽 패널은 고른 묶음의 실제 기록만: 판정 / 사유 / 승
   expect(items[0]).toHaveAttribute("title", `호출 call-1, 시도 ${"2".repeat(32)}`);
   // 규칙이 비고 승인 기록이 없는 줄은 그 칸을 두지 않는다(지어 넣지 않음)
   fireEvent.click(document.querySelector(`[data-attempt="${"3".repeat(32)}"]`) as HTMLElement);
-  expect([...panel.querySelectorAll("dt")].map((dt) => dt.textContent)).toEqual(["판정", "사유", "횟수", "응답"]);
+  expect([...panel.querySelectorAll("dt")].map((dt) => dt.textContent)).toEqual(["판정", "횟수", "응답"]);
+  // 보내고 응답을 받은 요청은 '응답 받음' 사유 줄이 없다(응답 줄의 상태 코드가 그 결과, 사용자 12/15)
+  expect(panel).not.toHaveTextContent("응답 받음");
   // 거르기로 고른 줄이 사라지면 남은 맨 위 줄
   fireEvent.click(
     within(screen.getByRole("group", { name: "결과로 거르기" })).getByRole("button", { name: /^막은 요청/ }),

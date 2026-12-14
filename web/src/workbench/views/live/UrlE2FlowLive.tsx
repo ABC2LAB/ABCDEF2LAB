@@ -506,10 +506,10 @@ function GroupRow({ g, on, onPick }: { g: Group; on: boolean; onPick: () => void
   );
 }
 
-/** 사유(서버 reason). 정책에 걸린 요청은 '정책에 걸림'만 — 목록에서 뺀 '정책 밖(…)' 글을 패널에서도 쓰지 않는다 */
+/** 사유(서버 reason). 정책에 걸린 요청은 '정책에 걸림'만 — 목록에서 뺀 '정책 밖(…)' 글을 패널에서도 쓰지 않는다. 응답을 받은 요청은 빈 글 */
 function reasonText(a: E2Attempt): string {
   if (a.stage === "intent") return "보내기 전 판정만 있음";
-  if (a.reason === "complete") return a.response_received ? "응답 받음" : "응답 미확인";
+  if (a.reason === "complete") return a.response_received ? "" : "응답 미확인";
   if (a.reason === "policy_denied") return "정책에 걸림";
   return REASON_LABEL[a.reason];
 }
@@ -526,10 +526,10 @@ function responseText(a: E2Attempt): string {
 function GroupDetail({ g }: { g: Group }) {
   const a = g.last;
   const cut = g.items.filter(({ a: t }) => t.response_truncated).length;
-  const rows: [string, ReactNode][] = [
-    ["판정", DECISION_TEXT[a.decision]],
-    ["사유", reasonText(a)],
-  ];
+  const rows: [string, ReactNode][] = [["판정", DECISION_TEXT[a.decision]]];
+  // 보내고 응답을 받은 요청은 사유 줄을 두지 않는다 — 밑 응답 줄의 상태 코드(200 등)가 그 결과다(사용자 12/15 '응답 받음이 뭔 말')
+  const why = reasonText(a);
+  if (why) rows.push(["사유", why]);
   if (g.mark) rows.push(["승인", MARK_TEXT[g.mark]]);
   if (a.rule_ref) rows.push(["규칙", <code key="rule">{a.rule_ref}</code>]);
   rows.push(["횟수", `${g.n}회`]);
