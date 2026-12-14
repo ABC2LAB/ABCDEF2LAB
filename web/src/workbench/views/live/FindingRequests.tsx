@@ -133,8 +133,9 @@ function shownOf(r: FindingRequest, d: Detail | undefined): Shown {
     const exact = x.path_detail_state === "exact" && x.path_pattern ? x.path_pattern : null;
     const refusal = refusalText(x);
     const facts: Array<readonly [string, string]> = [
-      ["결정", refusal ? `${DECISION_TEXT[x.decision]} / ${refusal}` : DECISION_TEXT[x.decision]],
-      ["응답", receivedText(x) || "보내지 않음"],
+      // 칸 이름은 무엇을 말하는지로(사용자 12/15 시연 영상: 결정 / 응답 / 시간이 안 읽힘)
+      ["전송 통제", refusal ? `${DECISION_TEXT[x.decision]} / ${refusal}` : DECISION_TEXT[x.decision]],
+      ["결과", receivedText(x) || "보내지 않음"],
     ];
     if (x.kind !== "request") facts.push(["종류", requestKindText(x.kind)]);
     return {
@@ -150,7 +151,7 @@ function shownOf(r: FindingRequest, d: Detail | undefined): Shown {
     path: r.path,
     word: resultWord(o),
     status: o?.sent && o.status ? o.status : null,
-    facts: o ? [["결정", DECISION_TEXT[o.decision as E2Decision] ?? o.decision]] : [],
+    facts: o ? [["전송 통제", DECISION_TEXT[o.decision as E2Decision] ?? o.decision]] : [],
     clock: clockOf(r.step.observed_at),
   };
 }
@@ -316,7 +317,10 @@ const plainLines = (text: string, marks?: readonly boolean[]): ViewLine[] =>
   text.split("\n").map((t, i) => ({ text: t, kind: "plain", hit: marks?.[i] === true }));
 const linesText = (lines: readonly ViewLine[]) => lines.map((l) => l.text).join("\n");
 
-/** 칸 하나(요청 · 응답)의 보기 갈래: 정리 · 원문 · 명령 또는 출력 전체 */
+/** 칸 하나(요청, 응답)의 보기 갈래: 보기 좋게 / 그대로 / 실행 명령 또는 출력 전체(전 이름 정리 / 원문 / 명령, 사용자 12/15) */
+const TAB_PRETTY = "보기 좋게";
+const TAB_RAW = "그대로";
+const TAB_CMD = "실행 명령";
 type PaneTab = {
   key: string;
   label: string;
@@ -571,7 +575,7 @@ function RequestViewer({
       : markedLines(cmd, path, siblings, false);
     const whole: PaneTab = {
       key: "cmd",
-      label: "명령",
+      label: TAB_CMD,
       lines: plainLines(call.command, marks),
       json: false,
       note: curl ? "" : "명령에서 찾지 못해 명령 전체",
@@ -581,8 +585,8 @@ function RequestViewer({
     const json = msg.body !== null && prettyOutput(msg.body).json;
     const base = { json, note: "", tip: REQUEST_TIP };
     return [
-      { ...base, key: "pretty", label: "정리", lines: requestLines(msg, true) },
-      { ...base, key: "raw", label: "원문", lines: requestLines(msg, false) },
+      { ...base, key: "pretty", label: TAB_PRETTY, lines: requestLines(msg, true) },
+      { ...base, key: "raw", label: TAB_RAW, lines: requestLines(msg, false) },
       whole,
     ];
   }, [call, r, curl, path, siblings]);
@@ -605,8 +609,8 @@ function RequestViewer({
     const json = cut.body !== null && prettyOutput(cut.body).json;
     const base = { note: cutNote(cut, call.truncated), tip: RESPONSE_TIP };
     return [
-      { ...base, key: "pretty", label: "정리", lines: responseLines(cut, status, true), json },
-      { ...base, key: "raw", label: "원문", lines: plainLines(cut.raw), json: false },
+      { ...base, key: "pretty", label: TAB_PRETTY, lines: responseLines(cut, status, true), json },
+      { ...base, key: "raw", label: TAB_RAW, lines: plainLines(cut.raw), json: false },
       whole,
     ];
   }, [call, r, read, pair, curl, path, siblings, status]);
@@ -658,10 +662,10 @@ function RequestViewer({
         tabs={[
           {
             key: "evidence",
-            label: "원문",
+            label: TAB_RAW,
             lines: plainLines(entry.evidence),
             json: false,
-            note: "보낸 명령을 찾지 못해 원문 그대로",
+            note: "보낸 명령을 찾지 못해 저장된 글 그대로",
           },
         ]}
         tab="evidence"
@@ -743,7 +747,7 @@ function RequestViewer({
                 </div>
               ))}
               <div>
-                <dt>시간</dt>
+                <dt>기록 시간</dt>
                 <dd>{sh.clock || "—"}</dd>
               </div>
             </dl>
@@ -778,7 +782,6 @@ export function FindingRequests({
   const calls = useMemo(() => (entry.evidence ? toolCallsOf(entry.evidence) : null), [entry.evidence]);
   const reqs = useMemo(() => findingRequestsOf(entry, calls), [entry, calls]);
   const tally = useMemo(() => resultTally(reqs), [reqs]);
-  const callCount = useMemo(() => new Set(reqs.map((q) => q.callIndex)).size, [reqs]);
   const [host, setHost] = useState<HTMLElement | null>(null);
   const opener = useRef<HTMLButtonElement>(null);
   function open() {
@@ -792,8 +795,8 @@ export function FindingRequests({
   if (!reqs.length) return null;
   return (
     <section className={s["rq-sum"]} aria-label="요청 요약">
+      {/* 호출 수('호출 3번')는 뺐다(사용자 12/15 시연 영상) — 호출별로는 [요청 보기] 표의 호출 칸에서 본다 */}
       <b>요청 {reqs.length}개</b>
-      {callCount > 1 ? <span className={s.help}>호출 {callCount}번</span> : null}
       <ul className={s["rq-tally"]} aria-label="결과별 수">
         {tally.map((t) => (
           <li key={t.word}>

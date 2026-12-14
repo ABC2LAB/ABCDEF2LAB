@@ -2980,17 +2980,20 @@ select.inp {
 .rqv-ins h3 + * {
   margin-top: 0;
 }
+/* 칸 이름 '전송 통제', '기록 시간'이 한 줄에 들고 값은 같은 자리에서 시작하게, 목록 전체를 두 칸 격자로
+   (사용자 12/15, 전엔 결정 / 응답 / 시간이라 줄마다 40px 칸) */
 .rqv-ins dl {
   margin: 0 0 12px;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
 }
 .rqv-ins dl > div {
-  display: grid;
-  grid-template-columns: 40px minmax(0, 1fr);
-  gap: 8px;
-  padding: 2px 0;
+  display: contents;
 }
 .rqv-ins dt {
   color: var(--ink-3);
+  white-space: nowrap;
 }
 .rqv-ins dd {
   margin: 0;
