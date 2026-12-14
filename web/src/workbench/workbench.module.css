@@ -3862,7 +3862,7 @@ select.inp {
   background: var(--hi);
 }
 .fu-seg-inconclusive {
-  background: var(--und);
+  background: var(--ring-mid);
 }
 .fu-seg-pending {
   background: var(--rule-2);

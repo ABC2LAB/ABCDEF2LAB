@@ -46,10 +46,11 @@ import { ProgramPanel, ProgramSection, useProgramFollowups } from "./programFoll
 /** 물어볼 뒤 회차 수(최근 것부터). 목록엔 대상이 없어 서버에 묻고, 다른 대상은 서버가 보고서를 읽기 전에 409 로 돌려준다 */
 const MAX_LATER_RUNS = 20;
 
+/** 결과 딱지 색: 확인 불가는 OFFen 이행점검의 '판정 불가'처럼 주황(사용자 12/15) — 미점검(회색)과 갈린다 */
 const RESULT_TONE: Readonly<Record<FollowupState, string>> = {
   fixed: "in",
   reproduced: "deny",
-  inconclusive: "out",
+  inconclusive: "ap",
   pending: "ex",
 };
 const when = (iso?: string) => (iso ? dateTimeOf(iso).slice(5, 16).replace("-", "/") : "");

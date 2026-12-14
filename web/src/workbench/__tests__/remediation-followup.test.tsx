@@ -405,6 +405,12 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
       /여전히 취약.*op \/ 판본 1/,
     );
     expect(within(table).getByRole("button", { name: /관리자 화면 열람/ })).toHaveTextContent(/확인 불가.*증거 부족/);
+    // 확인 불가 딱지는 OFFen '판정 불가'처럼 주황(사용자 12/15)
+    expect(
+      within(table)
+        .getByRole("button", { name: /관리자 화면 열람/ })
+        .querySelector(`.${s.tag}`),
+    ).toHaveClass(s.ap);
     // 종결은 조치 확인만 센다 — 여전히 취약, 확인 불가로 판정이 끝나도 닫힌 조치가 아니다
     expect(within(screen.getByRole("region", { name: "종결 현황" })).getByText("0%")).toBeInTheDocument();
     // 결과 거르기는 OFFen 처럼 드롭다운 하나(사용자 12/15), 수는 위 범례에만
