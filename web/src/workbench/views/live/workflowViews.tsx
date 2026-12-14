@@ -14,9 +14,7 @@ import { cx } from "../../lib/cx";
 import {
   DECISION_TEXT,
   type E2DetailRead,
-  type E2Field,
   type E2RequestRow,
-  FIELD_REASON_TEXT,
   pathDetailText,
   readE2RequestDetail,
   readE2Requests,
@@ -741,48 +739,6 @@ export function CrawlMeters({
  */
 const logKeyOf = (job: string, ev: Pick<WorkflowLogEntry, "seq">) => `${job}:${ev.seq}`;
 
-/** 헤더 · 본문 칸 글: 지금 서버는 저장하지 않는다(not_stored). 모르는 모양은 지어내지 않고 모른다고 적는다 */
-const fieldText = (f: E2Field) => (f.state === "not_stored" ? "저장 안 함" : "이 화면이 모르는 상태");
-
-/**
- * 요청 · 응답 헤더 · 본문 칸(전송 기록 상세의 칸 그대로). 저장 안 된 이유 글과 이유 코드를 같이 보인다(전수조사 11/26).
- * 값이 오는 판(DLP 폐기 뒤 헤더 · 본문 저장)이 되면 이 칸을 채운다
- */
-function StoredFields({ title, head, body }: { title: string; head: E2Field; body: E2Field }) {
-  const codes = [...new Set([head.code, body.code])];
-  const why = codes.map((c) => FIELD_REASON_TEXT[c]).find(Boolean) ?? "서버가 이 화면이 모르는 상태로 보냈어요";
-  return (
-    <div className={s.cb}>
-      <div className={s["cb-h"]}>
-        <h3>{title}</h3>
-        <span className={s["cb-src"]}>전송 기록</span>
-      </div>
-      <div className={s["cb-none"]}>
-        <Icon name="lock" />
-        <span>
-          {head.code === body.code
-            ? `헤더 / 본문 ${fieldText(head)}`
-            : `헤더 ${fieldText(head)} / 본문 ${fieldText(body)}`}
-          <span className={s["cb-why"]}>
-            {why} <span className={s.mono}>{codes.join(" / ")}</span>
-          </span>
-        </span>
-      </div>
-    </div>
-  );
-}
-
-/** 보냄 칸: 대상에 요청을 썼는가 */
-function sentText(d: { forward_attempted: boolean; request_written: boolean }): string {
-  if (d.request_written) return "보냄";
-  return d.forward_attempted ? "보내려 했으나 쓰지 못함" : "보내지 않음";
-}
-/** 응답 칸: 받음 · 다 받음 · 잘림 */
-function receivedText(d: { response_received: boolean; response_complete: boolean; response_truncated: boolean }) {
-  if (!d.response_received) return "받지 못함";
-  return `${d.response_complete ? "다 받음" : "일부만 받음"}${d.response_truncated ? " / 잘림" : ""}`;
-}
-
 const DETAIL_MISS_TEXT: Readonly<Record<Exclude<E2DetailRead, { ok: true }>["why"], string>> = {
   not_found: "이 회차 전송 기록에 이 요청이 없어요.",
   journal_invalid: "전송 기록 검증 실패 — 내용을 보이지 않아요.",
@@ -791,8 +747,9 @@ const DETAIL_MISS_TEXT: Readonly<Record<Exclude<E2DetailRead, { ok: true }>["why
 };
 
 /**
- * 전송 결과(요청 상세, 계약 workbench-live-data §4.1): 이 줄의 E② 호출 · 시도 하나를 읽어 결정 · 사유 · 보냄 · 응답을 보인다.
- * 서버 판정 그대로이고 화면은 다시 판정하지 않는다. 헤더 · 본문은 서버가 저장하지 않아 '저장 안 함' 칸만 둔다
+ * 전송 결과(요청 상세, 계약 workbench-live-data §4.1): 이 줄의 E② 시도 하나를 읽어 결정, 사유, 응답 코드만 보인다.
+ * 서버 판정 그대로이고 화면은 다시 판정하지 않는다. 보냄, 받은 응답, 경로 틀, 규칙, 요청 종류, 기록 번호와 헤더/본문
+ * '저장 안 함' 칸은 뺐다(사용자 12/14 '필요 없는 것 다 지워'). 경로와 요청 종류는 패널 머리와 목록 줄이 이미 보인다
  */
 export function RequestSendResult({ task, callRef, attemptId }: { task: string; callRef: string; attemptId: string }) {
   const read = usePoll((signal) => readE2RequestDetail(task, callRef, attemptId, signal), [task, callRef, attemptId]);
@@ -821,59 +778,20 @@ export function RequestSendResult({ task, callRef, attemptId }: { task: string; 
   const d = read.data.detail;
   const reason = d.reason ? REASON_LABEL[d.reason] : d.reasonCode;
   return (
-    <>
-      <Isec t="전송 결과">
-        <Kv
-          rows={[
-            [
-              "결정",
-              <span key="dec" className={cx(s.tag, d.decision === "allowed" ? s.in : s.deny)}>
-                {DECISION_TEXT[d.decision]}
-              </span>,
-            ],
-            [
-              "사유",
-              <span key="why">
-                {reason} <span className={cx(s.mono, s.help)}>{d.reasonCode}</span>
-              </span>,
-            ],
-            ["보냄", sentText(d)],
-            ["응답", d.status_code ? <Sc key="sc" status={d.status_code} /> : "코드 없음"],
-            ["받은 응답", receivedText(d)],
-            [
-              "경로",
-              d.path_pattern && d.path_detail_state !== "unavailable" ? (
-                <span key="pp" className={s.mono}>
-                  {d.path_pattern}
-                </span>
-              ) : (
-                NONE
-              ),
-            ],
-            // 상태 칸이 없는 이전 서버 응답이면 '경로 표시'를 두지 않는다(모양을 지어내지 않음)
-            ...(d.path_detail_state
-              ? ([["경로 표시", pathDetailText(d.path_detail_state, d.path_pattern)]] as [string, ReactNode][])
-              : []),
-            [
-              "규칙",
-              d.rule_ref ? (
-                <span key="rule" className={s.mono}>
-                  {d.rule_ref}
-                </span>
-              ) : (
-                NONE
-              ),
-            ],
-            ["요청 종류", requestKindText(d.kind)],
-            ["기록", `${hms(d.at)} / 전송 기록 #${d.index}`],
-          ]}
-        />
-      </Isec>
-      <div className={s.expanel}>
-        <StoredFields title="요청" head={d.fields.request_headers} body={d.fields.request_body} />
-        <StoredFields title="응답" head={d.fields.response_headers} body={d.fields.response_body} />
-      </div>
-    </>
+    <Isec t="전송 결과">
+      <Kv
+        rows={[
+          [
+            "결정",
+            <span key="dec" className={cx(s.tag, d.decision === "allowed" ? s.in : s.deny)}>
+              {DECISION_TEXT[d.decision]}
+            </span>,
+          ],
+          ["사유", reason],
+          ["응답", d.status_code ? <Sc key="sc" status={d.status_code} /> : "코드 없음"],
+        ]}
+      />
+    </Isec>
   );
 }
 
