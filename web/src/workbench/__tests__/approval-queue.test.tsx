@@ -83,6 +83,8 @@ it("대기 카드는 보낼 요청 밑에 상태 '승인 대기' 한 줄과 승�
       .getAllByRole("button")
       .map((b) => b.textContent),
   ).toEqual(["승인하고 보내기", "거부"]);
+  // attempt 는 글로 안 보여도 줄에 남아 브라우저 인수 대본이 그 줄의 버튼을 찾는다
+  expect(card.closest("li")).toHaveAttribute("data-attempt", "attempt-1");
 });
 
 it("닫힌 까닭(closed_reason, #953): 줄 상태 글 · 승인 정보 · 결정 직전 안내에 서버 까닭을 붙인다", () => {

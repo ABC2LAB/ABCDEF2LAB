@@ -318,7 +318,8 @@ function ApprovalRow({
 }) {
   const panel = `apq-${r.id}`;
   return (
-    <li className={cx(s["apq-item"], open && s.on)}>
+    // attempt 는 화면 글로 보이지 않지만 브라우저 인수 대본(scripts/workbench-workflow-browser.cjs)이 이 값으로 결정할 줄을 찾는다
+    <li className={cx(s["apq-item"], open && s.on)} data-attempt={r.attempt_id}>
       <button className={s["apq-row"]} type="button" aria-expanded={open} aria-controls={panel} onClick={onToggle}>
         <span className={cx(s.m, s[r.method])}>{r.method}</span>
         <span className={s.p}>{r.path}</span>
