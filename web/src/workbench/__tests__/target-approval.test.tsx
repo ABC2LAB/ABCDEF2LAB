@@ -417,6 +417,8 @@ describe("주소 옆 인증 칸 모드(openSignal · onStatus)", () => {
     expect(screen.getByRole("button", { name: "대상 등록" })).toBeDisabled();
     expect(screen.getByText(/승인 상태를 확인하지 못했습니다/)).toBeInTheDocument();
     expect(screen.queryByText(/아직 승인되지 않은 대상입니다/)).toBeNull();
+    // 제목 밑 설명 줄은 없다(사용자 12/14)
+    expect(screen.queryByText(/다시 조회해 확인되면/)).toBeNull();
     // 펼친 상자에선 머리와 같은 뜻의 실패 글을 밑에 또 적지 않고, 다시 조회는 등록 버튼 옆에 둔다(사용자 12/14)
     expect(screen.queryByText(/대상 승인을 확인하지 못했습니다/)).toBeNull();
     expect(screen.getByRole("button", { name: "대상 승인 다시 조회" }).parentElement).toBe(
