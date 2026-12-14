@@ -152,6 +152,9 @@ func TestProductExplorationHostDirectBashDefaultAndOptOut(t *testing.T) {
 	enabled.DirectBash = &on
 	if host := build(enabled, helper); host.Session.DirectBash == nil {
 		t.Fatal("direct_bash true did not give a direct Bash")
+	} else if !host.Session.DirectBash.PersistsWorkspace() {
+		// 제품 탐색은 /work를 명령 사이에 이어 쓴다(2026-12-15). 플래그가 빠지면 같은 번들을 거듭 다시 받는다.
+		t.Fatal("product direct Bash does not keep /work between commands")
 	}
 	// 보호 정책에 칸이 없으면(이전 형식) 끈다.
 	if host := build(f.policy, helper); host.Session.DirectBash != nil {

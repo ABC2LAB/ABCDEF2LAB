@@ -517,3 +517,33 @@ func TestDirectBashPersistWorkspace(t *testing.T) {
 		t.Fatalf("call directory left on disk: %v %d", readErr, len(entries))
 	}
 }
+
+// 보관하지 못한 명령(시간 초과로 멈춘 명령) 뒤에도 마지막으로 보관한 /work가 남고, 그 명령이 쓴 파일은 남지 않는다.
+func TestDirectBashPersistKeepsLastSavedOnFailure(t *testing.T) {
+	dir := testDir(t)
+	helper := testHelper(t, dir)
+	entrance := newFakeEntrance(t)
+	cfg := testConfig(t, dir, helper, entrance.listener.Addr().String())
+	cfg.PersistWorkspace = true
+	bash, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := bash.Run(t.Context(), "echo kept-a > /work/a.txt", 0)
+	if err != nil || first.WorkspaceState != "saved" {
+		t.Fatalf("first command: err=%v state=%q", err, first.WorkspaceState)
+	}
+	stopped, err := bash.Run(t.Context(), "echo lost-b > /work/b.txt; sleep 30", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("timed-out command: exited=%v reason=%q state=%q", stopped.BashExited, stopped.Reason, stopped.WorkspaceState)
+	if stopped.WorkspaceState == "saved" {
+		t.Fatalf("timed-out command was kept: %+v", stopped)
+	}
+	third, err := bash.Run(t.Context(), "cat /work/a.txt; cat /work/b.txt 2>/dev/null || echo b-missing", 0)
+	out := string(third.Output)
+	if err != nil || !strings.Contains(out, "kept-a") || !strings.Contains(out, "b-missing") || strings.Contains(out, "lost-b") {
+		t.Fatalf("last kept workspace not restored: err=%v out=%q", err, out)
+	}
+}

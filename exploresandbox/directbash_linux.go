@@ -130,8 +130,10 @@ func (b *DirectBash) Run(ctx context.Context, command string, timeout time.Durat
 	if processResult.BashExited && processResult.Drained {
 		result.ExitCode = processResult.ExitCode
 	}
+	// 보관본은 정리·drain·시작이 모두 정상으로 끝난 명령에서만 바꾼다. 실패한 명령은 이전 보관본을 그대로 두고
+	// not_saved로 알린다(정리 실패면 이 DirectBash는 broken이라 다음 명령도 없다).
 	if b.cfg.PersistWorkspace {
-		result.WorkspaceState = b.keepWorkspace(processResult)
+		result.WorkspaceState = "not_saved"
 	}
 	if cleanup := errors.Join(stopErr, waitErr, relayErr, closeErr, removeErr); cleanup != nil || !processResult.Drained {
 		if cleanup == nil {
@@ -142,6 +144,9 @@ func (b *DirectBash) Run(ctx context.Context, command string, timeout time.Durat
 	}
 	if startErr != nil {
 		return result, ErrUnavailable
+	}
+	if b.cfg.PersistWorkspace {
+		result.WorkspaceState = b.keepWorkspace(processResult)
 	}
 	return result, nil
 }

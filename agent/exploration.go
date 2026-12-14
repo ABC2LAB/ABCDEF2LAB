@@ -214,7 +214,12 @@ const explorationAPIReconPersist = explorationAPIReconBase + ` Report what you f
 // 2026-12-14 Juice Shop 4차: /work가 명령마다 지워져 모델이 Bash 호출마다 다시 로그인했다. 2026-12-15 qwen4 Juice Shop
 // 2차: api-recon 수집 결과(js/·api_static.txt)를 다음 명령에서 못 찾아 같은 번들을 여섯 번쯤 다시 받았다. 진단 Worker의
 // e2HTTPKeepSession과 같은 방식이다.
-const explorationKeepFiles = `Files in /work carry over between your Bash commands in this exploration, but shell variables do not. Keep harvested bundles, extracted endpoint lists and notes in /work and read them in later commands instead of fetching them again. After a login, save the session the target issued to a file in /work (for example session_<account label>.txt) and read it in later commands instead of logging in again; log in again only when that session stops working.`
+const explorationKeepFiles = `Files in /work carry over between your Bash commands in this exploration, but shell variables do not. Keep harvested bundles, extracted endpoint lists and notes in /work and read them in later commands instead of fetching them again.`
+
+// explorationKeepAPISession은 작업 공간을 이어 쓰고 등록 계정이 있는 세션에서, curl로 대상 로그인 API에 로그인한 경우만
+// 그 토큰을 파일로 다시 쓰게 하는 안내다. 브라우저 로그인 세션은 Bash로 넘어가지 않으므로(별도 격리 실행) 브라우저 쪽은
+// explorationLogin대로 브라우저 세션을 계속 쓴다. 계정 없는 세션은 로그인 자체가 금지라 붙이지 않는다(Codex 리뷰 12/15).
+const explorationKeepAPISession = `When you log in through the target's login API with curl in Bash, save the token or cookie that login returned to a file in /work named after the account label (for example session_<account label>.txt) and read it in later Bash commands instead of logging in again; log in again only when that session stops working. Browser logins stay in the browser: keep using them there.`
 
 // explorationSystemPrompt는 직접 Bash가 결속된 세션에만 Bash 안내를 준다. 없는 세션은 지금처럼 셸이 없다고 말한다.
 // apiRecon은 직접 Bash 작업 공간에 api-recon 파일이 있을 때만 참이다. persist는 그 작업 공간을 명령 사이에 이어 쓸 때만
@@ -251,6 +256,9 @@ func explorationSystemPrompt(shell, apiRecon, persist bool, credentials []E2HTTP
 	}
 	if shell && persist {
 		out += "\n" + explorationKeepFiles
+		if len(credentials) > 0 {
+			out += "\n" + explorationKeepAPISession
+		}
 	}
 	return out
 }

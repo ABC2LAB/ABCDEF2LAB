@@ -29,10 +29,20 @@ func TestExplorationPromptWorkspacePersistence(t *testing.T) {
 	if !strings.Contains(fresh, explorationAPIRecon) || strings.Contains(fresh, explorationKeepFiles) {
 		t.Fatalf("fresh workspace session: %q", fresh)
 	}
+	// 계정 없는 세션은 로그인이 금지라 로그인 세션 파일 안내가 없다(Codex 리뷰 12/15 P2).
+	if got := explorationSystemPrompt(true, true, true, nil, false); strings.Contains(got, explorationKeepAPISession) || strings.Contains(got, "session_") {
+		t.Fatalf("no-account session got login session guidance: %q", got)
+	}
 	creds := []E2HTTPAccountCredential{{Label: "acct-a", Username: "synthetic-user-a", Password: "synthetic-pass-a"}}
 	withAccounts := explorationSystemPrompt(true, true, true, creds, true)
-	if !strings.HasSuffix(withAccounts, explorationAPIReconPersist+"\n"+explorationKeepFiles) {
+	if !strings.HasSuffix(withAccounts, explorationAPIReconPersist+"\n"+explorationKeepFiles+"\n"+explorationKeepAPISession) {
 		t.Fatalf("workspace guidance must close the prompt after the account paragraphs: %q", withAccounts)
+	}
+	if !strings.Contains(withAccounts, explorationLogin) {
+		t.Fatal("browser login guidance dropped")
+	}
+	if got := explorationSystemPrompt(true, true, false, creds, true); strings.Contains(got, explorationKeepAPISession) {
+		t.Fatalf("fresh workspace session got session file guidance: %q", got)
 	}
 }
 
