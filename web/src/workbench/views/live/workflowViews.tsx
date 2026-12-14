@@ -50,14 +50,6 @@ export const GROUPS = ["API", "상품", "계정", "주문", "결제", "관리자
 /** 찾은 경로가 아직 없는 묶음. */
 export const missingGroups = (endpoints: readonly WorkflowEndpoint[]) =>
   GROUPS.filter((g) => !endpoints.some((e) => group(e) === g));
-/** 서버가 아직 주지 않는 시안 칸에 붙이는 작은 딱지. 칸 모양은 시안대로 두고 값은 비운다(지어내지 않음). */
-export function Soon({ why }: { why: string }) {
-  return (
-    <span className={cx(s.tag, s.out)} title={why}>
-      연결 전<span className={s["sr-only"]}>{` / ${why}`}</span>
-    </span>
-  );
-}
 /** 값 자리 (서버가 주지 않음). */
 export const NONE = "—";
 
@@ -627,9 +619,7 @@ function EndpointDetail({
                   {e.from}
                 </span>,
               ],
-              // 시안의 요청 횟수 · 근거는 서버가 경로마다 주지 않아 값을 비운다
-              ["요청 횟수", NONE],
-              ["근거", NONE],
+              // 시안의 요청 횟수 / 근거 줄은 서버가 경로마다 주지 않아 늘 비어 뺐다(사용자 12/14)
               ["출처", e.source],
               ["종류", e.kind],
               ["중복 발견", `${e.duplicates}회`],
@@ -637,22 +627,7 @@ function EndpointDetail({
             ]}
           />
         </div>
-        <div className={s.isec}>
-          <h3>AI 추정</h3>
-          <Kv
-            rows={[
-              [
-                "기능",
-                <>
-                  {`${NONE} `}
-                  <Soon why="서버가 경로의 기능 설명을 주지 않습니다" />
-                </>,
-              ],
-              // 묶음은 AI 추정이 아니라 경로 규칙으로 나눈 것이라 그렇게 적는다
-              ["묶음", `${group(e)} / 경로 규칙`],
-            ]}
-          />
-        </div>
+        {/* 'AI 추정' 칸(기능 '연결 전', 묶음)은 뺐다(사용자 12/14): 기능은 서버가 주지 않아 늘 비고, 묶음은 머리 위 글과 같다 */}
       </div>
       <div role="tabpanel" id={panelId("http")} aria-labelledby={tabId("http")} hidden={tab !== "http"}>
         {/* 서버가 가린 값이지만 화면 쪽에서도 한 번 더 가린다 (대시보드와 같은 방어 · 리뷰 #473) */}

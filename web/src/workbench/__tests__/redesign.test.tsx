@@ -350,8 +350,10 @@ describe("범위 확인", () => {
     expect(getPill).toHaveAttribute("aria-current", "true");
     expect(within(insp).getByRole("checkbox", { name: "GET /api/products/1 점검에 포함" })).toBeChecked();
     expect(within(insp).getByText("자동 포함")).toBeInTheDocument();
-    // 묶음 줄은 경로 규칙이라고 적는다
-    expect(within(insp).getByText("묶음").nextElementSibling).toHaveTextContent(/ \/ 경로 규칙$/);
+    // 'AI 추정' 칸(기능, 묶음)은 없다(사용자 12/14 — 기능은 늘 비고 묶음은 머리 위 글과 같다)
+    expect(within(insp).queryByText("AI 추정")).toBeNull();
+    expect(within(insp).queryByText("묶음")).toBeNull();
+    expect(insp).not.toHaveTextContent("경로 규칙");
     // 데이터를 바꾸는 경로는 기본으로 빠져 있고 직접 넣는다. 넣으면 알약에 표시되고 상세 딱지도 바뀐다
     fireEvent.click(within(found).getByRole("button", { name: /^PUT \/api\/users\/2/ }));
     expect(getPill).not.toHaveAttribute("aria-current");
@@ -570,7 +572,7 @@ describe("범위 확인 · 발견한 API (자산 탐색 오른쪽 패널에서 �
     expect(within(box).queryByText(/아래 목록에 없을 수 있습니다/)).toBeNull();
   });
 
-  it("발견한 API: 아직 안 나온 묶음 · 거르기별 빈 글 · 로그인 범례 자리 · 경로 상세의 요청 횟수 · 기능 자리 (시안 v24 · v32)", () => {
+  it("발견한 API: 아직 안 나온 묶음, 거르기별 빈 글, 로그인 범례 자리, 경로 상세엔 늘 비던 요청 횟수 / 기능 줄이 없다 (시안 v24, v32)", () => {
     useUrl.setState({
       handle,
       job,
@@ -600,8 +602,11 @@ describe("범위 확인 · 발견한 API (자산 탐색 오른쪽 패널에서 �
     fireEvent.click(within(found).getByRole("radio", { name: "전체" }));
     fireEvent.click(within(found).getByRole("button", { name: /\/api\/products\/1/ }));
     const detail = screen.getByRole("complementary", { name: "경로 상세" });
-    expect(within(detail).getByText("요청 횟수").nextElementSibling).toHaveTextContent(/^—$/);
-    expect(within(detail).getByText("기능").nextElementSibling).toHaveTextContent("— 연결 전");
+    // 서버가 주지 않아 늘 비던 요청 횟수 / 근거 / 기능 줄은 없다(사용자 12/14)
+    expect(within(detail).queryByText("요청 횟수")).toBeNull();
+    expect(within(detail).queryByText("근거")).toBeNull();
+    expect(within(detail).queryByText("기능")).toBeNull();
+    expect(detail).not.toHaveTextContent("연결 전");
   });
 });
 
