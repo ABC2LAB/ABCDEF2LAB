@@ -30,6 +30,9 @@ func TestCoverageWithoutAbsentRoutes(t *testing.T) {
 		{"object UUID", "/api/items/123e4567-e89b-12d3-a456-426614174000", []E2HTTPSentRequest{{Method: "GET", Path: "/api/items/123e4567-e89b-12d3-a456-426614174000", Status: 404, Account: "tester"}}, false},
 		{"template", "/api/items/%7Bid%7D", []E2HTTPSentRequest{{Method: "GET", Path: "/api/items/42", Status: 404, Account: "tester"}}, false},
 		{"colon template", "/api/items/:id", []E2HTTPSentRequest{{Method: "GET", Path: "/api/items/42", Status: 404, Account: "tester"}}, false},
+		// 틀 글자를 그대로 보낸 404도 그 자산의 실제 객체 경로가 없다는 근거가 아니다.
+		{"template sent literally", "/api/items/%7Bid%7D", []E2HTTPSentRequest{{Method: "GET", Path: "/api/items/%7Bid%7D", Status: 404, Account: "tester"}}, false},
+		{"colon template sent literally", "/api/items/:id", []E2HTTPSentRequest{{Method: "GET", Path: "/api/items/:id", Status: 404, Account: "tester"}}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
