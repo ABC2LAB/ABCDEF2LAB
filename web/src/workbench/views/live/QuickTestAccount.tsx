@@ -172,14 +172,12 @@ export function QuickTestAccount({
     { key: "B", label: labelB, role: "member", title: "계정 B", user: userB, pass: passB },
     { key: "C", label: labelC, role: "admin", title: "계정 C (선택)", user: userC, pass: passC },
   ];
-  // 새 점검 로그인 칸(compact)은 계정 A · B 두 줄만(사용자 12/14 — 계정 C 선택 뺌). 관리자 C는 시험 계정 화면에서 넣는다
-  const shown = compact ? slots.filter((x) => x.key !== "C") : slots;
   const find = (label: string) => rows?.find((a) => a.ref === label);
   const adminAccount = find(labelC);
 
   function save() {
     // 값은 여기서 한 번 읽고 바로 비운다(보내지 않는 경우도)
-    const typed = shown.map((x) => {
+    const typed = slots.map((x) => {
       const username = x.user.current?.value ?? "";
       const password = x.pass.current?.value ?? "";
       if (x.user.current) x.user.current.value = "";
@@ -383,7 +381,7 @@ export function QuickTestAccount({
   if (compact)
     return (
       <section className={s["acct-rows"]} aria-label="시험 계정">
-        {shown.map((x) => {
+        {slots.map((x) => {
           const a = find(x.label);
           const saved = stateOf(a) === "자격 등록됨";
           return (
@@ -404,7 +402,19 @@ export function QuickTestAccount({
             </div>
           );
         })}
-        <div className={s["acct-rows-foot"]}>{foot}</div>
+        <div className={s["acct-rows-foot"]}>
+          {rows && adminAccount && adminAccount.verificationOnly !== null ? (
+            <button
+              className={cx(s.btn, s.sm)}
+              type="button"
+              disabled={busy}
+              onClick={() => changeVerificationOnly(labelC, !adminAccount.verificationOnly)}
+            >
+              {adminAccount.verificationOnly ? "계정 C 검증 전용 해제" : "계정 C 검증 전용으로 설정"}
+            </button>
+          ) : null}
+          {foot}
+        </div>
       </section>
     );
 
