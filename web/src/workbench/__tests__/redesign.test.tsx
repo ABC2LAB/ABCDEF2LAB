@@ -2225,7 +2225,8 @@ describe("점검 진행", () => {
     expect(within(decide).queryByText("/api/users/2")).toBeNull();
     // 줄의 계획 제목은 그 요청의 계획(intent 1 = 공개 경로 탐색)
     expect(within(decide).getByText("공개 경로 탐색")).toBeInTheDocument();
-    expect(within(decide).getAllByText("승인 대기")).toHaveLength(1);
+    // 줄 상태 딱지는 하나(펼친 카드의 상태 한 줄 '승인 대기'는 dd 라 빼고 센다, 사용자 12/15)
+    expect(within(decide).getAllByText("승인 대기", { selector: "span" })).toHaveLength(1);
     expect(within(decide).getAllByRole("button", { name: "승인하고 보내기" })).toHaveLength(1);
     expect(within(decide).getAllByRole("button", { name: "거부" })).toHaveLength(1);
     const row = within(decide).getByRole("button", { name: /\/api\/users\/1/ });

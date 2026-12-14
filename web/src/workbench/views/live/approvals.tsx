@@ -329,7 +329,9 @@ function ApprovalRow({
       {open ? (
         <div className={s["lv-aprev"]} id={panel}>
           <ApprovalRequestCode row={r} />
-          <ApprovalFacts row={r} />
+          {/* 대기 요청은 상태 한 줄만(사용자 12/15: 본문 크기 / 승인 만료 / attempt / 실행 상태 코드는 승인 판단에 쓰지 않음).
+              처리된 요청 목록과 대시보드 상세는 그대로 다 보인다 */}
+          {r.state === "pending" ? <Kv rows={[["상태", APPROVAL_STATE_TEXT.pending]]} /> : <ApprovalFacts row={r} />}
           {r.state === "pending" ? (
             <div className={s.acts}>
               <button

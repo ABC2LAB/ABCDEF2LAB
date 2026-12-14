@@ -70,6 +70,21 @@ it("대기 요청은 먼저 온 하나만 펼쳐 보이고, 처리하면 다음 
   expect(within(sec()).getByRole("button", { name: /\/api\/items\/2/ })).toHaveAttribute("aria-expanded", "true");
 });
 
+it("대기 카드는 보낼 요청 밑에 상태 '승인 대기' 한 줄과 승인, 거부 버튼만 둔다(사용자 12/15)", () => {
+  render(queue([row(1)]));
+  const card = document.getElementById("apq-ap-1") as HTMLElement;
+  expect(within(card).getByText("상태")).toBeInTheDocument();
+  expect(within(card).getByText("승인 대기")).toBeInTheDocument();
+  for (const gone of ["본문 크기", "19 bytes", "승인 만료", "실제 attempt", "attempt-1"])
+    expect(within(card).queryByText(gone)).toBeNull();
+  expect(within(card).queryByText(/일시정지로 연장하지 않음|not_sent/)).toBeNull();
+  expect(
+    within(card)
+      .getAllByRole("button")
+      .map((b) => b.textContent),
+  ).toEqual(["승인하고 보내기", "거부"]);
+});
+
 it("닫힌 까닭(closed_reason, #953): 줄 상태 글 · 승인 정보 · 결정 직전 안내에 서버 까닭을 붙인다", () => {
   const cancelled: RequestApproval = { ...row(1, "cancelled"), closed_reason: "model_stage_closed" };
   const expired: RequestApproval = { ...row(2, "expired"), closed_reason: "approval_expired" };
