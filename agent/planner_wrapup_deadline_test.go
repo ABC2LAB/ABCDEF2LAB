@@ -21,10 +21,11 @@ import (
 // wrapupDeadlineProbe는 첫 호출에 도구 하나를 부르고(그 뒤 턴 상한으로 마무리), 마무리 호출은 문맥이 끝날 때까지
 // 응답하지 않는다(12/3 VAmPI 회차의 느린 마무리 호출 모양).
 type wrapupDeadlineProbe struct {
-	mu    sync.Mutex
-	tools [][]string
-	cause error
-	hold  bool
+	mu             sync.Mutex
+	tools          [][]string
+	cause          error
+	hold           bool
+	cancelOnWrapup func()
 }
 
 func (p *wrapupDeadlineProbe) Stream(ctx context.Context, r llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
@@ -47,6 +48,9 @@ func (p *wrapupDeadlineProbe) Stream(ctx context.Context, r llm.CompletionReques
 			yield(llm.StreamEvent{Type: llm.SETextDelta, Text: "Round wrapped up."}, nil)
 			yield(llm.StreamEvent{Type: llm.SEMessageDelta, StopReason: "end_turn", Usage: llm.Usage{InputTokens: 10, OutputTokens: 5}}, nil)
 			return
+		}
+		if p.cancelOnWrapup != nil {
+			p.cancelOnWrapup()
 		}
 		<-ctx.Done()
 		p.mu.Lock()
@@ -92,13 +96,16 @@ func TestE2HTTPPlannerWrapUpHidesProveGoalAndEndsAtDeadline(t *testing.T) {
 			}
 			ctx, cancel := context.WithCancel(diagnosticlog.WithRole(diagnosticlog.With(t.Context(), log), "planner"))
 			defer cancel()
-			if tc.cancel {
-				time.AfterFunc(200*time.Millisecond, cancel)
-			}
 			probe := &wrapupDeadlineProbe{hold: tc.hold}
+			runLimits := limits
+			if tc.cancel {
+				// 시작 지연에 흔들리지 않도록 마무리 호출이 시작된 뒤 부모를 취소한다.
+				runLimits.MaxDuration = 3 * time.Second
+				probe.cancelOnWrapup = cancel
+			}
 			planner := NewPlanner(probe, "owned-probe", t.TempDir(), nil, 8192, 1)
 			started := time.Now()
-			_, _, err = planner.Plan(WithE2HTTPPlannerLimits(WithE2HTTPPlanning(ctx), limits), task.ID, nil, pool.Exploration(task.ExplorationID), "Observe only approved owned scope.", nil, nil)
+			_, _, err = planner.Plan(WithE2HTTPPlannerLimits(WithE2HTTPPlanning(ctx), runLimits), task.ID, nil, pool.Exploration(task.ExplorationID), "Observe only approved owned scope.", nil, nil)
 			elapsed := time.Since(started)
 			if tc.cancel != (err != nil) {
 				t.Fatalf("plan error %v", err)
