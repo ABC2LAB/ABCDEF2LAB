@@ -87,3 +87,13 @@ it("헤더 / 본문 칸의 이유 글이 칸 첫 줄이면 위 여백이 없다 
   expect(rule(".cb-why")).toMatch(/margin-top:\s*4px/);
   expect(rule(".cb-none > .cb-why")).toMatch(/margin-top:\s*0(px)?\s*;/);
 });
+
+it("새 점검 제목은 두 단 폼의 단 폭으로 가운데 여백을 셈한다 — 옛 한 단 폭(760px)으로 세면 제목이 폼 왼쪽 끝보다 밀렸다(사용자 12/15)", () => {
+  const two = css.match(/@container \(min-width: 680px\) \{\s*\.nform > \* \{\s*max-width:\s*(\d+)px;/);
+  expect(two?.[1]).toBeTruthy();
+  const head = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(
+    ([, sel, body]) => sel.trim() === '.app .view[data-view="new"] .vh' && /padding-left/.test(body),
+  );
+  const col = head?.[2].match(/- 56px - (\d+)px\) \/ 2/);
+  expect(col?.[1]).toBe(two?.[1]);
+});
