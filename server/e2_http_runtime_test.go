@@ -12,6 +12,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/e2export"
 	"github.com/Autumn-27/artex/e2proxy"
 	"github.com/Autumn-27/artex/e2runner"
 	"github.com/Autumn-27/artex/transmit"
@@ -38,6 +39,30 @@ func e2HTTPRuntimeFixture(t *testing.T, alter func(*E2HTTPRuntimeOptions)) (*E2H
 		_ = runtime.Close(ctx)
 	})
 	return runtime, task
+}
+
+// Planner 라운드 상한은 1 이상 코드 상한(e2export.MaxPlannerRoundsLimit) 이하만 받는다. 설치 기본값(100)보다 큰 값도
+// 상한 안이면 실행을 만든다(2026-12-14).
+func TestE2HTTPRuntimePlannerRoundsWithinCodeLimit(t *testing.T) {
+	for _, tc := range []struct {
+		rounds uint64
+		ok     bool
+	}{{0, false}, {1, true}, {101, true}, {e2export.MaxPlannerRoundsLimit, true}, {e2export.MaxPlannerRoundsLimit + 1, false}} {
+		opts := E2HTTPRuntimeOptions{Expected: E2HTTPExpectedBinding{RunRef: "fixture-run", ResetRef: "fixture-reset", PolicyRef: "fixture-policy", CaseRef: "fixture-case", PolicyRevision: "fixture-revision", BudgetRef: "fixture-budget"},
+			Acquire: func(context.Context, E2HTTPRequest) (E2HTTPRunOptions, error) {
+				return E2HTTPRunOptions{}, ErrE2HTTPHost
+			},
+			MaxWorkerTurns: 2, MaxToolCalls: 3, WorkerTimeout: time.Second, MaxPlannerRounds: tc.rounds, MaxIntentRuns: 1, DrainTimeout: time.Second}
+		runtime, err := NewE2HTTPRuntime(context.Background(), opts)
+		if (err == nil) != tc.ok {
+			t.Fatalf("planner rounds %d: err=%v want ok=%v", tc.rounds, err, tc.ok)
+		}
+		if runtime != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			_ = runtime.Close(ctx)
+			cancel()
+		}
+	}
 }
 
 func TestE2HTTPRuntimePlannerAdmissionIsBoundedAndCannotBeReused(t *testing.T) {

@@ -15,6 +15,7 @@ import (
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/diagnosis"
 	"github.com/Autumn-27/artex/diagnosisflow"
+	"github.com/Autumn-27/artex/e2export"
 	"github.com/Autumn-27/artex/e2host"
 	"github.com/Autumn-27/artex/e2proxy"
 	"github.com/Autumn-27/artex/e2runner"
@@ -513,7 +514,7 @@ type e2HTTPRuntimeTask struct {
 }
 
 func NewE2HTTPRuntime(parent context.Context, options E2HTTPRuntimeOptions) (*E2HTTPRuntime, error) {
-	if parent == nil || parent.Err() != nil || options.Acquire == nil || options.MaxWorkerTurns <= 0 || options.MaxWorkerTurns > 1000 || options.MaxToolCalls <= 0 || options.MaxToolCalls > agent.E2HTTPMaxTaskCalls || options.WorkerTimeout <= 0 || options.WorkerTimeout > time.Hour || options.MaxPlannerRounds == 0 || options.MaxPlannerRounds > 100 || options.MaxIntentRuns == 0 || options.MaxIntentRuns > 10 || options.DrainTimeout <= 0 || options.DrainTimeout > 2*time.Minute || !options.PlannerLimits.Valid() || !options.WebSearch.Valid() {
+	if parent == nil || parent.Err() != nil || options.Acquire == nil || options.MaxWorkerTurns <= 0 || options.MaxWorkerTurns > 1000 || options.MaxToolCalls <= 0 || options.MaxToolCalls > agent.E2HTTPMaxTaskCalls || options.WorkerTimeout <= 0 || options.WorkerTimeout > time.Hour || options.MaxPlannerRounds == 0 || options.MaxPlannerRounds > e2export.MaxPlannerRoundsLimit || options.MaxIntentRuns == 0 || options.MaxIntentRuns > 10 || options.DrainTimeout <= 0 || options.DrainTimeout > 2*time.Minute || !options.PlannerLimits.Valid() || !options.WebSearch.Valid() {
 		return nil, ErrE2HTTPHost
 	}
 	for _, ref := range []string{options.Expected.RunRef, options.Expected.ResetRef, options.Expected.PolicyRef, options.Expected.CaseRef, options.Expected.PolicyRevision, options.Expected.BudgetRef} {

@@ -82,12 +82,35 @@ export type E2RequestRow = {
 };
 export type E2RequestsPage = { rows: E2RequestRow[]; total: number; next_cursor: number | null };
 
-/** 헤더 · 본문 칸: 지금 서버는 늘 not_stored(저장하지 않음). 그 밖의 모양은 이 화면이 모른다 — 코드는 그대로 남긴다 */
-export type E2FieldState = "not_stored" | "unknown";
-export type E2Field = { state: E2FieldState; code: string };
-/** 저장 안 된 이유(이유 코드 → 글). 계약 workbench-live-data §4.1 */
+/**
+ * 헤더 / 본문 칸(계약 workbench-live-data §4.1, 2026-12-14): stored 는 화면용 요청/응답 기록에서 읽은 값, withheld 는 기록은
+ * 있지만 싣지 않은 칸(reason), not_stored 는 기록 없음(이전 회차, 프로그램 요청, 응답을 도구에 주지 않은 시도).
+ * 그 밖의 모양은 이 화면이 모른다: 코드는 그대로 남긴다
+ */
+export type E2FieldState = "not_stored" | "stored" | "withheld" | "unknown";
+export type E2Header = { name: string; value: string };
+export type E2Field = {
+  state: E2FieldState;
+  code: string;
+  /** 헤더 칸이 stored 일 때 */
+  headers?: E2Header[];
+  /** 본문 칸이 stored 일 때(빈 본문은 빈 글) */
+  text?: string;
+  /** 본문 원래 크기(바이트) */
+  size?: number;
+  /** 앞부분만 실음 */
+  truncated?: boolean;
+  /** withheld 사유: protected, binary */
+  reason?: string;
+};
+/** 기록 없는 이유(이유 코드 → 글). 계약 workbench-live-data §4.1 */
 export const FIELD_REASON_TEXT: Readonly<Record<string, string>> = {
-  not_stored: "전송 기록(E② 저널)은 헤더 / 본문 / 크기를 저장하지 않아요",
+  not_stored: "이 요청은 원문 기록이 없어요",
+};
+/** 싣지 않은 본문 사유 → 글 */
+export const WITHHELD_TEXT: Readonly<Record<string, string>> = {
+  protected: "보호 값이 있어 싣지 않았어요",
+  binary: "글이 아닌 본문이라 싣지 않았어요",
 };
 export const E2_FIELDS = ["request_headers", "request_body", "response_headers", "response_body"] as const;
 export type E2FieldKey = (typeof E2_FIELDS)[number];
@@ -114,6 +137,9 @@ export type E2RequestDetail = {
   response_complete: boolean;
   response_truncated: boolean;
   fields: Record<E2FieldKey, E2Field>;
+  /** 화면용 요청/응답 기록의 Host 와 요청 대상(경로 + 질의). 기록이 없으면 없다 */
+  request_host?: string;
+  request_target?: string;
   /** 로그인 시도 판정기가 막은 고정 사유(workbench-live-data.md §4.2). 없으면 기존 reason 표시만. */
   login_refusal?: E2LoginRefusal;
 };
@@ -190,12 +216,35 @@ export function parseE2Requests(v: unknown): E2RequestsPage {
   return { rows, total: v.total, next_cursor: v.next_cursor === undefined ? null : (v.next_cursor as number) };
 }
 
-function fieldOf(v: unknown): E2Field {
-  if (!obj(v) || !text(v.state, 64)) invalid();
-  return { state: v.state === "not_stored" ? "not_stored" : "unknown", code: v.state };
-}
-
 const bool = (v: unknown): v is boolean => typeof v === "boolean";
+
+/** 서버 상한(헤더 16KiB, 본문 32KiB)보다 넉넉한 화면 쪽 상한. 넘으면 응답을 믿지 않는다 */
+const MAX_HEADER_LINES = 1024;
+const MAX_FIELD_CHARS = 64 << 10;
+const fieldText = (v: unknown): v is string => typeof v === "string" && v.length <= MAX_FIELD_CHARS;
+const headerOf = (v: unknown): E2Header => {
+  if (!obj(v) || !text(v.name, 1024) || !fieldText(v.value)) invalid();
+  return { name: v.name, value: v.value };
+};
+
+/** 칸 하나. head 면 헤더 칸(headers), 아니면 본문 칸(text, size) */
+function fieldOf(v: unknown, head: boolean): E2Field {
+  if (!obj(v) || !text(v.state, 64)) invalid();
+  const truncated = optional(v.truncated, bool) ?? false;
+  if (v.state === "not_stored") return { state: "not_stored", code: v.state };
+  if (v.state === "withheld") {
+    if (head || !text(v.reason, 64) || !natural(v.size)) invalid();
+    return { state: "withheld", code: v.state, reason: v.reason, size: v.size };
+  }
+  if (v.state !== "stored") return { state: "unknown", code: v.state };
+  if (head) {
+    const raw = v.headers ?? [];
+    if (!Array.isArray(raw) || raw.length > MAX_HEADER_LINES) invalid();
+    return { state: "stored", code: v.state, headers: raw.map(headerOf), truncated };
+  }
+  if (!fieldText(v.text) || !natural(v.size)) invalid();
+  return { state: "stored", code: v.state, text: v.text, size: v.size, truncated };
+}
 
 /** 요청 상세. 묻은 호출 · 시도와 다른 줄이 오면 버린다(다른 요청의 결과를 이 줄에 붙이지 않음) */
 export function parseE2RequestDetail(v: unknown, callRef: string, attemptId: string): E2RequestDetail {
@@ -218,7 +267,15 @@ export function parseE2RequestDetail(v: unknown, callRef: string, attemptId: str
   const status = optional(v.status_code, httpStatus);
   const decision = Object.hasOwn(DECISION_TEXT, v.decision) ? (v.decision as E2Decision) : "unknown";
   const reason = Object.hasOwn(REASON_LABEL, v.reason) ? (v.reason as E2Reason) : null;
-  const fields = Object.fromEntries(E2_FIELDS.map((k) => [k, fieldOf(v[k])])) as Record<E2FieldKey, E2Field>;
+  const fields = Object.fromEntries(E2_FIELDS.map((k) => [k, fieldOf(v[k], k.endsWith("_headers"))])) as Record<
+    E2FieldKey,
+    E2Field
+  >;
+  const host = optional(v.request_host, (x): x is string => text(x, 512));
+  const target = optional(v.request_target, (x): x is string => text(x, 2048));
+  // 원문 칸은 대상에 실제로 쓴 시도에만 온다(계약 §4.1). 보내지 않은 시도에 값이 오면 다른 요청 것을 붙였을 수 있다
+  const raw = E2_FIELDS.some((k) => fields[k].state === "stored" || fields[k].state === "withheld") || host || target;
+  if (raw && v.request_written !== true) invalid();
   if (
     v.login_refusal !== undefined &&
     (typeof v.login_refusal !== "string" ||
@@ -249,6 +306,8 @@ export function parseE2RequestDetail(v: unknown, callRef: string, attemptId: str
     response_complete: v.response_complete as boolean,
     response_truncated: v.response_truncated as boolean,
     fields,
+    ...(host === undefined ? {} : { request_host: host }),
+    ...(target === undefined ? {} : { request_target: target }),
     ...(loginRefusal ? { login_refusal: loginRefusal } : {}),
   };
 }
