@@ -268,10 +268,10 @@ describe("ProductVerdictReport", () => {
     const sec = await screen.findByRole("region", { name: "재현 검증 결과" });
     await waitFor(() => expect(within(sec).getAllByRole("listitem")).toHaveLength(2));
     expect(vi.mocked(apiFetch).mock.calls[0][0]).toBe("/api/tasks/2/product-verdicts");
-    // 목록은 짧게(사용자 11/23): 확정 단계가 정상으로 마쳤으면 그 말은 두지 않는다. 출처는 머리 오른쪽 'n건 · 정책 선언 기준',
-    // 긴 참조는 마우스를 올렸을 때만(사용자 11/25)
-    expect(sec.querySelector("[class*='sh']")).toHaveTextContent(/2건 \/ 정책 선언 기준/);
-    expect(within(sec).getByTitle("정책 선언 declaration-job-synthetic")).toHaveTextContent(/^정책 선언 기준/);
+    // 목록은 짧게(사용자 11/23): 확정 단계가 정상으로 마쳤으면 그 말은 두지 않는다. 제목 맞은편 'n건 / 정책 선언 기준'도
+    // 뺐다(사용자 12/15 시연 영상) — 머리에는 제목만
+    expect(sec.querySelector("[class*='sh']")).toHaveTextContent(/^재현 검증 결과$/);
+    expect(sec).not.toHaveTextContent("정책 선언 기준");
     expect(sec).not.toHaveTextContent("대상 승인 판");
     expect(sec).not.toHaveTextContent("섞지 않습니다");
     expect(sec).not.toHaveTextContent("확정 단계 마침");
@@ -406,7 +406,8 @@ describe("ProductVerdictReport", () => {
     render(<ProductVerdictReport taskId="2" active />);
     const sec = await screen.findByRole("region", { name: "재현 검증 결과" });
     await waitFor(() => expect(within(sec).getAllByRole("listitem")).toHaveLength(2));
-    expect(sec.querySelector("[class*='sh']")).toHaveTextContent(/2건 \/ 정책 선언 동결본 미확인/);
+    // 머리에는 제목만, 동결본을 못 읽은 건 줄마다 '당시 원본 미확인'이 말한다
+    expect(sec.querySelector("[class*='sh']")).toHaveTextContent(/^재현 검증 결과$/);
     // 동결본을 못 읽어 계정 이름이 없으면 '다른 계정으로'
     for (const row of within(sec).getAllByRole("listitem"))
       expect(row.querySelector("[class*='pv-t']")).toHaveTextContent(/^다른 계정으로 \S+ 조회$/);

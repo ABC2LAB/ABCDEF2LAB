@@ -6524,12 +6524,6 @@ button.smm:hover {
   color: var(--ink-3);
   padding-top: 3px;
 }
-.pv-src {
-  font-family: var(--sans);
-  text-decoration: underline dotted;
-  text-underline-offset: 3px;
-  cursor: help;
-}
 .pv-box > .empty {
   margin: 0;
   padding: 12px 16px;

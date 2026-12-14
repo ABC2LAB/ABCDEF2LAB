@@ -123,20 +123,6 @@ function NoVerdicts({ list }: { list: ProductVerdictList }) {
   );
 }
 
-/**
- * 출처 글(계약 §3 `제품 · 정책 선언 declaration-<job>`): 머리 오른쪽에 짧게 '정책 선언 기준', 긴 참조(declaration-…)는 마우스를
- * 올리면 보인다(사용자 11/25: 긴 ID 가 지저분함). 동결본을 못 읽었으면 그대로 '정책 선언 동결본 미확인'.
- */
-function SourceText({ list }: { list: ProductVerdictList }) {
-  const p = list.policySource;
-  if (!p) return <>정책 선언 동결본 미확인</>;
-  return (
-    <span className={s["pv-src"]} title={`정책 선언 ${p.ref}`}>
-      정책 선언 기준<span className={s["sr-only"]}>{` (${p.ref})`}</span>
-    </span>
-  );
-}
-
 /** 읽기 상태(불러오는 중 · 실패 · 미설치)를 공통으로. 그릴 목록이 있으면 null. */
 function readState(poll: Poll<ProductVerdictList>): ReactNode | "hide" | null {
   if (poll.error && notInstalled(poll.error)) return "hide";
@@ -356,13 +342,8 @@ export function ProductVerdictReport({
   return (
     <section className={s.sec} aria-label={REPORT_SECTION_TITLE}>
       <div className={s.sh}>
+        {/* 제목 맞은편 'n건 / 정책 선언 기준'은 뺐다(사용자 12/15 시연 영상). 동결본을 못 읽었으면 줄마다 '당시 원본 미확인'이 남는다 */}
         <h2>{REPORT_SECTION_TITLE}</h2>
-        {list && !state ? (
-          <span className={s.n}>
-            {`${list.items.length}건 / `}
-            <SourceText list={list} />
-          </span>
-        ) : null}
       </div>
       {state ?? (list ? <ReportBody list={list} /> : null)}
     </section>
@@ -377,7 +358,7 @@ function ReportBody({ list }: { list: ProductVerdictList }) {
   return (
     <>
       {/* 덧붙인 안내 문장('위 목록과 섞지 않습니다 …')은 뺐다(사용자 11/23: 글이 이상함). 섞지 않는 건 구획을 따로 둔 것으로 보인다.
-          출처(정책 선언)는 머리 오른쪽에 짧게. 확정 단계가 정상으로 마쳤으면 '확정 단계 마침'은 두지 않고, 미확인 · 중단 · 거절 등만
+          확정 단계가 정상으로 마쳤으면 '확정 단계 마침'은 두지 않고, 미확인, 중단, 거절 등만
           목록 위에 한 줄로(판정이 없으면 상자 안 '판정 없음' 줄이 말한다) */}
       {list.items.length && list.confirmation?.status !== "completed" ? (
         <p className={s.help}>
