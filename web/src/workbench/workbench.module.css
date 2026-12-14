@@ -3839,21 +3839,31 @@ select.inp {
   gap: 6px 12px;
   font-size: 13px;
 }
+/* 요약 칸 제목(비교한 점검 주소)은 시연 화면에서 바로 읽히게 굵게(12/15) */
+.fu-close-t {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
 .fu-pct {
   margin-left: auto;
   font-size: 12px;
   color: var(--ink-3);
 }
 .fu-pct > b {
-  font-size: 20px;
+  font-size: 24px;
+  line-height: 1;
   color: var(--ink);
+  font-variant-numeric: tabular-nums;
 }
+/* 막대는 결과마다 2px 틈을 둔 조각(12/15): 한두 건씩이어도 조각이 갈려 보인다 */
 .fu-bar {
   display: flex;
-  height: 8px;
-  overflow: hidden;
-  border-radius: 4px;
-  background: var(--rule);
+  gap: 2px;
+  height: 10px;
+}
+.fu-bar > span {
+  border-radius: 3px;
 }
 .fu-seg-fixed {
   background: var(--ok);
@@ -3870,11 +3880,11 @@ select.inp {
 .fu-legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 16px;
+  gap: 6px 20px;
   margin: 0;
   padding: 0;
   list-style: none;
-  font-size: 12px;
+  font-size: 12.5px;
   color: var(--ink-2);
 }
 .fu-legend > li {
@@ -3889,6 +3899,7 @@ select.inp {
 }
 .fu-legend-n {
   color: var(--ink);
+  font-variant-numeric: tabular-nums;
 }
 .fu-tools {
   display: flex;
@@ -3938,18 +3949,36 @@ select.inp {
 .fu-th,
 .fu-row {
   display: grid;
-  grid-template-columns: 104px minmax(0, 2.2fr) 96px minmax(0, 1.4fr) 84px 16px;
+  grid-template-columns: 104px minmax(0, 2fr) 96px minmax(0, 1.4fr) 84px 16px;
   align-items: center;
-  gap: 12px;
-  padding: 10px 14px;
+  gap: 14px;
+  padding: 12px 16px;
+}
+/* 프로그램 재현 표: 처리 상태 칸이 '프로그램: 다시 재현됨'까지 한 줄에 들게 넓힌다(12/15) */
+.fu-th.fu-prog-grid,
+.fu-row.fu-prog-grid {
+  grid-template-columns: 104px minmax(0, 2fr) 128px minmax(0, 1.3fr) 84px 16px;
 }
 /* 머리 줄은 OFFen 이행점검처럼 옅은 바탕(사용자 12/15) */
 .fu-th {
+  padding-top: 9px;
+  padding-bottom: 9px;
   border-bottom: 1px solid var(--rule);
   background: var(--well);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--ink-3);
+}
+/* 이행점검 결과, 판정 칸: 딱지가 칸을 채우고 글자 가운데(보고서 취약점 목록, 대시보드 표와 같게, 12/15) */
+.fu-thc,
+.fu-cc {
+  text-align: center;
+}
+.fu-cc > .tag,
+.fu-cc > .vd {
+  width: 100%;
+  box-sizing: border-box;
+  justify-content: center;
 }
 .fu-rows {
   margin: 0;
@@ -3971,8 +4000,10 @@ select.inp {
 .fu-row:hover {
   background: color-mix(in srgb, var(--ink) 4%, transparent);
 }
+/* 고른 줄은 바탕에 왼쪽 강조 줄까지(12/15) — 오른쪽 패널이 어느 줄 것인지 화면에서 바로 보이게 */
 .fu-row[aria-current="true"] {
   background: var(--accent-bg);
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 .fu-name {
   display: grid;
@@ -3986,7 +4017,13 @@ select.inp {
   white-space: nowrap;
 }
 .fu-name > b {
+  font-size: 13.5px;
   font-weight: 600;
+}
+/* 경로 줄은 보고서 취약점 목록처럼 옅게(12/15) */
+.fu-path {
+  font-size: 12px;
+  color: var(--ink-3);
 }
 .fu-none {
   padding: 16px 14px;
@@ -3994,12 +4031,24 @@ select.inp {
 /* 줄 끝 ›: 누르면 오른쪽에서 원래 조치를 보고 판정한다(사용자 12/15, OFFen 이행점검처럼) */
 .fu-go {
   color: var(--ink-3);
+  transition:
+    transform 0.15s ease,
+    color 0.15s ease;
 }
-/* 좁은 폭: 판정 근거 · 원래 판정 칸을 접는다(제목 · 결과는 남김) */
+.fu-row:hover .fu-go,
+.fu-row[aria-current="true"] .fu-go {
+  color: var(--accent-ink);
+  transform: translateX(2px);
+}
+/* 좁은 폭: 판정 근거, 판정 칸을 접는다(제목, 결과는 남김) */
 @media (max-width: 900px) {
   .fu-th,
   .fu-row {
     grid-template-columns: 104px minmax(0, 1fr) 90px;
+  }
+  .fu-th.fu-prog-grid,
+  .fu-row.fu-prog-grid {
+    grid-template-columns: 104px minmax(0, 1fr) 128px;
   }
   .fu-th > :nth-child(n + 4),
   .fu-row > :nth-child(n + 4) {
@@ -4055,6 +4104,9 @@ select.inp {
   .fu-run-moving {
     animation: none;
   }
+  .fu-go {
+    transition: none;
+  }
 }
 /* 칸 제목 + (?) 한 줄(프로그램 재현, 사용자 12/15) */
 .fu-hrow {
@@ -4064,6 +4116,12 @@ select.inp {
 }
 .fu-hrow > .fu-h {
   margin: 0;
+  font-size: 14px;
+  color: var(--ink);
+}
+/* 프로그램 재현 칸은 위 담당자 표와 한 칸 더 띄운다(12/15) */
+.fu-prog {
+  margin-top: 10px;
 }
 .fu-title {
   overflow: hidden;

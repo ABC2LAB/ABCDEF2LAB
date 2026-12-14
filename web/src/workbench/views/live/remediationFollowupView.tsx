@@ -143,7 +143,7 @@ function ClosureBar({ page, name }: { page: FollowupPage; name: string }) {
   return (
     <section className={s["fu-close"]} aria-label="종결 현황">
       <div className={s["fu-close-h"]}>
-        <span className={s.help}>{name}</span>
+        <b className={s["fu-close-t"]}>{name}</b>
         <span className={s["fu-pct"]}>
           <b>{`${pct}%`}</b>
         </span>
@@ -525,9 +525,9 @@ export function useReportFollowup(
               <div className={s["fu-th"]} aria-hidden="true">
                 <span>위험도</span>
                 <span>취약점</span>
-                <span>이행점검 결과</span>
+                <span className={s["fu-thc"]}>이행점검 결과</span>
                 <span>판정 근거</span>
-                <span>판정</span>
+                <span className={s["fu-thc"]}>판정</span>
                 <span />
               </div>
               {rows.length ? (
@@ -559,9 +559,11 @@ export function useReportFollowup(
                           </span>
                           <span className={s["fu-name"]}>
                             <b>{i.title}</b>
-                            {req ? <span className={s["fu-mono"]}>{`${req.method} ${req.path}`}</span> : null}
+                            {req ? (
+                              <span className={cx(s["fu-mono"], s["fu-path"])}>{`${req.method} ${req.path}`}</span>
+                            ) : null}
                           </span>
-                          <span>
+                          <span className={s["fu-cc"]}>
                             {/* OFFen 처럼 아직 안 본 조치(미점검)는 딱지 없이 글자만, 판정이 난 것만 딱지(사용자 12/15) */}
                             {st === "pending" ? (
                               <span className={s.help}>{STATE_TEXT[st]}</span>
@@ -570,7 +572,7 @@ export function useReportFollowup(
                             )}
                           </span>
                           <span className={s.help}>{basisText(i)}</span>
-                          <span>
+                          <span className={s["fu-cc"]}>
                             <VerdictCell e={e} product={product} />
                           </span>
                           <Icon name="chev" className={s["fu-go"]} />

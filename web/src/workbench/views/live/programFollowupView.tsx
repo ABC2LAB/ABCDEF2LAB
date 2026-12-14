@@ -199,7 +199,7 @@ export function ProgramSection({
   const others = hasRemediation ? items.length - rows.length : null;
   const requests = poll.data ?? [];
   return (
-    <div>
+    <div className={s["fu-prog"]}>
       {/* 설명 글은 (?) 안으로(사용자 12/15 — 화면 글 줄이기, OFFen 이행점검처럼 표만 보이게) */}
       <div className={cx(s["fu-hrow"], s.tipline)}>
         <h4 className={s["fu-h"]}>프로그램 재현</h4>
@@ -213,12 +213,12 @@ export function ProgramSection({
         <p className={s.err}>{`프로그램 재현 기록을 읽지 못했어요 — ${programErrorText(poll.error)}`}</p>
       ) : null}
       <section className={s["fu-table"]} aria-label="프로그램 재현 조치">
-        <div className={s["fu-th"]} aria-hidden="true">
+        <div className={cx(s["fu-th"], s["fu-prog-grid"])} aria-hidden="true">
           <span>위험도</span>
           <span>취약점</span>
           <span>처리 상태</span>
           <span>까닭</span>
-          <span>판정</span>
+          <span className={s["fu-thc"]}>판정</span>
           <span />
         </div>
         {!hasRemediation ? (
@@ -246,7 +246,7 @@ export function ProgramSection({
                 <li key={i.entry_id}>
                   <button
                     type="button"
-                    className={s["fu-row"]}
+                    className={cx(s["fu-row"], s["fu-prog-grid"])}
                     aria-current={picked === i.entry_id ? "true" : undefined}
                     onClick={() => onPick(i.entry_id)}
                   >
@@ -260,7 +260,9 @@ export function ProgramSection({
                     <span className={s["fu-name"]}>
                       <b>{product?.title ?? i.title}</b>
                       {product?.vuln_class ? <span className={s["fu-mono"]}>{product.vuln_class}</span> : null}
-                      {req ? <span className={s["fu-mono"]}>{`${req.method} ${req.path}`}</span> : null}
+                      {req ? (
+                        <span className={cx(s["fu-mono"], s["fu-path"])}>{`${req.method} ${req.path}`}</span>
+                      ) : null}
                     </span>
                     <span>
                       {poll.data ? (
@@ -270,7 +272,9 @@ export function ProgramSection({
                       )}
                     </span>
                     <span className={s.help}>{poll.data ? reasonOf(latest, i.entry_id) : "—"}</span>
-                    <span>{verdict ? <VerdictTag {...verdict} /> : <span className={s.help}>—</span>}</span>
+                    <span className={s["fu-cc"]}>
+                      {verdict ? <VerdictTag {...verdict} /> : <span className={s.help}>—</span>}
+                    </span>
                     <Icon name="chev" className={s["fu-go"]} />
                   </button>
                 </li>
