@@ -215,12 +215,14 @@ const CHECK_NAME: Readonly<Record<keyof ProductVerdictShown["checks"], string>> 
 /** 확정 단계 계정 짝(정책 선언 동결본): 소유 계정(A)과 교차 조회 계정(B). 동결본을 못 읽었으면 둘 다 없다 */
 type Accounts = { owner: string | null; cross: string | null };
 
-/** 줄 제목: 'B 계정으로 A 계정의 book 조회'. 계정 이름이 없으면 '다른 계정으로'(사용자 12/15: 'book / 교차 계정 조회'가 안 읽힘) */
+/** 줄 제목: 'B 계정(이름)으로 A 계정(이름)의 book 조회'. 이름이 없으면 괄호 없이(사용자 12/15: 'book / 교차 계정 조회'가 안 읽힘) */
 function SubjectLine({ resource, accounts }: { resource: string; accounts: Accounts }) {
   return (
     <>
-      {accounts.cross ? `${accounts.cross} 계정으로 ` : "다른 계정으로 "}
-      {accounts.owner ? `${accounts.owner} 계정의 ` : null}
+      {/* 역할 글자(A 소유 / B 교차)를 앞에, 등록 이름은 괄호로(사용자 12/15: 'rh_tester_b'만으로는 누가 누군지 안 읽힘).
+          동결본을 못 읽어 이름이 없어도 역할은 같다 */}
+      {accounts.cross ? `B 계정(${accounts.cross})으로 ` : "B 계정으로 "}
+      {accounts.owner ? `A 계정(${accounts.owner})의 ` : "A 계정의 "}
       <b className={s.mono}>{resource}</b> 조회
     </>
   );
