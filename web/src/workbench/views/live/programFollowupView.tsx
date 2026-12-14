@@ -33,7 +33,7 @@ import {
 } from "../../live/programFollowup";
 import type { FollowupItem } from "../../live/remediationFollowup";
 import { type Poll, usePoll } from "../../live/usePoll";
-import { CloseInspButton, Isec, Kv } from "../../ui/parts";
+import { CloseInspButton, HelpTip, Isec, Kv } from "../../ui/parts";
 import s from "../../workbench.module.css";
 
 /** 서버가 혼자 다음 단계로 넘기는 동안(계획 · 실행) 다시 읽는 간격. 후보 재현 검증 카드와 같다 */
@@ -150,14 +150,15 @@ export function ProgramSection({
   const requests = poll.data ?? [];
   return (
     <div>
-      <h4 className={s["fu-h"]}>프로그램 재현</h4>
-      <p className={s.help}>
-        E③로 확정한 조치를 프로그램이 원래 계정 / 원래 조회로 다시 보내 고쳐졌는지 봐요. 결과는 위 담당자 판정 / 종결
-        현황 / 대시보드 &apos;조치 완료&apos;에 넣지 않아요.
-      </p>
-      <p className={s.help}>
-        표식 기반 확정과 읽기 기반(객체 조회) 확정을 자동 재현해요. 기능 비교로 확정한 조치는 아직 계획 단계에서 멈춰요.
-      </p>
+      {/* 설명 글은 (?) 안으로(사용자 12/15 — 화면 글 줄이기, OFFen 이행점검처럼 표만 보이게) */}
+      <div className={cx(s["fu-hrow"], s.tipline)}>
+        <h4 className={s["fu-h"]}>프로그램 재현</h4>
+        <HelpTip label="프로그램 재현 설명">
+          E③로 확정한 조치를 프로그램이 원래 계정 / 원래 조회로 다시 보내 고쳐졌는지 봐요. 결과는 위 표의 이행점검
+          결과와 대시보드 &apos;조치 완료&apos;에 넣지 않아요. 표식 기반 확정과 읽기 기반(객체 조회) 확정을 자동
+          재현해요. 기능 비교로 확정한 조치는 아직 계획 단계에서 멈춰요.
+        </HelpTip>
+      </div>
       {poll.error ? (
         <p className={s.err}>{`프로그램 재현 기록을 읽지 못했어요 — ${programErrorText(poll.error)}`}</p>
       ) : null}

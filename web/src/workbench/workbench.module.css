@@ -4017,6 +4017,15 @@ select.inp {
   font-weight: 600;
   color: var(--ink-2);
 }
+/* 칸 제목 + (?) 한 줄(프로그램 재현, 사용자 12/15) */
+.fu-hrow {
+  display: flex;
+  align-items: center;
+  margin: 0 0 8px;
+}
+.fu-hrow > .fu-h {
+  margin: 0;
+}
 .fu-title {
   overflow: hidden;
   text-overflow: ellipsis;

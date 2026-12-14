@@ -514,8 +514,12 @@ describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당�
     expect(row).toHaveTextContent("E③ 확정");
     expect(within(row).getAllByText("—")).toHaveLength(2); // 제품 위험도와 아직 없는 사유
     expect(screen.getByText(/프로그램 재현 대상이 아닌 조치 1건/)).toBeInTheDocument();
-    expect(screen.getByText(/표식 기반 확정과 읽기 기반\(객체 조회\) 확정을 자동 재현해요/)).toBeInTheDocument();
-    expect(screen.getByText(/대시보드 '조치 완료'에 넣지 않아요/)).toBeInTheDocument();
+    // 설명 글은 (?) 안(사용자 12/15 — 화면 글 줄이기). 누르면 보인다
+    const how = screen.getByText(/표식 기반 확정과 읽기 기반\(객체 조회\) 확정을 자동 재현해요/);
+    expect(how).not.toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "프로그램 재현 설명" }));
+    expect(how).toBeVisible();
+    expect(how).toHaveTextContent(/대시보드 '조치 완료'에 넣지 않아요/);
     // 담당자 표 쪽(뒤 회차 없음)과 탭 수는 그대로
     expect(screen.getByText(/이 대상으로 뒤에 돌린 점검이 없어요/)).toBeInTheDocument();
     expect(screen.getByText("탭 수 2")).toBeInTheDocument();
