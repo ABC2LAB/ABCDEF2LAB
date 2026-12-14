@@ -1794,7 +1794,8 @@ export function buildPocMarkdown(entries: readonly RemediationEntry[], info: Poc
     ].filter(Boolean);
     if (facts.length) out.push(facts.join(" / "), "");
     if (e.summary) out.push(e.summary, "");
-    out.push("**요청 시도 / 응답 관찰:**", "");
+    // 칸 이름은 오른쪽 상세와 같게 '요청 / 응답'(사용자 12/15 시연 영상)
+    out.push("**요청 / 응답:**", "");
     if (e.source_load_failed)
       out.push("근거 불러오기 실패. 현재 결속을 확인할 수 없어 재현 단계를 제공하지 않습니다.", "");
     else if (e.steps?.length) {
@@ -1805,7 +1806,7 @@ export function buildPocMarkdown(entries: readonly RemediationEntry[], info: Poc
         if (obs) out.push(`  - 관찰: ${mdInline(obs)}`);
         if (st.truncated) out.push("  - 이 단계의 관측이 잘렸습니다.");
       }
-      if (e.steps_truncated) out.push("", "실행 관측이 잘렸습니다. 전체 재현 절차로 해석하지 마세요.");
+      // 실행 관측 잘림 안내 문장은 뺐다(사용자 12/15, 오른쪽 상세와 같게)
       out.push("");
     } else out.push("구조화된 실제 재현 단계 미확보. 실행하지 않은 절차를 만들지 않습니다.", "");
     out.push(e.evidence ? mdFence(prettyEvidence(e.evidence)) : "저장된 증거 본문 없음", "");

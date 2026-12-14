@@ -2452,7 +2452,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
       truncated: false,
       capture: { status: "not_captured" as const },
     };
-    const md = buildPocMarkdown([{ ...candidate(1), steps: [step] }], {
+    const md = buildPocMarkdown([{ ...candidate(1), steps: [step], steps_truncated: true }], {
       targetUrl: "https://target.example/",
       mode: null,
       model: null,
@@ -2461,6 +2461,8 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     });
     expect(md).not.toMatch(/승인한 대상 안에서|E②|E③/);
     expect(md).not.toContain("이 관찰만으로");
+    // 실행 관측이 잘려도 잘림 안내 문장은 두지 않는다
+    expect(md).not.toContain("실행 관측이 잘렸습니다");
     expect(md).toContain(
       "  - 관찰: 실제 통제 요청 GET /users/v1/name1: 전송 시도=true, HTTP 상태=200, 응답 완료=true, 승인 판단=allowed, 결과=complete.\n",
     );
@@ -3132,7 +3134,8 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(doc.querySelectorAll("hr")).toHaveLength(1);
     expect(doc).not.toHaveTextContent("정상 대조 줄");
     // 오른쪽 상세와 같은 이름: 거부된 시도도 있으므로 송신·응답을 단정하지 않는다.
-    expect(doc).toHaveTextContent("요청 시도 / 응답 관찰:");
+    expect(doc).toHaveTextContent("요청 / 응답:");
+    expect(doc).not.toHaveTextContent(/요청 시도|응답 관찰|실행 관측이 잘렸습니다/);
     expect(doc).not.toHaveTextContent(/PoC \/ 증거|ID candidate-/);
     expect(doc).toHaveTextContent("구조화된 실제 재현 단계 미확보");
     expect(doc).toHaveTextContent("요청 1 / 계정 B로 계정 A 주문 조회 — GET /api/orders/2");
@@ -3219,7 +3222,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     );
     expect(denied).toContain("요청 경로 GET /api/me");
     expect(denied).not.toContain("취약한 경로");
-    expect(denied).toContain("**요청 시도 / 응답 관찰:**");
+    expect(denied).toContain("**요청 / 응답:**");
     expect(denied).not.toContain("**실제 요청 / 응답:**");
     const view = render(
       <FindingDetail

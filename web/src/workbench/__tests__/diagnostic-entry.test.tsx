@@ -405,8 +405,11 @@ it("거부된 E② 시도를 실제 송신·응답으로 표시하지 않는다"
   expect(screen.getByText(/전송되지 않았거나 응답이 없는 시도도 포함/)).toBeVisible();
   expect(screen.getByRole("region", { name: "요청 요약" })).toHaveTextContent(/요청 1개/);
   expect(screen.queryByText(/실제 요청\/응답|실제로 보내고/)).toBeNull();
-  expect(pocCopyText(entry)).toContain("요청 시도 / 응답 관찰:");
+  expect(pocCopyText(entry)).toContain("요청 / 응답:");
   expect(pocCopyText(entry)).not.toContain("실제 요청 / 응답:");
+  // 복사 글도 화면처럼: 칸 이름 '요청 / 응답', 실행 관측이 잘려도 잘림 안내 문장 없음(사용자 12/15)
+  const cut = pocCopyText({ ...entry, steps_truncated: true });
+  expect(cut).not.toMatch(/요청 시도|응답 관찰|실행 관측이 잘렸습니다/);
 });
 
 it("요청 단계가 있으면 증거 원문 칸 대신 요청 보기, 단계가 없으면 증거 원문 그대로 (사용자 12/09)", () => {
