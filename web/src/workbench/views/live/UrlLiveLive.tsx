@@ -1443,8 +1443,8 @@ export function FindingDetail({
         {/* 검토 필요 후보의 선택 검증(#950) — 선택 검증 대상이거나 기록이 있을 때만, 보고서에서만 */}
         {verify ? <SelectedVerificationCard taskId={taskId} entryId={e.entry_id} /> : null}
         {entrySeverity(e) && e.severity_source === "worker_estimate" ? (
-          <Isec t="심각도 근거 / 모델 제안">
-            {/* AI 분석과 같게 근거는 문장마다(사용자 12/09). 'CVSS 점수가 아님' 안내 문장 · CVSS 문장은 뺐다(사용자 12/10) */}
+          <Isec t="심각도 근거">
+            {/* 칸 이름은 '심각도 근거'만('/ 모델 제안' 뺌, 사용자 12/15). AI 분석과 같게 근거는 문장마다(사용자 12/09). 'CVSS 점수가 아님' 안내 문장, CVSS 문장은 뺐다(사용자 12/10) */}
             <ModelSentences parts={severityPanelSentences(e.severity_rationale ?? "")} />
           </Isec>
         ) : null}
@@ -1672,7 +1672,7 @@ export function FindingPage({
           <VerdictDetailCard taskId={taskId} entryId={e.entry_id} />
           <SelectedVerificationCard taskId={taskId} entryId={e.entry_id} />
           {entrySeverity(e) && e.severity_source === "worker_estimate" ? (
-            <Isec t="심각도 근거 / 모델 제안">
+            <Isec t="심각도 근거">
               <p>{e.severity_rationale ?? ""}</p>
             </Isec>
           ) : null}
