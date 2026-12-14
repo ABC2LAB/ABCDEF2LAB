@@ -177,8 +177,16 @@ export function excludedOneLine(lines: string): string {
 const PROVIDER_NAME: Readonly<Record<URLDiagnosisModel["mode"], string>> = { openrouter: "OpenRouter" };
 
 /** 모델 고르기 칸의 이름: 외부 모델은 제공자 · 승인한 endpoint, 로컬은 모델 이름. */
-function profileChoiceLabel(p: URLDiagnosisProfile): string {
-  return p.model ? `${PROVIDER_NAME[p.model.mode]} / ${p.model.provider}` : p.model_label;
+/**
+ * 모델 고르기 칸 글. 외부 모델은 연결 방식 이름만 쓴다('OpenRouter', 사용자 12/15 — ARTEX, OFFen 처럼 그 안에서 실제로 돌리는
+ * 제공자(primeintellect/fp8 등)는 적지 않는다). 같은 연결 방식 프로필이 여럿 설치됐으면 서로 가를 수 있게 제공자까지 붙인다
+ */
+function profileChoiceLabel(p: URLDiagnosisProfile, all: readonly URLDiagnosisProfile[]): string {
+  if (!p.model) return p.model_label;
+  const { mode, provider } = p.model;
+  return all.filter((q) => q.model?.mode === mode).length > 1
+    ? `${PROVIDER_NAME[mode]} / ${provider}`
+    : PROVIDER_NAME[mode];
 }
 
 /** live 새 점검 (URL 진단). */
@@ -976,7 +984,7 @@ export function UrlNewScanLive() {
                       >
                         {(shown ? profiles.filter((p) => p.id === pv) : choices).map((p) => (
                           <option key={p.id} value={p.id}>
-                            {profileChoiceLabel(p)}
+                            {profileChoiceLabel(p, profiles)}
                           </option>
                         ))}
                         {!shown && !choices.length ? (
@@ -1213,7 +1221,8 @@ export function UrlNewScanLive() {
                     .filter(Boolean)
                     .join(" / ")}
                 />
-                {scope.model ? <Rule t="외부 모델로 대상 응답 전송" sub={scope.model.provider} /> : null}
+                {/* 받는 곳은 연결 방식 이름만(사용자 12/15, 실제 제공자는 적지 않는다) */}
+                {scope.model ? <Rule t="외부 모델로 대상 응답 전송" sub={PROVIDER_NAME[scope.model.mode]} /> : null}
                 {/* E③ 확정 단계 안내: 이 대상의 현재 정책 선언이 확정 단계를 켤 모양일 때. 서버가 실행 때 최종으로 정하므로
                     조건은 (?) 메모에 둔다. 선언을 못 읽으면 '없음'으로 추정하지 않고 모른다고 보인다(규칙 5) */}
                 {confirmationPlan ? (
@@ -1273,7 +1282,7 @@ export function UrlNewScanLive() {
               // 요약 줄이 말한다
               <ul className={s.policy} id="luPolicy">
                 {external && profile?.model ? (
-                  <Rule t="외부 모델로 대상 응답 전송" sub={profile.model.provider} />
+                  <Rule t="외부 모델로 대상 응답 전송" sub={PROVIDER_NAME[profile.model.mode]} />
                 ) : null}
                 {profile?.workflow && excludedCount ? (
                   <Rule t="제외한 경로는 요청 안 함" sub={`직접 넣은 ${excludedCount}개`} />

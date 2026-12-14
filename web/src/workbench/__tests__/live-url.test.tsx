@@ -224,6 +224,29 @@ const START_CONSENT = /위 범위로 점검을 시작합니다|이에 동의하�
 const startConsent = () =>
   within(screen.getByRole("complementary", { name: "점검 요약" })).getByRole("checkbox", { name: START_CONSENT });
 
+it("외부 모델 프로필이 둘 이상이면 제공자 칸에 실제 제공자까지 붙여 가른다(하나면 'OpenRouter'만, 사용자 12/15)", async () => {
+  const second = {
+    ...catalog.profiles[0],
+    id: "profile-2",
+    label: "두 번째 외부 모델",
+    model: { ...externalModel, provider: "fixture/second" },
+  };
+  u.readURLCatalog.mockResolvedValue({
+    ...catalog,
+    profiles: [{ ...catalog.profiles[0], model: externalModel }, second],
+  });
+  vi.mocked(teamApi.apiFetch).mockImplementation(async (path) => {
+    if (isConsentPath(path)) return consentBody("install") as never;
+    return (String(path).includes("targets/resolve") ? {} : { configured: true }) as never;
+  });
+  mount("new");
+  const pick = (await screen.findByLabelText("제공자")) as HTMLSelectElement;
+  expect([...pick.options].map((o) => o.textContent)).toEqual([
+    `OpenRouter / ${externalModel.provider}`,
+    "OpenRouter / fixture/second",
+  ]);
+});
+
 it("URL 입력 뒤 외부 LLM을 펼쳐 모델·키를 등록하고 범위 조회만 한다", async () => {
   u.readURLCatalog.mockResolvedValue({ ...catalog, profiles: [{ ...catalog.profiles[0], model: externalModel }] });
   vi.mocked(teamApi.apiFetch).mockImplementation(async (path) => {
@@ -241,8 +264,12 @@ it("URL 입력 뒤 외부 LLM을 펼쳐 모델·키를 등록하고 범위 조�
   const sum = screen.getByRole("complementary", { name: "점검 요약" });
   expect(within(sum).queryByText(/^범위 확인 전 기본 원칙/)).toBeNull();
   expect(within(sum).getByText("외부 모델로 대상 응답 전송")).toBeInTheDocument();
-  // 시안 #nApi: 외부 API 는 모델 대신 제공자(연결 방식 · 승인한 endpoint)와 API 키
-  expect(screen.getByLabelText("제공자")).toHaveDisplayValue(`OpenRouter / ${externalModel.provider}`);
+  // 시안 #nApi: 외부 API 는 모델 대신 제공자와 API 키. 제공자 칸은 연결 방식 이름만(그 안의 실제 제공자는 적지 않는다,
+  // 사용자 12/15 ARTEX, OFFen 처럼)
+  expect(screen.getByLabelText("제공자")).toHaveDisplayValue("OpenRouter");
+  expect(screen.queryByText(externalModel.provider, { exact: false })).toBeNull();
+  const extLine = within(sum).getByText("외부 모델로 대상 응답 전송").parentElement as HTMLElement;
+  expect(extLine.querySelector("small")).toHaveTextContent(/^OpenRouter$/);
   expect(screen.queryByLabelText("모델")).toBeNull();
   const key = screen.getByLabelText("API 키");
   fireEvent.change(key, { target: { value: "synthetic-input-provider-key" } });
@@ -1307,9 +1334,11 @@ describe("새 점검 → 범위 확인 (URL 진단)", () => {
     const consent = await screen.findByRole("checkbox", { name: /비용 상한 안에서 위 범위로 점검을 시작합니다/ });
     expect(consent).toHaveAccessibleName(/이 설치의 외부 전송 동의를 따릅니다/);
     expect(consent).not.toHaveAccessibleName(/책임은 사용자에게/);
-    // 서버가 돌려준 범위의 제공자는 요약 패널에 (분석 모델 칸의 제공자 고르기와 별개)
+    // 서버가 돌려준 범위의 연결 방식은 요약 패널에 (분석 모델 칸의 제공자 고르기와 별개). 실제 제공자 이름은 적지 않는다
     const sum = screen.getByRole("complementary", { name: "점검 요약" });
-    expect(within(sum).getByText(new RegExp(externalModel.provider.replace("/", "\\/")))).toBeInTheDocument();
+    const extLine = within(sum).getByText("외부 모델로 대상 응답 전송").parentElement as HTMLElement;
+    expect(extLine.querySelector("small")).toHaveTextContent(/^OpenRouter$/);
+    expect(within(sum).queryByText(externalModel.provider, { exact: false })).toBeNull();
     expect(consent).not.toBeChecked();
     const start = screen.getByRole("button", { name: "점검 시작" });
     expect(start).toBeDisabled();
@@ -1344,9 +1373,9 @@ describe("새 점검 → 범위 확인 (URL 진단)", () => {
     expect(
       await screen.findByText(/브라우저 탐색은 외부 자원\(CDN 등\)을 외부 호스트에서 받습니다/),
     ).toBeInTheDocument();
-    // 범위 확인 뒤에는 전송 제공자를, 승인된 비용 상한은 상한 줄에 함께 보인다.
+    // 범위 확인 뒤에는 전송 연결 방식(OpenRouter)을, 승인된 비용 상한은 상한 줄에 함께 보인다.
     const ext = screen.getByText("외부 모델로 대상 응답 전송").parentElement as HTMLElement;
-    expect(ext.querySelector("small")).toHaveTextContent(externalModel.provider);
+    expect(ext.querySelector("small")).toHaveTextContent(/^OpenRouter$/);
     const limit = screen.getByText("상한").parentElement as HTMLElement;
     expect(limit.querySelector("small")).toHaveTextContent(/ \/ 비용 \$6 \/ 승인 만료 (\d\d-\d\d )?\d\d:\d\d$/);
   });
