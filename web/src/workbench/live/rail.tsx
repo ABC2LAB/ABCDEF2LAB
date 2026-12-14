@@ -144,7 +144,7 @@ const RAIL_MAX_ROWS = 5;
  */
 const endedView = (reportReady: boolean): View => (reportReady ? "report" : "live");
 
-/** 서버 목록의 점검 한 줄: 주소(못 읽으면 이름) · 상태 · 진단 모드 · 시작 시각. 누르면 그 점검을 열고, 진행 중이면 그 목록 화면으로 · 끝났으면 그 점검 보고서로 */
+/** 서버 목록의 점검 한 줄: 주소(못 읽으면 이름) · 상태 · 진단 모드 · 시작 시각(끝난 점검은 주소만 · 승인 문제면 '확인 필요', 사용자 12/14). 누르면 그 점검을 열고, 진행 중이면 그 목록 화면으로 · 끝났으면 그 점검 보고서로 */
 function ServerRunRow({ run, list }: { run: URLRunSummary; list: View }) {
   const { goTo } = useShell();
   const owner = useUrlRuns((st) => st.owner);
@@ -157,16 +157,21 @@ function ServerRunRow({ run, list }: { run: URLRunSummary; list: View }) {
   else if (name) title = name;
   // 같은 주소 점검을 구분하게 진단 모드 · 시작 시각을 붙인다(사용자 11/24). 진행 중이면 시작 시각 자리에 경과를 둔다
   // (사용자 12/02 — 한 줄이 길어지지 않게 둘 중 하나만)
-  const sub = [
-    urlStateText(run.state),
-    info?.mode,
-    railElapsedText(run, now) ?? (run.started_at ? clockOf(run.started_at).slice(0, 5) : null),
-    // 끝난 점검의 승인 만료엔 '확인 필요'를 붙이지 않는다(승인 만료 뒤 서버가 끝난 점검까지 켠다, 사용자 11/24). 철회 ·
-    // 변경 · 불명은 끝난 점검에도 붙인다 — '점검 완료'로만 보이면 정상 성공처럼 읽힌다(product-run-list 계약 화면 3, #917 리뷰 P2)
-    run.action_required && !(endedURLRun(run) && run.approval_status === "expired") ? "확인 필요" : null,
-  ]
-    .filter(Boolean)
-    .join(" / ");
+  const ended = endedURLRun(run);
+  // 끝난 점검의 승인 만료엔 '확인 필요'를 붙이지 않는다(승인 만료 뒤 서버가 끝난 점검까지 켠다, 사용자 11/24). 철회 ·
+  // 변경 · 불명은 끝난 점검에도 붙인다 — 정상 성공처럼 읽히지 않게(product-run-list 계약 화면 3, #917 리뷰 P2)
+  const attention = run.action_required && !(ended && run.approval_status === "expired") ? "확인 필요" : null;
+  // 끝난 점검은 주소만 둔다(사용자 12/14) — 상태 · 모드 · 시작 시각은 빼고 '확인 필요'만 남긴다
+  const sub = ended
+    ? attention
+    : [
+        urlStateText(run.state),
+        info?.mode,
+        railElapsedText(run, now) ?? (run.started_at ? clockOf(run.started_at).slice(0, 5) : null),
+        attention,
+      ]
+        .filter(Boolean)
+        .join(" / ");
   return (
     <button
       className={s.rs}
@@ -181,7 +186,7 @@ function ServerRunRow({ run, list }: { run: URLRunSummary; list: View }) {
     >
       <span className={s.mk} aria-hidden="true" />
       <span className={s.host}>{title}</span>
-      <span className={s.rsub}>{sub}</span>
+      {sub ? <span className={s.rsub}>{sub}</span> : null}
     </button>
   );
 }
@@ -229,7 +234,7 @@ export function LiveRailTasks() {
     >
       <span className={s.mk} aria-hidden="true" />
       <span className={s.host}>{urlHost(handle.input.target_url)}</span>
-      <span className={s.rsub}>{sub}</span>
+      {ended ? null : <span className={s.rsub}>{sub}</span>}
     </button>
   ) : null;
   // 서버 점검 목록의 점검도 줄마다 주소 · 상태 한 줄로 보인다(사용자 11/24: '이어 보지 않는 … n건 · 목록에서 열기' 같은 말

@@ -225,6 +225,9 @@ it("레일 끝난 점검 줄: 승인 만료엔 '확인 필요'를 붙이지 않�
   const rail = (id: string) => container.querySelector(`[data-url-run="${id}"]`) as HTMLElement;
   expect(rail("job-exp")).not.toHaveTextContent("확인 필요");
   expect(rail("job-rev")).toHaveTextContent("확인 필요");
+  // 끝난 점검 줄은 주소만(사용자 12/14): 상태 · 진단 모드 · 시작 시각을 붙이지 않는다 — 승인 문제의 '확인 필요'만 남는다
+  for (const id of ["job-exp", "job-rev"]) expect(rail(id)).not.toHaveTextContent(urlStateText("completed"));
+  expect(rail("job-exp").children).toHaveLength(2);
 });
 it.each([
   ["running", "expired", "엔진 실행 중", "승인 만료"],
