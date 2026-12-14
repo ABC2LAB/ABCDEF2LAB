@@ -4017,6 +4017,45 @@ select.inp {
   font-weight: 600;
   color: var(--ink-2);
 }
+/* 탭 맨 위 '프로그램 재현 진행 중' 줄(사용자 12/15, OFFen 이행점검의 '이행점검 진행 중' 줄처럼). 끝나지 않은 요청이 있을 때만 */
+.fu-run {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 9px 10px 9px 14px;
+  border: 1px solid var(--accent-line);
+  border-radius: 8px;
+  background: var(--accent-bg);
+  font-size: 13px;
+}
+.fu-run > b {
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+/* 점: 운영자 승인을 기다리면 주황(멈춰 있음), 계획 세우기, 실행처럼 서버가 혼자 넘기는 중이면 깜박이는 강조색 */
+.fu-run-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ring-mid);
+}
+.fu-run-moving {
+  background: var(--accent);
+  animation: pulse 1.6s ease-in-out infinite;
+}
+.fu-run-go {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+@media (prefers-reduced-motion: reduce) {
+  .fu-run-moving {
+    animation: none;
+  }
+}
 /* 칸 제목 + (?) 한 줄(프로그램 재현, 사용자 12/15) */
 .fu-hrow {
   display: flex;

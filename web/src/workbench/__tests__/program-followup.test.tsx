@@ -561,6 +561,46 @@ describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당�
     expect(screen.getByText("탭 수 2")).toBeInTheDocument();
   });
 
+  it("끝나지 않은 요청이 있으면 탭 맨 위에 진행 줄을 띄우고, 누르면 그 조치 패널을 연다(사용자 12/15, OFFen 이행점검처럼)", async () => {
+    serve({ list: () => [request("awaiting_approval", { plan: { ...PLAN, expires_at: "2099-01-01T00:00:00Z" } })] });
+    render(<Harness />);
+    const line = await screen.findByRole("region", { name: "프로그램 재현 진행" });
+    expect(line).toHaveTextContent(/프로그램 재현 진행 중.*승인 대기 1건/);
+    // 맨 위(담당자 표 쪽 안내보다 먼저)
+    const body = screen.getByRole("tabpanel", { name: "이행점검" });
+    expect(body.querySelector(`.${s["fu-wrap"]}`)?.firstElementChild).toBe(line);
+    fireEvent.click(within(line).getByRole("button", { name: /계획 확인/ }));
+    const panel = screen.getByRole("complementary", { name: "이행점검 상세" });
+    expect(within(panel).getByRole("heading", { name: "제품 확정 원본 제목" })).toBeInTheDocument();
+    expect(within(panel).getByRole("button", { name: "승인하고 실행" })).toBeEnabled();
+  });
+
+  it("끝난 요청이나 승인 기한이 지난 계획만 있으면 진행 줄이 없다", async () => {
+    let list: unknown[] = [request("awaiting_approval", { plan: { ...PLAN, expires_at: "2000-01-01T00:00:00Z" } })];
+    serve({ list: () => list });
+    const { unmount } = render(<Harness />);
+    await screen.findByRole("region", { name: "프로그램 재현 조치" });
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("region", { name: "프로그램 재현 조치" })).getByText("승인 대기"),
+      ).toBeInTheDocument(),
+    );
+    expect(screen.queryByRole("region", { name: "프로그램 재현 진행" })).toBeNull();
+    unmount();
+    list = [
+      request("rejected", {
+        latest: { step: 3, state: "rejected", reason: "operator_rejected", at: "2026-12-03T01:02:00Z" },
+      }),
+    ];
+    render(<Harness />);
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("region", { name: "프로그램 재현 조치" })).getByText("거절함"),
+      ).toBeInTheDocument(),
+    );
+    expect(screen.queryByRole("region", { name: "프로그램 재현 진행" })).toBeNull();
+  });
+
   it("계획을 못 세우면(409 scope_changed) 다시 등록 안내를 보이고, 남은 요청은 [계획 다시 세우기]로 이어 간다(팀 결정 8B)", async () => {
     let list: unknown[] = [];
     const requested = request("requested", {

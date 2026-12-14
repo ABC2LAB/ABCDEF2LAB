@@ -41,7 +41,7 @@ import { type Poll, usePoll } from "../../live/usePoll";
 import { Icon } from "../../ui/icons";
 import { CloseInspButton, Isec, Kv } from "../../ui/parts";
 import s from "../../workbench.module.css";
-import { ProgramPanel, ProgramSection, useProgramFollowups } from "./programFollowupView";
+import { ProgramPanel, ProgramRunLine, ProgramSection, useProgramFollowups } from "./programFollowupView";
 import { VerdictTag } from "./verdictTag";
 
 /** 물어볼 뒤 회차 수(최근 것부터). 목록엔 대상이 없어 서버에 묻고, 다른 대상은 서버가 보고서를 읽기 전에 409 로 돌려준다 */
@@ -422,6 +422,12 @@ export function useReportFollowup(
   const page = chosen?.page ?? null;
   const item = page && mine.item ? (page.items.find((i) => i.entry_id === mine.item) ?? null) : null;
   const progEntry = prog.source === source ? prog.entry : null;
+  // 프로그램 재현 조치를 오른쪽 패널로 연다(위 담당자 표의 고른 조치는 닫는다). 아래 칸 줄과 맨 위 진행 줄이 같이 쓴다
+  const pickProgram = (id: string) => {
+    setProg({ source, entry: id });
+    setSel({ ...mine, item: null });
+    openInsp();
+  };
   const progItem = progEntry ? (base.data?.items.find((i) => i.entry_id === progEntry) ?? null) : null;
   const entryOf = (id: string) => entries?.find((e) => e.entry_id === id);
   const sevRank = (i: FollowupItem) => {
@@ -465,6 +471,7 @@ export function useReportFollowup(
       .sort((a, b) => sevRank(a) - sevRank(b) || a.title.localeCompare(b.title, "ko"));
     body = (
       <div className={s["fu-wrap"]}>
+        <ProgramRunLine items={base.data.items} requests={program.data} onPick={pickProgram} />
         {notes ? (
           <div className={s["fu-top"]}>
             <span className={s.help}>{notes}</span>
@@ -572,11 +579,7 @@ export function useReportFollowup(
           remediationFailed={remediationFailed}
           poll={program}
           picked={progEntry}
-          onPick={(id) => {
-            setProg({ source, entry: id });
-            setSel({ ...mine, item: null });
-            openInsp();
-          }}
+          onPick={pickProgram}
         />
       </div>
     );

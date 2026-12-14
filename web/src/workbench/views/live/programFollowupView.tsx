@@ -117,6 +117,54 @@ function eventReasonOf(request: ProgramRequest): string | null {
  */
 const REQUESTED_HINT = "계획을 아직 못 세웠어요 — '계획 다시 세우기'로 까닭을 볼 수 있어요";
 
+/** 진행 줄에 세는 상태(끝나지 않은 요청)와 그 순서 */
+const LIVE_ORDER: readonly ProgramState[] = ["requested", "planned", "awaiting_approval", "approved", "running"];
+
+/**
+ * 탭 맨 위 '프로그램 재현 진행 중' 줄(사용자 12/15, OFFen 이행점검의 '이행점검 진행 중' 줄처럼). 끝나지 않은 요청이 있을 때만 보이고,
+ * 누르면 그 조치의 오른쪽 패널(계획 확인, 승인, 중지)을 연다. 승인 기다리는 계획이 있으면 그것부터 연다.
+ * 승인 기한이 지난 계획은 새로 요청할 일만 남아 진행 중으로 세지 않는다(패널의 '끝남'과 같다)
+ */
+export function ProgramRunLine({
+  items,
+  requests,
+  onPick,
+}: {
+  items: readonly FollowupItem[];
+  /** 요청 목록(아직 못 읽었으면 null — 줄을 그리지 않는다) */
+  requests: readonly ProgramRequest[] | null;
+  onPick: (entryId: string) => void;
+}) {
+  const now = Date.now();
+  const live = (requests ? items : []).flatMap((i) => {
+    const r = latestProgramFor(requests ?? [], i.entry_id);
+    if (!r || PROGRAM_ENDED.has(r.latest.state)) return [];
+    const st = r.latest.state;
+    if (st === "awaiting_approval" && r.plan && Date.parse(r.plan.expires_at) <= now) return [];
+    return [{ entry: i.entry_id, st }];
+  });
+  const first = live.find((x) => x.st === "awaiting_approval") ?? live[0];
+  if (!first) return null;
+  const counts = LIVE_ORDER.flatMap((st) => {
+    const n = live.filter((x) => x.st === st).length;
+    return n ? [`${PROGRAM_STATE_TEXT[st]} ${n}건`] : [];
+  });
+  return (
+    <section className={s["fu-run"]} aria-label="프로그램 재현 진행">
+      <span
+        className={cx(s["fu-run-dot"], live.some((x) => MOVING.has(x.st)) && s["fu-run-moving"])}
+        aria-hidden="true"
+      />
+      <b>프로그램 재현 진행 중</b>
+      <span className={s.help}>{counts.join(", ")}</span>
+      <button type="button" className={cx(s.btn, s.sm, s["fu-run-go"])} onClick={() => onPick(first.entry)}>
+        {first.st === "awaiting_approval" ? "계획 확인" : "보기"}
+        <Icon name="chev" />
+      </button>
+    </section>
+  );
+}
+
 /**
  * 탭 본문의 '프로그램 재현' 칸. 저장한 조치 중 프로그램 재현 입력이 될 수 있는 것만 줄로 두고, 줄을 누르면 오른쪽 패널에서
  * 계획 확인 · 승인 · 중지 · 결과를 본다. 뒤 회차가 없어도 쓸 수 있다.
