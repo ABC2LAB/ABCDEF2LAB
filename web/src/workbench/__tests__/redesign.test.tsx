@@ -1096,7 +1096,7 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
     };
   };
 
-  it("보낸 요청 줄을 누르면 그 줄의 전송 결과(결정 / 사유 / 응답)와 헤더 / 본문 '저장 안 함'이 나오고, 마지막 관찰 한 줄은 없다", async () => {
+  it("보낸 요청 줄을 누르면 그 줄의 전송 결과(결정 / 사유 / 응답)와 헤더 / 본문 칸(저장 안 된 이유)이 나오고, 마지막 관찰 한 줄은 없다", async () => {
     vi.mocked(e2req.readE2RequestDetail).mockResolvedValue({ ok: true, detail: detail(A1) });
     const { log, aside } = await mount([
       {
@@ -1133,7 +1133,8 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
       "/api/products/{id}",
     ])
       expect(result).not.toHaveTextContent(gone);
-    expect(within(box).getAllByText(/헤더 \/ 본문 저장 안 함/)).toHaveLength(2);
+    // 헤더 / 본문 칸은 이유 글과 이유 코드만, 그 위 '헤더 / 본문 저장 안 함' 줄은 없다(사용자 12/14)
+    expect(box).not.toHaveTextContent("저장 안 함");
     expect(within(box).getAllByText(/헤더 \/ 본문 \/ 크기를 저장하지 않아요/)).toHaveLength(2);
     expect(within(box).getAllByText("not_stored")).toHaveLength(2);
     expect(box).not.toHaveTextContent("HTTP/1.1");

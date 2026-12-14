@@ -741,12 +741,9 @@ export function CrawlMeters({
  */
 const logKeyOf = (job: string, ev: Pick<WorkflowLogEntry, "seq">) => `${job}:${ev.seq}`;
 
-/** 헤더 / 본문 칸 글: 지금 서버는 저장하지 않는다(not_stored). 모르는 모양은 지어내지 않고 모른다고 적는다 */
-const fieldText = (f: E2Field) => (f.state === "not_stored" ? "저장 안 함" : "이 화면이 모르는 상태");
-
 /**
- * 요청 / 응답 헤더 / 본문 칸(전송 기록 상세의 칸 그대로). 저장 안 된 이유 글과 이유 코드를 같이 보인다(전수조사 11/26).
- * 값이 오는 판(DLP 폐기 뒤 헤더 / 본문 저장)이 되면 이 칸을 채운다
+ * 요청 / 응답 헤더 / 본문 칸(전송 기록 상세의 칸 그대로). 저장 안 된 이유 글과 이유 코드를 보인다(전수조사 11/26).
+ * 그 위의 '헤더 / 본문 저장 안 함' 줄은 뺐다(사용자 12/14). 값이 오는 판(DLP 폐기 뒤 헤더 / 본문 저장)이 되면 이 칸을 채운다
  */
 function StoredFields({ title, head, body }: { title: string; head: E2Field; body: E2Field }) {
   const codes = [...new Set([head.code, body.code])];
@@ -759,13 +756,8 @@ function StoredFields({ title, head, body }: { title: string; head: E2Field; bod
       </div>
       <div className={s["cb-none"]}>
         <Icon name="lock" />
-        <span>
-          {head.code === body.code
-            ? `헤더 / 본문 ${fieldText(head)}`
-            : `헤더 ${fieldText(head)} / 본문 ${fieldText(body)}`}
-          <span className={s["cb-why"]}>
-            {why} <span className={s.mono}>{codes.join(" / ")}</span>
-          </span>
+        <span className={s["cb-why"]}>
+          {why} <span className={s.mono}>{codes.join(" / ")}</span>
         </span>
       </div>
     </div>
