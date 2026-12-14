@@ -509,6 +509,10 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
     const items = await screen.findByRole("region", { name: "조치별 이행점검 결과" });
     fireEvent.click(within(items).getByRole("button", { name: /관리자 화면 열람/ }));
     const side = screen.getByRole("complementary", { name: "이행점검 상세" });
+    // 아직 판정하지 않은 조치는 패널 '지금 결과'도 표와 같은 '미점검'(서버 값 inconclusive 를 '확인 불가'로 보이지 않는다)
+    const now = within(side).getByRole("heading", { name: "지금 결과" }).parentElement as HTMLElement;
+    expect(now).toHaveTextContent("미점검");
+    expect(now).not.toHaveTextContent("확인 불가");
     expect(within(side).getByRole("radio", { name: "조치 확인" })).toBeDisabled();
     expect(within(side).getByRole("radio", { name: "여전히 취약" })).toBeDisabled();
     fireEvent.click(within(side).getByRole("radio", { name: "확인 불가" }));

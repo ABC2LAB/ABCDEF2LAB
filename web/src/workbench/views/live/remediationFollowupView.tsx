@@ -165,6 +165,8 @@ function FollowupPanel({
   onSaved: (p: FollowupPage) => void;
 }) {
   const evidence = evidenceFor(item, page.current);
+  // 지금 결과는 표와 같은 상태로: 판정 전 조치를 서버 값(inconclusive) 그대로 '확인 불가'로 보이지 않는다(절대규칙 5)
+  const state = followupState(item);
   // 담당자가 직접 고르게 미리 고르지 않는다 — 저장된 판정이 아직 유효하면 그 판정, 근거가 하나뿐이면 그 근거만 채운다
   const kept = item.review && item.reason !== "review_evidence_changed";
   const [result, setResult] = useState<FollowupResult | null>(kept ? item.result : null);
@@ -244,8 +246,8 @@ function FollowupPanel({
           rows={[
             [
               "결과",
-              <span key="r" className={cx(s.tag, s[RESULT_TONE[item.result]])}>
-                {RESULT_TEXT[item.result]}
+              <span key="r" className={cx(s.tag, s[RESULT_TONE[state]])}>
+                {STATE_TEXT[state]}
               </span>,
             ],
             ...(shownReason(item) ? ([["이유", reasonText(item.reason as string)]] as [string, ReactNode][]) : []),
