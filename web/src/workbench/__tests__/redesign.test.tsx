@@ -55,6 +55,7 @@ import { gaugeSegments, prettyEvidence, UrlLiveLive } from "../views/live/UrlLiv
 import {
   crawlBar,
   eventText,
+  GROUPS,
   group,
   Pth,
   WorkflowCrawlLive,
@@ -587,7 +588,7 @@ describe("범위 확인 · 발견한 API (자산 탐색 오른쪽 패널에서 �
     const found = screen.getByRole("region", { name: /^발견한 API/ });
     // 탐색 중 상품·리뷰 하나만 나왔으면 나머지 묶음이 '아직 찾지 못한 묶음' (시안 카드 순서)
     expect(within(found).getByText(/^아직 찾지 못한 묶음 \/ /)).toHaveTextContent(
-      "공개 페이지/API, 계정/인증, 장바구니/주문, 결제/쿠폰, 관리자, 정적 자원",
+      "API, 계정, 주문, 결제, 관리자, 정적 자원",
     );
     fireEvent.click(within(found).getByRole("radio", { name: "승인 필요" }));
     expect(within(found).getByText("승인이 필요한 경로가 아직 없습니다.")).toBeInTheDocument();
@@ -1482,8 +1483,11 @@ describe("시안 짜임 (자산 탐색 · 범위 확인 기록 · 묶음)", () =
 
   it("묶음 규칙: 관리자 · 결제를 먼저 보고, {변수}는 따로 표시한다", () => {
     expect(group(ep("a", "GET", "/admin/users", "attested_read"))).toBe("관리자");
-    expect(group(ep("b", "POST", "/api/checkout", "possible"))).toBe("결제/쿠폰");
-    expect(group(ep("c", "GET", "/api/orders/{id}", "attested_read"))).toBe("장바구니/주문");
+    expect(group(ep("b", "POST", "/api/checkout", "possible"))).toBe("결제");
+    expect(group(ep("c", "GET", "/api/orders/{id}", "attested_read"))).toBe("주문");
+    // 묶음 이름은 한 낱말: '공개 페이지/API' 처럼 둘을 '/' 로 붙이지 않는다(사용자 12/14). 규칙에 안 걸리면 'API'
+    expect(GROUPS.filter((g) => g.includes("/"))).toEqual([]);
+    expect(group(ep("d", "GET", "/api/v1/status", "attested_read"))).toBe("API");
     render(<Pth p="/api/orders/{id}/items" />);
     expect(screen.getByText("{id}").tagName).toBe("I");
   });
