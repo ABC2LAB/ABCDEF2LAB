@@ -278,9 +278,9 @@ describe("ProductVerdictReport", () => {
     const [ok, failed] = within(sec).getAllByRole("listitem");
     expect(ok).toHaveTextContent("확정");
     // 줄 제목은 어느 계정으로 누구의 무엇을 조회했는지(사용자 12/15 시연 영상: 'document / 교차 계정 조회'가 안 읽힘)
-    expect(ok.querySelector("[class*='pv-t']")).toHaveTextContent(
-      /^B 계정\(tester-b\)으로 A 계정\(tester-a\)의 document 조회$/,
-    );
+    // 역할 글자만, 등록 이름과 괄호는 두지 않는다(사용자 12/15)
+    expect(ok.querySelector("[class*='pv-t']")).toHaveTextContent(/^B 계정으로 A 계정의 document 조회$/);
+    expect(ok.querySelector("[class*='pv-t']")?.textContent).not.toMatch(/[()]|tester-/);
     expect(ok).not.toHaveTextContent("교차 계정 조회");
     // 검사가 다 '예'면 검사 줄과 판정 번호는 두지 않고, 사유는 ✓ 칩 / 관찰 시각은 오른쪽 날짜까지(사용자 11/25, 12/15)
     expect(ok).not.toHaveTextContent("검사:");
@@ -432,7 +432,7 @@ describe("ProductVerdictReport", () => {
     await waitFor(() => expect(within(sec).getAllByRole("listitem")).toHaveLength(2));
     // 머리에는 제목만, 동결본을 못 읽은 건 줄마다 '당시 원본 미확인'이 말한다
     expect(sec.querySelector("[class*='sh']")).toHaveTextContent(/^재현 검증 결과$/);
-    // 동결본을 못 읽어 계정 이름이 없으면 역할 글자만
+    // 동결본을 못 읽어도 줄 제목은 같다
     for (const row of within(sec).getAllByRole("listitem"))
       expect(row.querySelector("[class*='pv-t']")).toHaveTextContent(/^B 계정으로 A 계정의 \S+ 조회$/);
     expect(within(sec).getAllByText(/당시 원본 미확인 \/ 당시 정책 동결본을 읽지 못해/)).toHaveLength(2);

@@ -212,18 +212,12 @@ const CHECK_NAME: Readonly<Record<keyof ProductVerdictShown["checks"], string>> 
   data: "데이터",
 };
 
-/** 확정 단계 계정 짝(정책 선언 동결본): 소유 계정(A)과 교차 조회 계정(B). 동결본을 못 읽었으면 둘 다 없다 */
-type Accounts = { owner: string | null; cross: string | null };
-
-/** 줄 제목: 'B 계정(이름)으로 A 계정(이름)의 book 조회'. 이름이 없으면 괄호 없이(사용자 12/15: 'book / 교차 계정 조회'가 안 읽힘) */
-function SubjectLine({ resource, accounts }: { resource: string; accounts: Accounts }) {
+/** 줄 제목: 'B 계정으로 A 계정의 book 조회'(A 소유 / B 교차). 등록 이름은 두지 않는다(사용자 12/15: 'book / 교차 계정 조회'가 안 읽히고,
+ * 'rh_tester_b' 같은 이름과 괄호는 빼 달라고 함) */
+function SubjectLine({ resource }: { resource: string }) {
   return (
     <>
-      {/* 역할 글자(A 소유 / B 교차)를 앞에, 등록 이름은 괄호로(사용자 12/15: 'rh_tester_b'만으로는 누가 누군지 안 읽힘).
-          동결본을 못 읽어 이름이 없어도 역할은 같다 */}
-      {accounts.cross ? `B 계정(${accounts.cross})으로 ` : "B 계정으로 "}
-      {accounts.owner ? `A 계정(${accounts.owner})의 ` : "A 계정의 "}
-      <b className={s.mono}>{resource}</b> 조회
+      B 계정으로 A 계정의 <b className={s.mono}>{resource}</b> 조회
     </>
   );
 }
@@ -235,7 +229,7 @@ const shortAt = (iso: string) => dateTimeOf(iso).slice(5, 16).replace("-", "/");
  * 보고서 목록의 판정 한 줄(사용자 11/25 '글만 있어 지저분'): 취약점 목록처럼 상자 안 줄 — 왼쪽 판정 딱지, 가운데 어느 계정으로 무엇을
  * 조회했는지 / 판정 사유(검사가 다 '예'면 ✓) / 연결된 취약점, 오른쪽 관찰 시각. 판정 상세(VerdictBody)는 그대로 다 보인다.
  */
-function ShownRow({ r, accounts }: { r: ProductVerdictShown; accounts: Accounts }) {
+function ShownRow({ r }: { r: ProductVerdictShown }) {
   const allYes = r.checks.policy === "yes" && r.checks.identity === "yes" && r.checks.data === "yes";
   const failed = (Object.keys(CHECK_NAME) as (keyof ProductVerdictShown["checks"])[]).filter(
     (k) => r.checks[k] !== "yes",
@@ -250,7 +244,7 @@ function ShownRow({ r, accounts }: { r: ProductVerdictShown; accounts: Accounts 
       <Value v={r.oracleValue} />
       <div className={s["pv-main"]}>
         <div className={s["pv-t"]}>
-          <SubjectLine resource={r.resourceType} accounts={accounts} />
+          <SubjectLine resource={r.resourceType} />
         </div>
         {r.oracleReasonCodes.length || failed.length || r.productReasonCodes.length ? (
           <div className={s["pv-chips"]}>
@@ -317,11 +311,11 @@ function HiddenRow({ id, seal }: { id: string | null; seal: EvidenceSeal | null 
   );
 }
 
-function Row({ r, accounts }: { r: ProductVerdictRow; accounts: Accounts }) {
+function Row({ r }: { r: ProductVerdictRow }) {
   return r.recordStatus === "record_integrity_failed" ? (
     <HiddenRow id={r.verdictId} seal={r.evidenceSeal} />
   ) : (
-    <ShownRow r={r} accounts={accounts} />
+    <ShownRow r={r} />
   );
 }
 
@@ -353,10 +347,6 @@ export function ProductVerdictReport({
 }
 
 function ReportBody({ list }: { list: ProductVerdictList }) {
-  const accounts: Accounts = {
-    owner: list.policySource?.ownerAccountLabel ?? null,
-    cross: list.policySource?.crossAccountLabel ?? null,
-  };
   return (
     <>
       {/* 덧붙인 안내 문장('위 목록과 섞지 않습니다 …')은 뺐다(사용자 11/23: 글이 이상함). 섞지 않는 건 구획을 따로 둔 것으로 보인다.
@@ -370,7 +360,7 @@ function ReportBody({ list }: { list: ProductVerdictList }) {
       {list.items.length ? (
         <ul className={cx(s["verdict-list"], s["pv-box"])}>
           {list.items.map((r, i) => (
-            <Row key={r.verdictId ?? `hidden-${i}`} r={r} accounts={accounts} />
+            <Row key={r.verdictId ?? `hidden-${i}`} r={r} />
           ))}
         </ul>
       ) : (
