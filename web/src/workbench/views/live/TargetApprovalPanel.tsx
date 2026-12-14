@@ -270,8 +270,9 @@ export function TargetApprovalPanel({
       setDetails(target);
       onChanged?.();
 
+      // 승인하면 글 없이 승인된 대상 줄로 바뀐다(사용자 12/14 — '서버가 … 확인해 승인했습니다.' 뺌)
       const messages = {
-        approve: "서버가 소유 / 범위 / DNS / TLS 를 확인해 승인했습니다.",
+        approve: "",
         register: "등록했습니다. 아직 실행 승인이 아닙니다.",
         revoke: "승인을 철회했습니다. 새 실행은 차단됩니다.",
       };

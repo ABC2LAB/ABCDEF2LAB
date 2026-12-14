@@ -183,6 +183,16 @@ it.each([
   expect(apiFetch).toHaveBeenCalledTimes(3);
   expect(changed).not.toHaveBeenCalled();
 });
+it("TXT 확인으로 승인되면 승인된 대상 줄만 보이고 '확인해 승인했습니다' 글은 없다(사용자 12/14)", async () => {
+  const changed = vi.fn();
+  vi.mocked(apiFetch).mockResolvedValueOnce({ target: pending }).mockResolvedValueOnce({ target: approved });
+  render(<TargetApprovalPanel requestLimit={4} url={url} disabled={false} onChanged={changed} />);
+  fireEvent.click(await screen.findByRole("button", { name: "TXT 레코드 확인" }));
+  await screen.findByRole("button", { name: "승인 철회" });
+  await waitFor(() => expect(changed).toHaveBeenCalled());
+  expect(document.body).not.toHaveTextContent("승인했습니다");
+  expect(screen.queryByRole("status")).toBeNull();
+});
 it("철회 후 기존 승인 표시를 제거하고 새 등록을 허용한다", async () => {
   const changed = vi.fn();
   vi.mocked(apiFetch)
