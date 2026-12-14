@@ -29,7 +29,7 @@ REASONS = frozenset({
     "control_endpoint", "external_blocked_local", "external_direct", "external_navigation", "external_method", "cap_exhausted",
     "session_closed", "target_ended", "ws_read_only", "protocol_unsupported", "unresolved_host", "request_cancelled",
     "login_attempts_exhausted", "login_verification_pending", "browser_account_in_use", "login_password_unregistered",
-    "login_endpoint_rejections_exhausted"})
+    "login_endpoint_rejections_exhausted", "account_already_logged_in"})
 # 세션 마감 사유(exploration/session.go Reason). 봉인은 열린 세션을 cancelled로 닫으므로 봉인 표식의 세션은 늘 닫혀 있다.
 CLOSE_REASONS = frozenset({"completed", "model_error", "model_timeout", "runtime_unavailable", "cancelled", "target_ended", "cap_exhausted",
                            "boundary_unavailable"})
