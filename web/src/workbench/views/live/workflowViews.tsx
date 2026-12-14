@@ -756,7 +756,7 @@ function rawText(first: string, host: string | undefined, head: E2Field, body: E
 
 /**
  * 요청 / 응답 헤더 / 본문 칸(전송 기록 상세의 칸 그대로). 화면용 요청/응답 기록이 있으면(모델 진단 요청, 12/14) 실제로
- * 주고받은 원문을 보이고, 없으면 그 이유 글과 이유 코드를 보인다(전수조사 11/26)
+ * 주고받은 원문을 보이고, 없으면 그 이유 글만 보인다(이유 코드는 사용자 12/14 요청으로 숨김)
  */
 function StoredFields({
   title,
@@ -796,9 +796,7 @@ function StoredFields({
       </div>
       <div className={s["cb-none"]}>
         <Icon name="lock" />
-        <span className={s["cb-why"]}>
-          {why} <span className={s.mono}>{codes.join(" / ")}</span>
-        </span>
+        <span className={s["cb-why"]}>{why}</span>
       </div>
     </div>
   );

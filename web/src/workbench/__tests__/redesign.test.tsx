@@ -1178,6 +1178,32 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
     expect(within(box).getAllByText("이 요청은 원문 기록이 없어요")).toHaveLength(1);
   });
 
+  it("모르는 칸 상태면 '모르는 상태' 글만 보이고 서버 코드는 보이지 않는다(12/14)", async () => {
+    const odd = { state: "unknown" as const, code: "stored_later" };
+    vi.mocked(e2req.readE2RequestDetail).mockResolvedValue({
+      ok: true,
+      detail: detail(A1, {
+        fields: { request_headers: odd, request_body: odd, response_headers: odd, response_body: odd },
+      }),
+    });
+    const { log, aside } = await mount([
+      {
+        at: "2026-11-11T01:00:01Z",
+        kind: "request",
+        method: "GET",
+        path: "/api/products/1",
+        status: 200,
+        call_ref: "call-1",
+        attempt_id: A1,
+      },
+    ]);
+    fireEvent.click(within(log).getByRole("button", { name: /GET\s*\/api\/products\/1/ }));
+    const box = within(aside).getByRole("region", { name: "GET /api/products/1 요청 / 응답" });
+    await within(box).findByText("허용");
+    expect(within(box).getAllByText("서버가 이 화면이 모르는 상태로 보냈어요")).toHaveLength(2);
+    expect(box).not.toHaveTextContent("stored_later");
+  });
+
   it("보낸 요청 줄을 누르면 그 줄의 전송 결과(결정 / 사유 / 응답)와 헤더 / 본문 칸(저장 안 된 이유)이 나오고, 마지막 관찰 한 줄은 없다", async () => {
     vi.mocked(e2req.readE2RequestDetail).mockResolvedValue({ ok: true, detail: detail(A1) });
     const { log, aside } = await mount([
@@ -1215,10 +1241,11 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
       "/api/products/{id}",
     ])
       expect(result).not.toHaveTextContent(gone);
-    // 헤더 / 본문 칸은 이유 글과 이유 코드만, 그 위 '헤더 / 본문 저장 안 함' 줄은 없다(사용자 12/14)
+    // 헤더 / 본문 칸은 이유 글만, 그 위 '헤더 / 본문 저장 안 함' 줄은 없다(사용자 12/14)
     expect(box).not.toHaveTextContent("저장 안 함");
     expect(within(box).getAllByText("이 요청은 원문 기록이 없어요")).toHaveLength(2);
-    expect(within(box).getAllByText("not_stored")).toHaveLength(2);
+    // 이유 코드는 보이지 않는다(사용자 12/14)
+    expect(box).not.toHaveTextContent("not_stored");
     expect(box).not.toHaveTextContent("HTTP/1.1");
     expect(box).not.toHaveTextContent("HTTP status 200");
     expect(vi.mocked(e2req.readE2RequestDetail).mock.calls[0].slice(0, 3)).toEqual(["42", "call-1", A1]);
