@@ -59,9 +59,8 @@ const reasons: Record<string, string> = {
   readonly_scope_required: "GET/HEAD 경로와 비변경 승인 근거를 구체적으로 등록하세요.",
   invalid_path_scope: "허용 경로 형식을 확인하세요. query/fragment/인코딩은 허용하지 않습니다.",
 };
-/** http 대상(C22) 고지. 평문이라 요청·응답과 시험 계정 세션이 네트워크에서 보이고, 서버 신원을 TLS로 확인하지 않는다. */
-export const PLAIN_TARGET_WARNING =
-  "암호화하지 않는 주소입니다 / 요청/응답(로그인 세션 포함)이 네트워크에서 그대로 보일 수 있습니다 / 서버 신원(TLS)을 확인하지 않습니다";
+// http 대상(C22) 노란 고지 상자는 [URL 인증] 칸과 승인된 줄 밑에서 뺐다(사용자 12/14). 평문이라는 사실은 승인된 줄의
+// 'TLS 없음(http)'과 범위 확인 뒤 오른쪽 안전 장치 '암호화하지 않는 주소 (http)' 줄에 남는다
 
 function originOf(raw: string): string {
   try {
@@ -339,11 +338,6 @@ export function TargetApprovalPanel({
               : `TLS 공개키 ${selected.tls_spki_sha256 ? `${selected.tls_spki_sha256.slice(0, 16)}…` : "—"}`
           }`}
         </span>
-        {selected.origin.startsWith("http://") ? (
-          <p className={cx(s.note, s.warn)} role="note">
-            {PLAIN_TARGET_WARNING}
-          </p>
-        ) : null}
         {tail}
       </div>
     );
@@ -446,11 +440,6 @@ export function TargetApprovalPanel({
                   </HelpTip>
                 </span>
               </label>
-              {origin.startsWith("http://") ? (
-                <p className={cx(s.note, s.warn)} role="note">
-                  {PLAIN_TARGET_WARNING}
-                </p>
-              ) : null}
               {allowStateChanges ? (
                 // 쓰기 동의: 동의하는 뜻(복구 가능한 시험 환경 · 데이터가 바뀌어도 됨) 한 줄 + 실제 집행 설명은 (?) 메모에
                 // (점검 근거 체크와 같은 모양, 사용자 12/11 '말 좀 줄이자'). 설명 내용은 서버 동의 판 auto_without_confirmation_v2 그대로

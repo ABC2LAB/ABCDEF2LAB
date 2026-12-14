@@ -11,7 +11,6 @@ import { ApiError, apiFetch } from "@/lib/diagnosis/api";
 
 import { dateTimeOf } from "../live/map";
 import {
-  PLAIN_TARGET_WARNING,
   TARGET_APPROVAL_HOURS,
   TARGET_READONLY_STATEMENT,
   TARGET_WRITE_STATEMENT,
@@ -59,25 +58,26 @@ it("http 대상도 등록 칸을 그리고 TLS 고정값 없는 승인을 받는
   vi.mocked(apiFetch).mockResolvedValueOnce({ target: plain });
   render(<TargetApprovalPanel requestLimit={4} url={plainURL} disabled={false} />);
   await screen.findByText(/서버가 확인한 연결 .*TLS 없음\(http\)/);
-  // http 대상은 평문 고지를 보인다(#527 이경준 리뷰)
-  expect(screen.getByText(PLAIN_TARGET_WARNING)).toBeInTheDocument();
+  // 노란 평문 고지 상자는 없다(사용자 12/14) — 평문이라는 건 위 연결 줄의 'TLS 없음(http)'이 말한다
+  expect(screen.queryByText(/암호화하지 않는 주소/)).toBeNull();
   cleanup();
   vi.mocked(apiFetch).mockResolvedValueOnce({ target: { ...plain, tls_spki_sha256: "a".repeat(64) } });
   render(<TargetApprovalPanel requestLimit={4} url={plainURL} disabled={false} />);
   await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(2));
   expect(screen.queryByText(/서버가 확인한 연결/)).toBeNull();
 });
-it("https 승인 대상에는 평문 고지가 없고, http 등록 칸에는 있다", async () => {
+it("평문 고지 상자는 https 승인 대상에도 http 등록 칸에도 없다(사용자 12/14)", async () => {
   vi.mocked(apiFetch).mockResolvedValueOnce({ target: approved });
   render(<TargetApprovalPanel requestLimit={4} url={url} disabled={false} />);
   await screen.findByText(/서버가 확인한 연결 .*TLS 공개키/);
-  expect(screen.queryByText(PLAIN_TARGET_WARNING)).toBeNull();
+  expect(screen.queryByText(/암호화하지 않는 주소/)).toBeNull();
   cleanup();
   vi.mocked(apiFetch).mockResolvedValueOnce({});
   render(<TargetApprovalPanel requestLimit={4} url="http://owned.example.test/read" disabled={false} />);
   await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(2));
   fireEvent.click(screen.getByRole("button", { name: "대상 등록하기" }));
-  expect(screen.getByText(PLAIN_TARGET_WARNING)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "대상 등록" })).toBeVisible();
+  expect(screen.queryByText(/암호화하지 않는 주소/)).toBeNull();
 });
 it.each([404, 501])("API %s는 패널을 숨긴다", async (status) => {
   vi.mocked(apiFetch).mockRejectedValue(new ApiError(status, "unsupported"));
