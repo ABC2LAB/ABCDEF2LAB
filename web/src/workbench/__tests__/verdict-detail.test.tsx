@@ -136,7 +136,7 @@ describe("VerdictDetailCard", () => {
   it("후보를 참조하는 판정을 목록과 같은 규칙으로 보인다(봉인 확인됨)", async () => {
     const raw = cases.confirmed_sealed;
     show(raw);
-    const card = await screen.findByRole("region", { name: "확정 단계 판정" });
+    const card = await screen.findByRole("region", { name: "재현 검증 결과" });
     expect(vi.mocked(apiFetch).mock.calls[0][0]).toBe(
       `/api/tasks/${raw.task_id}/finding-verdict-detail?candidate_id=${raw.selection.id}`,
     );
@@ -151,14 +151,14 @@ describe("VerdictDetailCard", () => {
 
   it("봉인 미확인이면 값은 두고 사유 라벨을 붙인다", async () => {
     show(cases.seal_not_recorded);
-    const card = await screen.findByRole("region", { name: "확정 단계 판정" });
+    const card = await screen.findByRole("region", { name: "재현 검증 결과" });
     expect(card).toHaveTextContent("document");
     expect(card).toHaveTextContent("봉인 미확인 / 봉인 확인 기록 없음 / 판정 값은 저장된 그대로");
   });
 
   it("봉인 포함 실패면 값을 숨긴다", async () => {
     show(cases.inclusion_failed);
-    const card = await screen.findByRole("region", { name: "확정 단계 판정" });
+    const card = await screen.findByRole("region", { name: "재현 검증 결과" });
     expect(card).toHaveTextContent("값 숨김");
     expect(card).toHaveTextContent("봉인 포함 실패 / 값 숨김");
     expect(card).not.toHaveTextContent("document");
@@ -168,7 +168,7 @@ describe("VerdictDetailCard", () => {
 
   it("판단 불가는 사유 · 세부 사유 · 모자란 검사를 한국어로 보인다", async () => {
     show(cases.undecidable_reasons);
-    const card = await screen.findByRole("region", { name: "확정 단계 판정" });
+    const card = await screen.findByRole("region", { name: "재현 검증 결과" });
     expect(card).toHaveTextContent("판단 불가");
     expect(card).toHaveTextContent("판정 사유 계정 신원을 확인하지 못함");
     expect(card).toHaveTextContent("세부 사유 계정 신원 확인 실패");
@@ -179,7 +179,7 @@ describe("VerdictDetailCard", () => {
 
   it("당시 정책 원본을 못 읽었으면 값은 두고 그 표시를 붙인다", async () => {
     show(cases.policy_missing);
-    const card = await screen.findByRole("region", { name: "확정 단계 판정" });
+    const card = await screen.findByRole("region", { name: "재현 검증 결과" });
     expect(card).toHaveTextContent("당시 원본 미확인");
     expect(card).toHaveTextContent("document");
   });
@@ -189,7 +189,7 @@ describe("VerdictDetailCard", () => {
     const a = render(
       <VerdictDetailCard taskId={cases.no_link.task_id} entryId={`candidate-${cases.no_link.selection.id}`} />,
     );
-    const card = await screen.findByRole("region", { name: "확정 단계 판정" });
+    const card = await screen.findByRole("region", { name: "재현 검증 결과" });
     expect(card).toHaveTextContent(NO_LINK_TEXT);
     expect(card).toHaveTextContent("이 후보에 이어진 확정 판정이 없습니다");
     // 판정 배지 · 판단불가 색 · 미실행 단정이 없다
@@ -199,7 +199,7 @@ describe("VerdictDetailCard", () => {
     serve(new ApiError(404, "verdict_detail_not_found"));
     render(<VerdictDetailCard taskId="2" entryId="candidate-5" />);
     await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(2));
-    expect(screen.queryByRole("region", { name: "확정 단계 판정" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "재현 검증 결과" })).toBeNull();
   });
 
   it("후보 줄이 아니면 부르지 않는다", () => {

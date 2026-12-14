@@ -336,7 +336,7 @@ export function ProductVerdictReport({
   if (state === "hide") return null;
   const list = poll.data;
   return (
-    <section className={s.sec} aria-label={REPORT_SECTION_TITLE}>
+    <section className={cx(s.sec, s["pv-sec"])} aria-label={REPORT_SECTION_TITLE}>
       <div className={s.sh}>
         {/* 제목 맞은편 'n건 / 정책 선언 기준'은 뺐다(사용자 12/15 시연 영상). 동결본을 못 읽었으면 줄마다 '당시 원본 미확인'이 남는다 */}
         <h2>{REPORT_SECTION_TITLE}</h2>

@@ -3,8 +3,12 @@
 // 읽히지 않게, 진위 실패 행은 값을 숨긴 채로 보인다.
 
 import "@testing-library/jest-dom/vitest";
+
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 vi.mock("@/lib/diagnosis/api", async (original) => ({
   ...(await original<typeof import("@/lib/diagnosis/api")>()),
@@ -330,6 +334,21 @@ describe("ProductVerdictReport", () => {
     expect(first).toHaveTextContent("값 숨김");
     expect(first).toHaveTextContent("봉인 포함 실패 / 값 숨김");
     expect(first).not.toHaveTextContent("document");
+  });
+
+  it("확정 딱지는 채운 모양, 칸은 위 취약점 목록과 띄운다(사용자 12/15 시연 영상)", async () => {
+    const css = readFileSync(join(__dirname, "../workbench.module.css"), "utf8");
+    const rule = (sel: string) =>
+      css.match(new RegExp(`(?:^|\\n)${sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{([^}]*)\\}`))?.[1] ?? "";
+    // 의심, 판단 불가, 정책상 허용 딱지는 그대로, 확정만 글자색과 바탕을 뒤집어 채운다
+    expect(rule(".pv-row > .vd:not(.sus):not(.und):not(.neg)")).toMatch(
+      /background: var\(--ink\);[\s\S]*color: var\(--bg\);/,
+    );
+    expect(rule(".sec.pv-sec")).toMatch(/margin-top: \d+px;/);
+    serve(cases.mixed_integrity);
+    render(<ProductVerdictReport taskId={cases.mixed_integrity.task_id} active />);
+    const sec = await screen.findByRole("region", { name: "재현 검증 결과" });
+    expect(sec.className).toMatch(/pv-sec/);
   });
 
   it("확정 사유 세 칸은 쉬운 말로, 코드는 마우스를 올렸을 때만", async () => {

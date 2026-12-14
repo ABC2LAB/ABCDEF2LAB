@@ -107,17 +107,10 @@ function Steps({ v }: { v: Verification }) {
   );
 }
 
+/** 관찰 참조: 'call-… / attempt-…' 같은 내부 ID 대신 건수, ID 는 마우스 글(사용자 12/15 시연 영상) */
 function Sources({ refs }: { refs: SourceRef[] }) {
   if (!refs.length) return <>—</>;
-  return (
-    <ul className={s["cv-src"]}>
-      {refs.map((r) => (
-        <li key={`${r.call_ref}:${r.attempt_ref}`} title={r.observation_digest}>
-          {`${r.call_ref} / ${r.attempt_ref}`}
-        </li>
-      ))}
-    </ul>
-  );
+  return <span title={refs.map((r) => `${r.call_ref} / ${r.attempt_ref}`).join("\n")}>{`관찰 ${refs.length}건`}</span>;
 }
 
 /** 완료된 결과: 모델 판정 딱지(프로그램 확정과 다름) + 판정 근거 */
@@ -131,7 +124,8 @@ function Result({ v }: { v: Verification }) {
         <span className={cx(s["cv-mv"], verdict && s[`cv-${verdict}`])}>
           {verdict ? VERDICT_TEXT[verdict] : `모르는 판정(${code ?? "—"})`}
         </span>
-        <span className={s.help}>모델 판정이에요 — 프로그램 확정(E③)과 따로 세요.</span>
+        {/* 모델 판정은 프로그램 판정(재현 검증 결과)에 더하지 않는다 — 사용자가 헷갈려 해서 쉬운 말로(12/15) */}
+        <span className={s.help}>AI 판단이라 재현 검증 결과에는 넣지 않아요.</span>
       </p>
       {f ? (
         <Kv
@@ -223,7 +217,6 @@ function AnalysisStep({ v, act, busy, ids }: { v: Verification; act: Act; busy: 
               );
             })}
           </ol>
-          <p className={s.help}>답은 업무 진술로 남고, 관찰한 결과로 세지 않아요.</p>
         </>
       ) : null}
       <div className={s.acts}>
@@ -682,14 +675,16 @@ function VerificationCard({ taskId, candidate }: { taskId: string; candidate: st
       "객체 수준(IDOR / BOLA)과 기능 수준(BFLA) 표기가 함께 있어 검증 경로를 정할 수 없어요. 이 후보는 확인되지 않은 상태로 남아요.";
   // 후보 종류를 못 읽었으면 안내 문장 없이 [후보 종류 다시 읽기] 버튼만 둔다(사용자 12/07 — 문장 빼기). 요청 버튼은 그대로 꺼 둔다
   else if (kindFailed) requestHint = "";
+  // 칸 제목은 결과가 어디로 가는지로(사용자 12/15 시연 영상: '선택 검증 / 모델' 이 안 읽힘). 프로그램 판정은 보고서 '재현 검증 결과'
+  // 칸에 쌓이고, 모델 판정은 이 칸에만 남는다. 안내는 한 줄로
   if (accessReview === true) {
-    titleText = "선택 검증 / 프로그램 확정";
+    titleText = "재현 검증";
     requestHint = functionReview
-      ? "고른 기능 하나를 관리자 / 일반 회원 / 비로그인으로 조회만 해서 비교해요. 조회 전용으로 확인한 기능만 보내요."
-      : "고른 후보만 새 실행으로 확인해요. 소유자 ID 칸을 선언한 종류면 기존 객체를 조회만 해서 비교하고, 시험 객체 생성이 필요하면 쓰기 동의한 대상에서만 보내요.";
+      ? "관리자 / 일반 회원 / 비로그인으로 조회만 해서 비교해요."
+      : "다른 계정으로 조회만 해서 비교해요. 새로 만들어야 하면 쓰기 동의한 대상에서만 보내요.";
   } else if (accessReview === false) {
-    titleText = "선택 검증 / 모델";
-    requestHint = "새 요청이 필요하면 계획을 따로 승인해야 보내요.";
+    titleText = "AI 검증";
+    requestHint = "";
   }
   const title = <h3>{titleText}</h3>;
   if (poll.error && !data)
@@ -714,9 +709,6 @@ function VerificationCard({ taskId, candidate }: { taskId: string; candidate: st
   return (
     <section className={s.isec} aria-label="선택 검증">
       {title}
-      <p className={s.help}>
-        {`저장 관찰 ${data.stored_evidence.observation_count}건 / ${reasonText(data.automatic.reason)}`}
-      </p>
       {data.access_class ? <p className={s.help}>{`접근통제 분류 / ${accessClassText(data.access_class)}`}</p> : null}
       {shownDirection ? <p className={s.help}>{`비교한 계정 방향 / ${accessDirectionText(shownDirection)}`}</p> : null}
       {latest ? (

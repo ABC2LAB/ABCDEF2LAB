@@ -3732,8 +3732,7 @@ select.inp {
   font-weight: 600;
   color: var(--ink-2);
 }
-.cv-list,
-.cv-src {
+.cv-list {
   margin: 0;
   padding-left: 18px;
   font-size: 13px;
@@ -6463,6 +6462,16 @@ button.smm:hover {
 }
 .pv-row > .vd {
   justify-content: center;
+}
+/* 재현 검증 결과의 확정은 채운 딱지로(사용자 12/15 시연 영상: 테두리만 있어 약해 보임). 의심, 판단 불가, 정책상 허용은 그대로 */
+.pv-row > .vd:not(.sus):not(.und):not(.neg) {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--bg);
+}
+/* 위 취약점 목록 상자에 제목이 붙어 보여 띄운다(사용자 12/15) */
+.sec.pv-sec {
+  margin-top: 24px;
 }
 .pv-main {
   display: flex;
