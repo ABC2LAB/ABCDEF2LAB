@@ -193,7 +193,8 @@ func (h *productExplorationHost) sessionBash() (*exploresandbox.DirectBash, erro
 		return nil, h.bashErr
 	}
 	return exploresandbox.New(exploresandbox.Config{Helper: h.bashHelper, RootDir: h.bashRoot, DirectProxy: h.proxy, CACert: h.caPEM,
-		Timeout: explorationBashTimeout, DrainTimeout: explorationBashDrain, OutputLimit: explorationBashOutput, Seed: h.bashSeed})
+		Timeout: explorationBashTimeout, DrainTimeout: explorationBashDrain, OutputLimit: explorationBashOutput, Seed: h.bashSeed,
+		PersistWorkspace: true})
 }
 
 // explorationSkillSeed는 api-recon 파일을 읽어 작업 공간 tar(작업 공간 안 api-recon/ 아래)로 만든다. 파일 하나라도

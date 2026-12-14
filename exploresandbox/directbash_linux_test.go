@@ -488,3 +488,32 @@ func TestDirectBashSeedIsFreshForEveryCommand(t *testing.T) {
 		t.Fatal("invalid seed accepted")
 	}
 }
+
+// PersistWorkspace면 정상 마감한 명령의 /work가 다음 명령에 남는다(Seed 포함). 셸 변수는 남지 않는다.
+func TestDirectBashPersistWorkspace(t *testing.T) {
+	dir := testDir(t)
+	helper := testHelper(t, dir)
+	entrance := newFakeEntrance(t)
+	seed, err := SeedFiles(map[string][]byte{"api-recon/SKILL.md": []byte("owned-seed-instructions\n")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := testConfig(t, dir, helper, entrance.listener.Addr().String())
+	cfg.Seed, cfg.PersistWorkspace = seed, true
+	bash, err := New(cfg)
+	if err != nil || !bash.PersistsWorkspace() {
+		t.Fatal("persisting configuration rejected", err)
+	}
+	first, err := bash.Run(t.Context(), "echo kept-session > /work/session_a.txt; export SHELL_ONLY=1", 0)
+	if err != nil || first.WorkspaceState != "saved" {
+		t.Fatalf("first command: err=%v state=%q out=%q", err, first.WorkspaceState, first.Output)
+	}
+	second, err := bash.Run(t.Context(), "cat /work/session_a.txt; cat /work/api-recon/SKILL.md; echo var=${SHELL_ONLY:-unset}", 0)
+	out := string(second.Output)
+	if err != nil || !strings.Contains(out, "kept-session") || !strings.Contains(out, "owned-seed-instructions") || !strings.Contains(out, "var=unset") {
+		t.Fatalf("workspace not carried over: err=%v out=%q", err, out)
+	}
+	if entries, readErr := os.ReadDir(cfg.RootDir); readErr != nil || len(entries) != 0 {
+		t.Fatalf("call directory left on disk: %v %d", readErr, len(entries))
+	}
+}

@@ -56,13 +56,13 @@ func TestExploreSwitchToolInput(t *testing.T) {
 // 등록 계정과 문맥 바꾸기가 있는 탐색만 '한 문맥 한 계정' 안내를 받는다.
 func TestExplorationPromptBrowserAccountsLine(t *testing.T) {
 	creds := []E2HTTPAccountCredential{{Label: "tester-a", Username: "user1", Password: "alpha-pass-1"}}
-	if got := explorationSystemPrompt(false, false, creds, true); !strings.Contains(got, explorationBrowserAccounts) {
+	if got := explorationSystemPrompt(false, false, false, creds, true); !strings.Contains(got, explorationBrowserAccounts) {
 		t.Fatal("문맥 바꾸기 안내 없음")
 	}
-	if got := explorationSystemPrompt(false, false, creds, false); strings.Contains(got, "switch_browser_account") {
+	if got := explorationSystemPrompt(false, false, false, creds, false); strings.Contains(got, "switch_browser_account") {
 		t.Fatal("도구 없는 탐색에 문맥 바꾸기 안내")
 	}
-	if got := explorationSystemPrompt(false, false, nil, true); strings.Contains(got, "switch_browser_account") {
+	if got := explorationSystemPrompt(false, false, false, nil, true); strings.Contains(got, "switch_browser_account") {
 		t.Fatal("계정 없는 탐색에 문맥 바꾸기 안내")
 	}
 }

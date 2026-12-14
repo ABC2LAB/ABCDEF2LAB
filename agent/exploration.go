@@ -200,12 +200,27 @@ const explorationAccountCoverage = `Cover every registered account in this run: 
 
 // explorationAPIRecon은 직접 Bash 작업 공간에 원본 api-recon skill 파일을 둔 세션에만 붙는 안내다
 // (docs/sandbox-data-decision.md §2-2). 브라우저 런타임 수집 스크립트는 넣지 않고 브라우저 도구가 대신한다.
-const explorationAPIRecon = `The original api-recon skill is in the sandbox at /work/api-recon: read SKILL.md and reference.md first, then run its Python scripts in /work/api-recon/scripts (standard library only; their requests go through the boundary like curl). Its browser runtime harvest (runtime_harvest.js, preload.js) is not included; use the browser tools for that step. /work is recreated for every command, so report what you find with report_discovery instead of keeping files.`
+const explorationAPIRecon = explorationAPIReconBase + ` /work is recreated for every command, so report what you find with report_discovery instead of keeping files.`
+
+// explorationAPIReconBase는 api-recon 안내 중 작업 공간 수명과 무관한 앞부분이다. 작업 공간을 이어 쓰는 세션은 뒤 문장만
+// 바꾼다(explorationAPIReconPersist).
+const explorationAPIReconBase = `The original api-recon skill is in the sandbox at /work/api-recon: read SKILL.md and reference.md first, then run its Python scripts in /work/api-recon/scripts (standard library only; their requests go through the boundary like curl). Its browser runtime harvest (runtime_harvest.js, preload.js) is not included; use the browser tools for that step.`
+
+// explorationAPIReconPersist는 /work를 명령 사이에 이어 쓰는 세션의 api-recon 안내다. 파일은 남지만 탐색 기록은 아니므로
+// 찾은 것은 여전히 report_discovery로 보고하게 한다.
+const explorationAPIReconPersist = explorationAPIReconBase + ` Report what you find with report_discovery: files in /work are not part of the record.`
+
+// explorationKeepFiles는 직접 Bash 작업 공간을 명령 사이에 이어 쓰는 세션(exploresandbox PersistWorkspace)의 안내다.
+// 2026-12-14 Juice Shop 4차: /work가 명령마다 지워져 모델이 Bash 호출마다 다시 로그인했다. 2026-12-15 qwen4 Juice Shop
+// 2차: api-recon 수집 결과(js/·api_static.txt)를 다음 명령에서 못 찾아 같은 번들을 여섯 번쯤 다시 받았다. 진단 Worker의
+// e2HTTPKeepSession과 같은 방식이다.
+const explorationKeepFiles = `Files in /work carry over between your Bash commands in this exploration, but shell variables do not. Keep harvested bundles, extracted endpoint lists and notes in /work and read them in later commands instead of fetching them again. After a login, save the session the target issued to a file in /work (for example session_<account label>.txt) and read it in later commands instead of logging in again; log in again only when that session stops working.`
 
 // explorationSystemPrompt는 직접 Bash가 결속된 세션에만 Bash 안내를 준다. 없는 세션은 지금처럼 셸이 없다고 말한다.
-// apiRecon은 직접 Bash 작업 공간에 api-recon 파일이 있을 때만 참이다. 등록 계정 자격이 있으면 로그인 금지 대신 브라우저
-// 로그인 안내와 자격 줄을 준다.
-func explorationSystemPrompt(shell, apiRecon bool, credentials []E2HTTPAccountCredential, switchBrowser bool) string {
+// apiRecon은 직접 Bash 작업 공간에 api-recon 파일이 있을 때만 참이다. persist는 그 작업 공간을 명령 사이에 이어 쓸 때만
+// 참이다(거짓이면 지침 바이트가 이어 쓰기 전과 같다). 등록 계정 자격이 있으면 로그인 금지 대신 브라우저 로그인 안내와
+// 자격 줄을 준다.
+func explorationSystemPrompt(shell, apiRecon, persist bool, credentials []E2HTTPAccountCredential, switchBrowser bool) string {
 	out := explorationSystemBase + "\n"
 	limits := explorationNoShellLimits
 	if shell {
@@ -228,8 +243,14 @@ func explorationSystemPrompt(shell, apiRecon bool, credentials []E2HTTPAccountCr
 	} else {
 		out += "\n" + limits
 	}
-	if shell && apiRecon {
+	switch {
+	case shell && apiRecon && persist:
+		out += "\n" + explorationAPIReconPersist
+	case shell && apiRecon:
 		out += "\n" + explorationAPIRecon
+	}
+	if shell && persist {
+		out += "\n" + explorationKeepFiles
 	}
 	return out
 }
@@ -293,7 +314,7 @@ func (w *Worker) ExecuteExploration(ctx context.Context, o ExplorationRunOptions
 		targetData["approved_paths"], targetData["start_points"] = o.ApprovedPaths, starts
 	}
 	target, _ := json.Marshal(targetData)
-	opts := agentcore.Options{Provider: w.prov, SystemPrompt: []string{explorationSystemPrompt(o.DirectBash != nil, o.DirectBash.HasSeed(), o.Credentials, o.SwitchBrowser != nil)}, Tools: tools, PermissionMode: permission.ModeBypass, DisableBackgroundTasks: true, MaxTurns: o.MaxTurns, MaxDuration: o.MaxDuration, Compaction: compactionConfig(w.compactionWindow()), NonStreaming: w.nonStreaming(), MaxTokens: w.maxTokens(), SessionID: "explore-" + o.Binding.SessionRef, Settlement: &harness.Settlement{Prompt: "Report only discovered endpoint metadata through report_discovery, then stop. Do not navigate or send more requests.", MaxTurns: 1, DisabledTools: explorationSettlementDisabled(tools)}, Hooks: newExplorationStopHooks(o.Hooks, o.MaxTurns)}
+	opts := agentcore.Options{Provider: w.prov, SystemPrompt: []string{explorationSystemPrompt(o.DirectBash != nil, o.DirectBash.HasSeed(), o.DirectBash.PersistsWorkspace(), o.Credentials, o.SwitchBrowser != nil)}, Tools: tools, PermissionMode: permission.ModeBypass, DisableBackgroundTasks: true, MaxTurns: o.MaxTurns, MaxDuration: o.MaxDuration, Compaction: compactionConfig(w.compactionWindow()), NonStreaming: w.nonStreaming(), MaxTokens: w.maxTokens(), SessionID: "explore-" + o.Binding.SessionRef, Settlement: &harness.Settlement{Prompt: "Report only discovered endpoint metadata through report_discovery, then stop. Do not navigate or send more requests.", MaxTurns: 1, DisabledTools: explorationSettlementDisabled(tools)}, Hooks: newExplorationStopHooks(o.Hooks, o.MaxTurns)}
 	record := func(b []byte) []byte {
 		out := o.Redact(b)
 		if o.RedactRecord != nil {

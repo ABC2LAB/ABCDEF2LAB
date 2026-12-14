@@ -29,6 +29,8 @@ type DirectBash struct {
 	slot   chan struct{}
 	mu     sync.Mutex
 	broken bool
+	// workspace는 다음 명령의 /work로 풀 보관본이다(PersistWorkspace, 처음은 Seed). slot을 쥔 명령만 읽고 바꾼다.
+	workspace []byte
 }
 
 func New(cfg Config) (*DirectBash, error) {
@@ -42,7 +44,7 @@ func New(cfg Config) (*DirectBash, error) {
 	cfg.DirectProxy = &proxy
 	cfg.CACert = append([]byte(nil), cfg.CACert...)
 	cfg.Seed = append([]byte(nil), cfg.Seed...)
-	return &DirectBash{cfg: cfg, slot: make(chan struct{}, 1)}, nil
+	return &DirectBash{cfg: cfg, slot: make(chan struct{}, 1), workspace: cfg.Seed}, nil
 }
 
 // CommandTimeout은 명령 하나의 실행 상한이다. 도구 입력의 시간은 이보다 짧게만 줄 수 있다.
@@ -87,8 +89,13 @@ func (b *DirectBash) Run(ctx context.Context, command string, timeout time.Durat
 		}
 		return Result{}, ErrUnavailable
 	}
+	workspaceIn := b.cfg.Seed
+	if b.cfg.PersistWorkspace {
+		workspaceIn = b.workspace
+	}
 	process, err := e2sandbox.Launch(ctx, e2sandbox.Config{Helper: b.cfg.Helper, Workspace: call.workspace, ProxySocket: call.socket,
-		CACert: call.ca, Command: command, Timeout: timeout, DrainTimeout: b.cfg.DrainTimeout, OutputLimit: b.cfg.OutputLimit, WorkspaceIn: b.cfg.Seed})
+		CACert: call.ca, Command: command, Timeout: timeout, DrainTimeout: b.cfg.DrainTimeout, OutputLimit: b.cfg.OutputLimit,
+		WorkspaceIn: workspaceIn, SaveWorkspace: b.cfg.PersistWorkspace})
 	if err != nil {
 		call.listener.Close()
 		if removeErr := call.remove(); removeErr != nil {
@@ -123,6 +130,9 @@ func (b *DirectBash) Run(ctx context.Context, command string, timeout time.Durat
 	if processResult.BashExited && processResult.Drained {
 		result.ExitCode = processResult.ExitCode
 	}
+	if b.cfg.PersistWorkspace {
+		result.WorkspaceState = b.keepWorkspace(processResult)
+	}
 	if cleanup := errors.Join(stopErr, waitErr, relayErr, closeErr, removeErr); cleanup != nil || !processResult.Drained {
 		if cleanup == nil {
 			cleanup = ErrIncomplete
@@ -134,6 +144,21 @@ func (b *DirectBash) Run(ctx context.Context, command string, timeout time.Durat
 		return result, ErrUnavailable
 	}
 	return result, nil
+}
+
+// keepWorkspace는 정상 마감한 명령의 /work 묶음을 다시 검사해 다음 명령의 보관본으로 바꾼다. 저장하지 못하면 이전 보관본을
+// 그대로 두고 그 사실만 돌려준다(진단 Worker storeWorkspace와 같은 규칙). 호출자는 slot을 쥐고 있다.
+func (b *DirectBash) keepWorkspace(r e2sandbox.Result) string {
+	switch {
+	case r.WorkspaceState == "":
+		return "not_saved"
+	case r.WorkspaceState != "saved":
+		return r.WorkspaceState
+	case e2sandbox.ValidateWorkspace(r.Workspace, e2sandbox.WorkspaceLimit(e2sandbox.Config{})) != nil:
+		return "invalid"
+	}
+	b.workspace = append([]byte(nil), r.Workspace...)
+	return "saved"
 }
 
 func (b *DirectBash) fail(stage string, err error) {
@@ -388,6 +413,9 @@ func trustedPath(path string, directory bool) bool {
 
 // HasSeed는 명령 작업 공간에 미리 둔 파일이 있는지 본다(탐색 지시문이 그 파일을 안내할지).
 func (b *DirectBash) HasSeed() bool { return b != nil && len(b.cfg.Seed) > 0 }
+
+// PersistsWorkspace는 /work를 명령 사이에 이어 쓰는지다(Config.PersistWorkspace).
+func (b *DirectBash) PersistsWorkspace() bool { return b != nil && b.cfg.PersistWorkspace }
 
 // SeedFiles는 이름(작업 공간 기준 상대 경로)→내용 파일들로 Seed용 작업 공간 tar를 만든다. 이름 순서로 넣어 같은
 // 입력은 같은 tar가 된다. 작업 공간 풀기 규칙·상한을 지키지 못하면 오류다.

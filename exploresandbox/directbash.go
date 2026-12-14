@@ -45,9 +45,14 @@ type Config struct {
 	DrainTimeout time.Duration
 	// OutputLimit은 명령 출력 캡처 상한(바이트)이다.
 	OutputLimit int
-	// Seed는 명령마다 /work에 미리 풀어 두는 작업 공간 tar다(비면 빈 작업 공간). 탐색 프로필의 api-recon 지시문·
-	// 파이썬 스크립트를 둔다(docs/sandbox-data-decision.md §2-2). 명령마다 새로 풀므로 명령이 바꿔도 다음 명령에 남지 않는다.
+	// Seed는 첫 명령의 /work에 미리 풀어 두는 작업 공간 tar다(비면 빈 작업 공간). 탐색 프로필의 api-recon 지시문·
+	// 파이썬 스크립트를 둔다(docs/sandbox-data-decision.md §2-2). PersistWorkspace가 거짓이면 명령마다 새로 풀므로 명령이
+	// 바꿔도 다음 명령에 남지 않는다.
 	Seed []byte
+	// PersistWorkspace면 정상 마감한 명령의 /work를 묶어 다음 명령에 그대로 푼다(진단 Worker 작업 공간과 같은 방식). 셸 변수는
+	// 이어지지 않는다. 보관본은 이 DirectBash(탐색 세션 하나)의 메모리에만 있고 세션이 끝나면 버린다. 2026-12-14 Juice Shop
+	// 4차: /work가 명령마다 지워져 모델이 Bash 호출마다 두 계정으로 다시 로그인했다(사용자 결정 2026-12-14: 이어 쓰기).
+	PersistWorkspace bool
 }
 
 // Result는 프로세스 근거다. Output은 신뢰하지 않는 도구 출력이라 모델·화면에 주기 전에 가려야 한다.
@@ -61,6 +66,9 @@ type Result struct {
 	// RelayConnections는 relay가 직접 입구로 이은 연결 수, RelayRefused는 peer 확인에 실패해 끊은 연결 수다.
 	RelayConnections int
 	RelayRefused     int
+	// WorkspaceState는 PersistWorkspace일 때 이 명령의 /work 보관 결과다(saved·too_large·not_saved·invalid, 아니면 빈 값).
+	// saved가 아니면 이전 보관본을 그대로 둔다.
+	WorkspaceState string
 }
 
 func validProxy(u *url.URL) bool {

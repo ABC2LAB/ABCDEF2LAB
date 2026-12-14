@@ -18,7 +18,7 @@ func TestExplorationPromptWithoutAccountsKeepsBytes(t *testing.T) {
 	}
 	for key, digest := range want {
 		for _, switchBrowser := range []bool{false, true} {
-			got := explorationSystemPrompt(key[0], key[1], nil, switchBrowser)
+			got := explorationSystemPrompt(key[0], key[1], false, nil, switchBrowser)
 			sum := sha256.Sum256([]byte(got))
 			if hex.EncodeToString(sum[:]) != digest {
 				t.Fatalf("계정 없는 회차 지침이 바뀜(shell=%v apiRecon=%v switch=%v)", key[0], key[1], switchBrowser)
@@ -46,7 +46,7 @@ func TestExplorationPromptAccountGuidance(t *testing.T) {
 		{shell: false, switchBrowser: false, apiLogin: false, coverage: false},
 	}
 	for _, tc := range cases {
-		got := explorationSystemPrompt(tc.shell, false, creds, tc.switchBrowser)
+		got := explorationSystemPrompt(tc.shell, false, false, creds, tc.switchBrowser)
 		if strings.Contains(got, explorationAPILogin) != tc.apiLogin {
 			t.Fatalf("shell=%v: 로그인 API 안내 포함=%v, 기대 %v", tc.shell, !tc.apiLogin, tc.apiLogin)
 		}

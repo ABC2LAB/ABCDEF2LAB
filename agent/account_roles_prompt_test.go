@@ -58,26 +58,26 @@ func TestE2HTTPCredentialLinesWithRoles(t *testing.T) {
 // 탐색 지침: 계정이 없으면 바이트가 그대로이고, 문맥 바꾸기가 있는 계정 회차에는 계정 순회 안내가, 역할 진술이 있으면 역할
 // 안내가 붙는다.
 func TestExplorationPromptAccountCoverageAndRoles(t *testing.T) {
-	if got := explorationSystemPrompt(false, false, nil, true); strings.Contains(got, explorationAccountCoverage) || strings.Contains(got, explorationAccountRoles) {
+	if got := explorationSystemPrompt(false, false, false, nil, true); strings.Contains(got, explorationAccountCoverage) || strings.Contains(got, explorationAccountRoles) {
 		t.Fatal("account guidance without accounts")
 	}
-	if explorationSystemPrompt(false, false, nil, true) != explorationSystemBase+"\n"+explorationNoShell+"\n"+explorationNoShellLimits {
+	if explorationSystemPrompt(false, false, false, nil, true) != explorationSystemBase+"\n"+explorationNoShell+"\n"+explorationNoShellLimits {
 		t.Fatal("prompt without accounts changed")
 	}
 	plain := []E2HTTPAccountCredential{{Label: "tester-a", Username: "user1", Password: "alpha-pass-1"}}
-	if got := explorationSystemPrompt(false, false, plain, false); strings.Contains(got, explorationAccountCoverage) {
+	if got := explorationSystemPrompt(false, false, false, plain, false); strings.Contains(got, explorationAccountCoverage) {
 		t.Fatal("coverage guidance without the switch tool")
 	}
-	got := explorationSystemPrompt(false, false, plain, true)
+	got := explorationSystemPrompt(false, false, false, plain, true)
 	if !strings.Contains(got, explorationAccountCoverage) || strings.Contains(got, explorationAccountRoles) || strings.Contains(got, "operator-stated") {
 		t.Fatalf("plain accounts prompt: %s", got)
 	}
 	roles := []E2HTTPAccountCredential{{Label: "admin-user", Role: "admin", Username: "root", Password: "r"}, {Label: "member-a", Role: "member", Username: "a", Password: "a"}}
-	got = explorationSystemPrompt(false, false, roles, true)
+	got = explorationSystemPrompt(false, false, false, roles, true)
 	if !strings.Contains(got, explorationAccountRoles) || !strings.Contains(got, "- admin-user (operator-stated role: admin): username") {
 		t.Fatalf("role prompt: %s", got)
 	}
-	got = explorationSystemPrompt(true, false, roles, true)
+	got = explorationSystemPrompt(true, false, false, roles, true)
 	if !strings.Contains(got, explorationAPILogin) || !strings.Contains(got, explorationAccountCoverage) || !strings.Contains(got, explorationAccountRoles) {
 		t.Fatalf("API 로그인·계정 순회·역할 안내 조합 누락: %s", got)
 	}

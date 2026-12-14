@@ -77,5 +77,8 @@ func exploreBashOutput(r exploresandbox.Result) string {
 	if r.OutputTruncated {
 		b.WriteString("\n[output truncated at the host limit]")
 	}
+	if r.WorkspaceState != "" && r.WorkspaceState != "saved" {
+		fmt.Fprintf(&b, "\n[files written to /work by this command were not kept (%s); /work still holds the files from the last kept command]", r.WorkspaceState)
+	}
 	return b.String()
 }
