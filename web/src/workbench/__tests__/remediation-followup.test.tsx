@@ -400,9 +400,9 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
     render(<Harness />);
     const table = await screen.findByRole("region", { name: "조치별 이행점검 결과" });
     await waitFor(() => expect(within(table).getAllByRole("button")).toHaveLength(2));
-    // 저장된 판정은 근거 칸에 담당자 · 판본 · 시각, 자동으로 정해진 확인 불가는 까닭
+    // 저장된 판정은 근거 칸에 담당자 / 시각(판본은 패널에만, 사용자 12/15), 자동으로 정해진 확인 불가는 까닭
     expect(within(table).getByRole("button", { name: /다른 계정 주문 조회/ })).toHaveTextContent(
-      /여전히 취약.*op \/ 판본 1/,
+      /여전히 취약.*op \/ \d\d\/\d\d \d\d:\d\d/,
     );
     expect(within(table).getByRole("button", { name: /관리자 화면 열람/ })).toHaveTextContent(/확인 불가.*증거 부족/);
     // 확인 불가 딱지는 OFFen '판정 불가'처럼 주황(사용자 12/15)
@@ -511,7 +511,8 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
         expected_revision: 0,
       },
     ]);
-    expect(await within(items).findByText(/운영자 \/ 판본 1/)).toBeInTheDocument();
+    expect(await within(items).findByText(/운영자 \/ \d\d\/\d\d \d\d:\d\d/)).toBeInTheDocument();
+    expect(items).not.toHaveTextContent("판본");
     const close = screen.getByRole("region", { name: "종결 현황" });
     expect(within(close).getByText("조치 확인").closest("li")).toHaveTextContent("조치 확인1");
     // 저장된 쪽은 조치 하나(조치 확인)라 100% 종결

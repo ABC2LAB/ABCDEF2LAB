@@ -123,13 +123,14 @@ function useLater(source: string, enabled: boolean): Poll<Later[]> & { rows: URL
 const shownReason = (i: FollowupItem) => !!i.reason && !(i.reason === "no_linked_review" && !i.review);
 
 /**
- * 표 '판정 근거' 칸: 저장된 판정은 담당자 / 판본 / 시각(+ 까닭), 판정 없는 조치는 까닭. 아직 판정하지 않은 조치도 '—' 대신
+ * 표 '판정 근거' 칸: 저장된 판정은 담당자 / 시각(+ 까닭), 판정 없는 조치는 까닭. 판본은 오른쪽 패널 '마지막 판정'에만 둔다
+ * (사용자 12/15, OFFen 이행점검처럼 까닭과 시각만). 아직 판정하지 않은 조치도 '—' 대신
  * '아직 판정하지 않음'을 적는다(사용자 12/15, OFFen 이행점검의 '아직 점검하지 않았습니다.'처럼)
  */
 function basisText(i: FollowupItem): string {
   const parts = [
     i.reason ? reasonText(i.reason) : null,
-    i.review ? `${i.review.reviewer} / 판본 ${i.review.revision} / ${when(i.review.reviewed_at)}` : null,
+    i.review ? `${i.review.reviewer} / ${when(i.review.reviewed_at)}` : null,
   ].filter(Boolean);
   return parts.length ? parts.join(" / ") : "—";
 }
