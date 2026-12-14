@@ -14,6 +14,7 @@ import {
   PLAIN_TARGET_WARNING,
   TARGET_APPROVAL_HOURS,
   TARGET_READONLY_STATEMENT,
+  TARGET_WRITE_STATEMENT,
   TargetApprovalPanel,
 } from "../views/live/TargetApprovalPanel";
 
@@ -93,7 +94,10 @@ it("등록 화면에 GET/HEAD · query 무해성을 서버가 검증하지 않�
   const note = document.getElementById("targetHarmlessNote") as HTMLElement;
   expect(note).toHaveTextContent(TARGET_READONLY_STATEMENT);
   // [URL 인증] 상자라 진술도 '인증 경로'(사용자 12/14)
-  expect(note).toHaveTextContent("인증 경로는 조회(GET / HEAD)해도 데이터가 바뀌지 않습니다");
+  expect(note).toHaveTextContent("인증 경로는 조회해도 데이터가 바뀌지 않습니다");
+  // 체크 줄 글엔 괄호 덧말이 없다(사용자 12/14)
+  expect(TARGET_READONLY_STATEMENT).not.toMatch(/[()]/);
+  expect(TARGET_WRITE_STATEMENT).not.toMatch(/[()]/);
   expect(note).not.toHaveTextContent("서버는 GET / HEAD / query 의 무해성을 검증하지 않음");
   expect(screen.getByText(/서버는 GET\/HEAD 의 무해성을 검증하지 않습니다/)).not.toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "읽기 승인 설명 보기" }));
@@ -140,10 +144,9 @@ it("경로 · 점검 근거 글 · 유효 시간 칸 없이, 주소의 경로를
   expect(screen.queryByLabelText("승인 유효 시간")).toBeNull();
   expect(screen.queryByLabelText("점검할 경로 (조회만)")).toBeNull();
   expect(screen.queryByLabelText("점검 근거")).toBeNull();
-  // 승인될 경로는 주소에서 읽어 보인다 — 좁히려면 주소를 그 경로까지 넣는다
-  expect(document.getElementById("targetScopeLine")).toHaveTextContent(
-    "인증 경로 owned.example.test/users/v1 아래 전체",
-  );
+  // 승인될 경로는 주소에서 읽는다 — 좁히려면 주소를 그 경로까지 넣는다. '인증 경로 … 아래 전체' 줄은 없다(사용자 12/14)
+  expect(document.getElementById("targetScopeLine")).toBeNull();
+  expect(screen.queryByText(/아래 전체$/)).toBeNull();
   fireEvent.click(attest());
   fireEvent.click(screen.getByRole("button", { name: "대상 등록" }));
   await screen.findByRole("button", { name: "TXT 레코드 확인" });

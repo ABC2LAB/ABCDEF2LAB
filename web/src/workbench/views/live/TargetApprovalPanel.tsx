@@ -40,11 +40,11 @@ export const TARGET_APPROVAL_HOURS = 4;
  * 점검 근거(서버 readonly_basis): 계약상 운영자 진술이고 서버는 길이(20자 이상)만 본다. 글 칸 대신(사용자 11/24) 운영자가 이 문장에
  * 체크해야만 진술로 보낸다 — 체크 없이 프로그램이 대신 채우지 않는다.
  */
-export const TARGET_READONLY_STATEMENT =
-  "이 대상의 점검 권한이 있고, 인증 경로는 조회(GET / HEAD)해도 데이터가 바뀌지 않습니다";
+// 체크 줄 글엔 괄호 덧말을 두지 않는다(사용자 12/14) — 메서드 이름은 (?) 메모에 있다
+export const TARGET_READONLY_STATEMENT = "이 대상의 점검 권한이 있고, 인증 경로는 조회해도 데이터가 바뀌지 않습니다";
 /** 쓰기 승인 동의 한 줄(대상 등록 때 POST · PUT · PATCH 까지 열 때). 실제 집행 설명은 (?) 메모에 둔다 */
 export const TARGET_WRITE_STATEMENT =
-  "복구 가능한 시험 환경이라 쓰기(POST / PUT / PATCH)로 데이터가 바뀌어도 됩니다 / AI 자동 승인은 건마다 묻지 않고 보냅니다";
+  "복구 가능한 시험 환경이라 쓰기로 데이터가 바뀌어도 됩니다 / AI 자동 승인은 건마다 묻지 않고 보냅니다";
 // 대상 승인 조회(resolve)가 실패했을 때 글
 const LOOKUP_FAILED = "대상 승인을 확인하지 못했습니다. 대상 목록을 다시 조회해 주세요.";
 const reasons: Record<string, string> = {
@@ -296,8 +296,6 @@ export function TargetApprovalPanel({
   }
   if (!origin) return null;
   const off = disabled || busy || uncertain;
-  // 승인 경로 줄에 쓰는 주소(포트까지)
-  const hostPort = new URL(origin).host;
   const pending = selected?.state === "pending" ? selected : null;
   // 결과 글 · 다시 조회 (승인된 줄 · 접힌 칸은 맨 아래 tail, 소유 확인 상자는 다시 조회를 버튼 줄에 같이 둔다)
   const boxShown = selected?.state !== "approved" && !(inline && !pending && !open);
@@ -420,9 +418,7 @@ export function TargetApprovalPanel({
         ) : null}
         {!pending && open ? (
           <div className={s["fsec-b"]} id="targetRegister">
-            <p className={s["v-kv"]} id="targetScopeLine">
-              <span>인증 경로</span> <code>{`${hostPort}${approvePath}`}</code> 아래 전체
-            </p>
+            {/* '인증 경로 … 아래 전체' 줄은 뺐다(사용자 12/14) — 인증 경로는 바로 위 주소 칸의 경로 그대로다 */}
             {/* 동의 체크 줄은 한 묶음으로 붙여 둔다(사용자 12/14) */}
             <div className={s["v-checks"]}>
               {/* 점검 근거: 운영자 진술 체크 한 줄 + 원래 고지 문장은 (?) 메모에(글 칸 · 경로 칸은 뺐다, 사용자 11/24) */}
@@ -438,9 +434,9 @@ export function TargetApprovalPanel({
                 <span>
                   {TARGET_READONLY_STATEMENT}{" "}
                   <HelpTip label="읽기 승인 설명 보기">
-                    위 경로 아래 전체와 모든 query 를 조회 승인합니다. 서버는 query 의 무해성을 검증하지 않으니, 조회로
-                    상태가 바뀔 수 있는 경로가 있으면 주소를 그보다 좁게 넣으세요. 승인할 때 후보 IP별 연결(https 대상은
-                    TLS 확인)을 최대 32회 합니다.
+                    주소 칸의 경로 아래 전체와 모든 query 를 조회 승인합니다. 서버는 query 의 무해성을 검증하지 않으니,
+                    조회로 상태가 바뀔 수 있는 경로가 있으면 주소를 그보다 좁게 넣으세요. 승인할 때 후보 IP별 연결(https
+                    대상은 TLS 확인)을 최대 32회 합니다.
                     <br />
                     <br />이 확인은 운영자 진술입니다 / 서버는 GET/HEAD 의 무해성을 검증하지 않습니다 / 등록 후 DNS TXT
                     소유를 확인합니다 / 승인은 {TARGET_APPROVAL_HOURS}시간 동안 유효합니다

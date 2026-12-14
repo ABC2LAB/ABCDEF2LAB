@@ -189,6 +189,11 @@ const noop = () => undefined;
 const START_CONFIRMED = { exclusions_reviewed: true, backup_confirmed: true } as const;
 const exclusionsBox = () => screen.getByRole("checkbox", { name: EXCLUSIONS_REVIEWED_STATEMENT });
 const backupBox = () => screen.getByRole("checkbox", { name: BACKUP_CONFIRMED_STATEMENT });
+
+it("시작 확인 체크 줄 글엔 괄호 덧말이 없다(사용자 12/14)", () => {
+  expect(BACKUP_CONFIRMED_STATEMENT).toBe("점검 대상이 복사본이거나, 원본이면 백업이 있습니다.");
+  for (const t of [EXCLUSIONS_REVIEWED_STATEMENT, BACKUP_CONFIRMED_STATEMENT]) expect(t).not.toMatch(/[()]/);
+});
 /** 오른쪽 요약 '약관 동의'에서 시작 확인 두 진술에 체크한다(사용자 11/24, 원래 2쪽 점검 설정). 둘 다 있어야 '승인 범위 확인'이 켜진다. 이미 체크한 칸은 그대로 둔다. */
 /** 이 설치의 외부 전송 동의 응답(GET/POST /api/product/external-transfer-consent, 사용자 결정 2026-11-26). */
 const TRANSFER_STATEMENT = "이 설치에서 외부 모델을 쓰는 점검은 대상 응답을 가리지 않고 외부 모델 제공자에게 보냅니다.";

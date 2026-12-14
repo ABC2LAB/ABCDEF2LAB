@@ -177,7 +177,8 @@ export function excludedOneLine(lines: string): string {
 /** 시작 확인 두 진술의 문장. 초안 입력(exclusions_reviewed · backup_confirmed)에 이 진술 여부가 기록된다. */
 export const EXCLUSIONS_REVIEWED_STATEMENT =
   "GET으로 상태가 바뀌는 주소를 확인해 제외 경로에 넣었거나, 그런 주소가 없음을 확인했습니다.";
-export const BACKUP_CONFIRMED_STATEMENT = "점검 대상이 복사본(시험 환경)이거나, 원본이면 백업이 있습니다.";
+// 체크 줄 글엔 괄호 덧말을 두지 않는다(사용자 12/14)
+export const BACKUP_CONFIRMED_STATEMENT = "점검 대상이 복사본이거나, 원본이면 백업이 있습니다.";
 
 /** 외부 모델 연결 방식(mode)의 화면 이름 (시안 #nProv). */
 const PROVIDER_NAME: Readonly<Record<URLDiagnosisModel["mode"], string>> = { openrouter: "OpenRouter" };
