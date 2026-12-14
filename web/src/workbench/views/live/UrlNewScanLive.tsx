@@ -39,7 +39,6 @@ import { type ConfirmationPlan, confirmationPlanOf } from "../../live/confirmati
 import { getDeclaration } from "../../live/declaration";
 import { fmtDur, shortTimeOf } from "../../live/map";
 import { useNow } from "../../live/parts";
-import type { ResetState } from "../../live/resetConfirmation";
 import { disconnectUrl, runUrlAction, setUrlConfirmed, useUrl, useUrlGates } from "../../live/urlDiagnosis";
 import { scanViewFor, URL_ENDED_STATES, urlHost, urlTargetHint } from "../../live/urlMap";
 import { useShell } from "../../shell";
@@ -50,7 +49,7 @@ import s from "../../workbench.module.css";
 import { ApprovedWriteNotice } from "./ApprovedWriteNotice";
 import { ExternalModelSettings } from "./ExternalModelSettings";
 import { QuickTestAccount } from "./QuickTestAccount";
-import { ResetConfirmationBox } from "./ResetConfirmationBox";
+import { ResetConsentLine, useResetConfirmation } from "./ResetConsentLine";
 import { StuckReleaseBox } from "./StuckReleaseBox";
 import { TargetApprovalPanel, type TargetStatus } from "./TargetApprovalPanel";
 import { reasonText, UrlHead, UrlNotices, UrlPill } from "./urlParts";
@@ -265,7 +264,11 @@ export function UrlNewScanLive() {
   const [confirmationPlan, setConfirmationPlan] = useState<ConfirmationPlan | null>(null);
   // 지금 대상 판에 유효한 선언이 있는지. 서버 리셋 게이트는 이때만 시작을 거절한다(e3RunStartRefusal)
   const [declarationActive, setDeclarationActive] = useState(false);
-  const [resetState, setResetState] = useState<ResetState | null>(null);
+  // 대상 리셋 확인(약관 동의의 한 칸, 사용자 12/15). 대상이나 그 상태가 바뀌면 다시 읽는다
+  const reset = useResetConfirmation(productTarget?.id ?? null, productTarget?.state ?? "");
+  const resetState = reset.state;
+  // 리셋 진술에 동의한 기록 줄 참조. 기록이 바뀌면 참조가 달라 체크가 풀린다
+  const [resetAgreedRef, setResetAgreedRef] = useState("");
   const [planUnknown, setPlanUnknown] = useState(false);
   // 승인된 대상만 선언을 읽는다(선언은 승인된 대상에만 저장된다). 못 읽으면 '확정 단계 없음'으로 추정하지 않는다(규칙 5)
   const approvedTargetId = productTarget?.state === "approved" ? productTarget.id : null;
@@ -297,10 +300,9 @@ export function UrlNewScanLive() {
       });
     return () => controller.abort();
   }, [approvedTargetId, entryGen]);
-  // 대상(또는 그 상태)이 바뀌면 지난 리셋 상태를 버린다. 상자는 key 로 다시 그려져 새 상태를 알린다
+  // 대상(또는 그 상태)이 바뀌면 리셋 상태는 useResetConfirmation 이 버리고 다시 읽는다
   const onProductTarget = useCallback((t: { id: string; state: string } | null) => {
     setProductTarget(t);
-    setResetState(null);
   }, []);
   const [accountPresence, setAccountPresence] = useState<{
     key: string;
@@ -423,7 +425,11 @@ export function UrlNewScanLive() {
   const consentKey = `${lookupUrl}\u0000${pv}\u0000${resetSeq}\u0000${accountRevision}`;
   // 시작 확인은 대상 · 모델 · 진단 모드 · 제외 경로를 보고 한 진술이라, 그중 하나라도 바뀌면 다시 받는다.
   const confirmKey = `${tv}\u0000${pv}\u0000${mv}\u0000${ev}\u0000${resetSeq}`;
-  if (startConfirm.key !== confirmKey) setStartConfirm({ key: confirmKey, exclusions: false, backup: false });
+  if (startConfirm.key !== confirmKey) {
+    setStartConfirm({ key: confirmKey, exclusions: false, backup: false });
+    // 리셋 진술도 같은 판에서 다시 받는다
+    setResetAgreedRef("");
+  }
   // 초안이 있으면 서버가 기록한 진술을 그대로 보인다(없는 진술을 체크된 것처럼 보이지 않는다).
   const exclusionsReviewed = shown
     ? shown.exclusions_reviewed === true
@@ -559,8 +565,17 @@ export function UrlNewScanLive() {
       );
 
   const hint = urlTargetHint(tv);
-  // 두 진술이 다 있어야 초안을 만든다. 서버는 이 칸으로 막지 않으므로(CLI · 평가 러너는 보내지 않는다) 화면이 받는다.
-  const startConfirmed = exclusionsReviewed && backupConfirmed;
+  // 리셋 칸은 서버가 실제로 시작을 거절할 때만(유효한 선언 + 지난 확정 단계 쓰기 + 리셋 확인 없음) 약관 동의에 둔다.
+  // 상태를 못 읽으면 '필요 없음'으로 추정하지 않고 같은 자리에 알린다
+  const resetShown = declarationActive && (reset.failed || !!resetState?.resetRequired);
+  const resetNeeded = declarationActive && !!resetState?.resetRequired;
+  const resetAgreed = !!resetState && resetAgreedRef === resetState.lastWritesRef;
+  // 두 진술(+ 리셋이 필요하면 리셋 진술)이 다 있어야 초안을 만든다. 서버는 두 진술로 막지 않으므로(CLI, 평가 러너는 보내지
+  // 않는다) 화면이 받는다.
+  const startConfirmed = exclusionsReviewed && backupConfirmed && (!!shown || !resetNeeded || resetAgreed);
+  let termsHelp = "두 확인은 점검 기록에 남습니다. 둘 다 체크해야 승인 범위 확인으로 넘어갑니다.";
+  if (shown) termsHelp = "이 점검을 만들 때 기록된 확인입니다.";
+  else if (resetNeeded) termsHelp = "모두 체크해야 승인 범위 확인으로 넘어갑니다.";
   // 막힌 이유: 주소 이유(why1) 다음에 모델 · 키 · 약관 동의 이유(why2). 바닥 줄 [승인 범위 확인] 옆에 함께 보인다
   const why1: string[] = [];
   const why2: string[] = [];
@@ -579,7 +594,8 @@ export function UrlNewScanLive() {
           ? "외부 전송 동의 상태를 확인하지 못했습니다"
           : "오른쪽 약관 동의에서 이 설치의 외부 전송에 한 번 동의하세요",
       );
-    if (!startConfirmed) why2.push("오른쪽 약관 동의 두 가지에 체크하세요");
+    if (!startConfirmed)
+      why2.push(resetNeeded ? "오른쪽 약관 동의 세 가지에 체크하세요" : "오른쪽 약관 동의 두 가지에 체크하세요");
     if (loginMissing && !anonChosen)
       why2.push("로그인 방식이 없습니다 — 로그인 방식을 저장하거나 '이번에는 익명으로 점검'을 고르세요");
     if (needsAccounts) why2.push("시험 계정을 저장하거나 '로그인 없이 점검'을 고르세요");
@@ -596,7 +612,13 @@ export function UrlNewScanLive() {
     !needsAccounts &&
     (!loginMissing || anonChosen);
   const send = async () => {
-    if (canSend && input) await runUrlAction("validate", input);
+    if (!canSend || !input) return;
+    // 리셋 진술은 [승인 범위 확인]을 누를 때 먼저 서버에 남긴다(사용자 12/15). 못 남기면 까닭을 약관 동의에 두고 멈춘다
+    if (resetNeeded && !(await reset.confirm())) {
+      setResetAgreedRef("");
+      return;
+    }
+    await runUrlAction("validate", input);
   };
   const start = async () => {
     if (job && (await runUrlAction("start"))) goTo(job.input.workflow_mode ? "crawl" : "live");
@@ -960,14 +982,7 @@ export function UrlNewScanLive() {
                         if (handle && !job?.preparation_started) void runUrlAction("validate");
                       }}
                     />
-                    {productTarget ? (
-                      <ResetConfirmationBox
-                        key={`${productTarget.id}:${productTarget.state}`}
-                        targetId={productTarget.id}
-                        disabled={busy}
-                        onState={setResetState}
-                      />
-                    ) : null}
+                    {/* 대상 리셋 확인 상자는 여기서 뺐다 — 오른쪽 약관 동의의 한 칸(사용자 12/15) */}
                     {/* 멈춘 작업 해제(C04): 결과 불명 작업이 설치 전체의 새 점검 시작을 막을 때만 보인다 */}
                     <StuckReleaseBox />
                     {/* '기존 점검 다시 열기'(진행 · 끝난 점검 목록 링크)는 두지 않는다(사용자 11/18) — 대시보드의 진행 중 · 보존된 끝난 점검 목록('전체 보기')으로 간다 */}
@@ -1265,7 +1280,7 @@ export function UrlNewScanLive() {
                 {/* 서버가 실제로 시작을 거절할 때만(유효한 선언 + 지난 확정 단계 쓰기 + 리셋 확인 없음,
                     reset_confirmation_missing). 처음 점검하는 대상은 쓰기 기록이 없어 리셋 확인 없이 시작한다 */}
                 {declarationActive && resetState?.resetRequired ? (
-                  <Rule warn t="대상 리셋 확인 전" sub="리셋을 확인해야 이 점검이 시작됩니다 / 대상 칸 아래에서 확인" />
+                  <Rule warn t="대상 리셋 확인 전" sub="약관 동의에서 리셋을 확인해야 이 점검이 시작됩니다" />
                 ) : null}
                 {/* 외부 CDN 사전고지 (external-llm-notice-ko.md §2): 브라우저 탐색이 대상 페이지를 그리며 외부 호스트의
                     자원을 받으면 그 호스트 로그에 흔적이 남는다. 완전 로컬 모드는 막는다(절대규칙 8). 브라우저 탐색 미착륙 = 사전 고지.
@@ -1341,12 +1356,24 @@ export function UrlNewScanLive() {
                 />
                 <span>{BACKUP_CONFIRMED_STATEMENT}</span>
               </label>
+              {/* 대상 리셋 확인(사용자 12/15 '약관 동의에 넣자'). 범위 확인 전엔 [승인 범위 확인] 때 같이 남기고, 범위 확인 뒤엔
+                  [승인 범위 확인]이 없으니 체크하면 바로 남긴다 */}
+              {resetShown ? (
+                <ResetConsentLine
+                  gate={reset}
+                  agreedRef={resetAgreedRef}
+                  disabled={busy}
+                  onAgree={(ref) => {
+                    setResetAgreedRef(ref);
+                    if (ref && shown)
+                      void reset.confirm().then((ok) => {
+                        if (!ok) setResetAgreedRef("");
+                      });
+                  }}
+                />
+              ) : null}
             </fieldset>
-            <p className={s.help}>
-              {shown
-                ? "이 점검을 만들 때 기록된 확인입니다."
-                : "두 확인은 점검 기록에 남습니다. 둘 다 체크해야 승인 범위 확인으로 넘어갑니다."}
-            </p>
+            <p className={s.help}>{termsHelp}</p>
             {transferConsentBox}
             <ApprovedWriteNotice scope={scope} />
             <UrlNotices />

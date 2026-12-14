@@ -4511,17 +4511,104 @@ describe("새 점검의 E③ 확정 단계 안내 · 대상 리셋 확인", () =
     declaration: decl,
   });
 
-  it("선언이 확정 단계를 켤 모양이면 시작 요약에 시험 객체 안내를, 리셋 확인 전이면 경고와 확인 상자를 보인다", async () => {
+  const RESET_STATEMENT = resetRequired.reset.statement;
+  const resetConfirmed = {
+    reset: {
+      ...resetRequired.reset,
+      reset_required: false,
+      confirmed_by: "operator-1",
+      confirmed_at: "2026-11-20T02:00:00Z",
+    },
+  };
+  /** 리셋 POST 는 확인됨을 돌려준다(GET 은 serve 대로 확인 필요) */
+  function serveResetPost() {
+    const base = vi.mocked(teamApi.apiFetch).getMockImplementation();
+    vi.mocked(teamApi.apiFetch).mockImplementation(async (path, init) => {
+      if (String(path).endsWith(`/${TARGET_ID}/reset-confirmation`) && init?.method === "POST")
+        return resetConfirmed as never;
+      return base?.(path, init) as never;
+    });
+  }
+  const resetPosts = () =>
+    vi
+      .mocked(teamApi.apiFetch)
+      .mock.calls.filter(([path, init]) => String(path).endsWith("/reset-confirmation") && init?.method === "POST");
+
+  // 대상 칸 밑 '대상 리셋 확인 필요' 상자를 빼고 약관 동의의 한 칸으로 옮겼다(사용자 12/15)
+  it("선언이 확정 단계를 켤 모양이면 시작 요약에 시험 객체 안내를, 리셋 확인 전이면 경고와 약관 동의 리셋 칸을 보인다", async () => {
     serve(active(declaration()), resetRequired);
+    serveResetPost();
     saveHandle();
     mount("new");
     const summary = await screen.findByRole("complementary", { name: "점검 요약" });
     expect(await within(summary).findByText("확정 단계: 대상에 시험 객체를 만듭니다")).toBeInTheDocument();
     expect(summary).toHaveTextContent("소유자 전용 종류 1개 / 계정 tester-a가 만들고 tester-b가 읽어 봄");
     expect(await within(summary).findByText("대상 리셋 확인 전")).toBeInTheDocument();
-    const box = await screen.findByRole("region", { name: "대상 리셋 확인" });
-    expect(box).toHaveTextContent("시험 객체 1개");
-    expect(within(box).getByRole("button", { name: "리셋 확인" })).toBeDisabled();
+    const terms = screen.getByRole("group", { name: "약관 동의" });
+    const box = await within(terms).findByRole("checkbox", { name: RESET_STATEMENT });
+    // 상자, 제목, 시험 객체 수, 긴 설명, [리셋 확인] 버튼은 없다
+    expect(screen.queryByRole("region", { name: "대상 리셋 확인" })).toBeNull();
+    expect(screen.queryByText("대상 리셋 확인 필요")).toBeNull();
+    expect(screen.queryByText(/시험 객체 1개/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "리셋 확인" })).toBeNull();
+    // 범위 확인 뒤엔 [승인 범위 확인]이 없으니 체크하면 바로 남긴다
+    expect(resetPosts()).toHaveLength(0);
+    await act(async () => fireEvent.click(box));
+    await waitFor(() => expect(resetPosts()).toHaveLength(1));
+    expect(JSON.parse(String(resetPosts()[0][1]?.body))).toEqual({
+      statement_confirmed: true,
+      writes_ref: resetRequired.reset.last_writes_ref,
+    });
+    await waitFor(() => expect(within(terms).queryByRole("checkbox", { name: RESET_STATEMENT })).toBeNull());
+    expect(within(summary).queryByText("대상 리셋 확인 전")).toBeNull();
+  });
+
+  it("범위 확인 전엔 리셋 칸까지 체크해야 승인 범위 확인이 켜지고, 누르면 리셋 확인을 먼저 남긴 뒤 초안을 만든다", async () => {
+    serve(active(declaration()), resetRequired);
+    serveResetPost();
+    mount("new");
+    const target = await screen.findByLabelText(/^사이트 주소$/);
+    fireEvent.change(target, { target: { value: "https://target.example/" } });
+    fireEvent.blur(target);
+    const terms = screen.getByRole("group", { name: "약관 동의" });
+    const box = await within(terms).findByRole("checkbox", { name: RESET_STATEMENT });
+    tickStartConfirm();
+    const scope = screen.getAllByRole("button", { name: "승인 범위 확인" })[0];
+    expect(scope).toBeDisabled();
+    expect(scope.parentElement).toHaveTextContent("오른쪽 약관 동의 세 가지에 체크하세요");
+    fireEvent.click(box);
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "승인 범위 확인" })[0]).toBeEnabled());
+    expect(resetPosts()).toHaveLength(0);
+    fireEvent.click(screen.getAllByRole("button", { name: "승인 범위 확인" })[0]);
+    await waitFor(() => expect(u.createURLDraft).toHaveBeenCalledTimes(1));
+    expect(resetPosts()).toHaveLength(1);
+    const resetAt = vi.mocked(teamApi.apiFetch).mock.invocationCallOrder[
+      vi.mocked(teamApi.apiFetch).mock.calls.indexOf(resetPosts()[0])
+    ];
+    expect(resetAt).toBeLessThan(u.createURLDraft.mock.invocationCallOrder[0]);
+  });
+
+  it("리셋 확인을 못 남기면 초안을 만들지 않고 까닭을 약관 동의에 둔다", async () => {
+    serve(active(declaration()), resetRequired);
+    const base = vi.mocked(teamApi.apiFetch).getMockImplementation();
+    vi.mocked(teamApi.apiFetch).mockImplementation(async (path, init) => {
+      if (String(path).endsWith(`/${TARGET_ID}/reset-confirmation`) && init?.method === "POST")
+        throw new ApiError(409, "reset_record_changed");
+      return base?.(path, init) as never;
+    });
+    mount("new");
+    const target = await screen.findByLabelText(/^사이트 주소$/);
+    fireEvent.change(target, { target: { value: "https://target.example/" } });
+    fireEvent.blur(target);
+    const terms = screen.getByRole("group", { name: "약관 동의" });
+    fireEvent.click(await within(terms).findByRole("checkbox", { name: RESET_STATEMENT }));
+    tickStartConfirm();
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "승인 범위 확인" })[0]).toBeEnabled());
+    fireEvent.click(screen.getAllByRole("button", { name: "승인 범위 확인" })[0]);
+    expect(await within(terms).findByRole("alert")).toHaveTextContent("그사이 쓰기 기록이 바뀌었습니다");
+    expect(u.createURLDraft).not.toHaveBeenCalled();
+    await waitFor(() => expect(within(terms).getByRole("checkbox", { name: RESET_STATEMENT })).not.toBeChecked());
+    expect(screen.getAllByRole("button", { name: "승인 범위 확인" })[0]).toBeDisabled();
   });
 
   it("역할이 없는 선언·쓰기 기록 없음이면 안내도 리셋 상자도 없다", async () => {
@@ -4724,12 +4811,20 @@ describe("새 점검의 E③ 확정 단계 안내 · 대상 리셋 확인", () =
     const summary = await screen.findByRole("complementary", { name: "점검 요약" });
     await waitFor(() => expect(summary).toHaveTextContent("시험 계정 로그인"));
   });
-  it("선언이 없으면 지난 쓰기가 있어도 서버가 거절하지 않으므로 경고는 없고 리셋 확인 상자만 둔다", async () => {
+  // 약관 동의 칸은 이 점검을 막는 것만 받는다(사용자 12/15) — 선언이 없으면 확정 단계가 돌지 않아 리셋 칸도 없다
+  it("선언이 없으면 지난 쓰기가 있어도 서버가 거절하지 않으므로 경고도 리셋 칸도 없다", async () => {
     serve({ state: "none", declaration: null }, resetRequired);
     saveHandle();
     mount("new");
     const summary = await screen.findByRole("complementary", { name: "점검 요약" });
-    expect(await screen.findByRole("region", { name: "대상 리셋 확인" })).toHaveTextContent("시험 객체 1개");
+    await waitFor(() =>
+      expect(
+        vi
+          .mocked(teamApi.apiFetch)
+          .mock.calls.some(([path]) => String(path).endsWith(`/${TARGET_ID}/reset-confirmation`)),
+      ).toBe(true),
+    );
+    expect(screen.queryByRole("checkbox", { name: resetRequired.reset.statement })).toBeNull();
     expect(within(summary).queryByText("대상 리셋 확인 전")).toBeNull();
     expect(within(summary).queryByText("확정 단계 여부를 확인하지 못했습니다")).toBeNull();
   });
