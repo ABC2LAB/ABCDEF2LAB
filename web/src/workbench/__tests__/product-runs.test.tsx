@@ -930,7 +930,7 @@ describe("브라우저를 다시 띄운 뒤 진행 중 점검 찾기(사용자 2
     await waitFor(() => expect(within(doneList).getAllByRole("button")).toHaveLength(6));
     const all = within(doneList).getByRole("button", { name: /전체 보기/ });
     expect(within(doneList).getAllByRole("button").at(-1)).toBe(all);
-    // 묶음 머리('점검 완료 6')와 같은 글꼴, 화살표 · 수는 없다(사용자 11/27)
+    // 묶음 머리('점검 완료 6')와 같은 글꼴, 화살표와 수는 없다(사용자 11/27)
     const head = screen.getByRole("button", { name: /^점검 완료/ });
     expect(all.className).toBe(cx(s.rh, s["rh-more"]));
     expect(all.querySelector("svg")).toBeNull();
