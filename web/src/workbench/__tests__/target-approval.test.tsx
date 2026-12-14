@@ -178,7 +178,9 @@ it.each([
   render(<TargetApprovalPanel requestLimit={4} url={url} disabled={false} onChanged={changed} />);
   const allow = await screen.findByRole("button", { name: "TXT 레코드 확인" });
   fireEvent.click(allow);
-  await screen.findByText(/변경 결과를 확인하지 못했습니다/);
+  // 결과 불명이면 [대상 승인 다시 조회]만 켜진다. '변경 결과를 확인하지 못했습니다' 문장은 없다(사용자 12/14)
+  await waitFor(() => expect(screen.getByRole("button", { name: "대상 승인 다시 조회" })).toBeEnabled());
+  expect(screen.queryByText(/변경 결과를 확인하지 못했습니다/)).toBeNull();
   expect(changed).not.toHaveBeenCalled();
   expect(allow).toBeDisabled();
   fireEvent.click(allow);
@@ -211,7 +213,8 @@ it("다른 origin의 승인 응답은 적용하지 않는다", async () => {
     .mockResolvedValueOnce({ target: { ...approved, origin: "https://other.example.test" } });
   render(<TargetApprovalPanel requestLimit={4} url={url} disabled={false} onChanged={changed} />);
   fireEvent.click(await screen.findByRole("button", { name: "TXT 레코드 확인" }));
-  await screen.findByText(/변경 결과를 확인하지 못했습니다/);
+  await waitFor(() => expect(screen.getByRole("button", { name: "대상 승인 다시 조회" })).toBeEnabled());
+  expect(screen.queryByText(/변경 결과를 확인하지 못했습니다/)).toBeNull();
   expect(changed).not.toHaveBeenCalled();
   expect(screen.queryByText(/승인된 대상:/)).toBeNull();
 });

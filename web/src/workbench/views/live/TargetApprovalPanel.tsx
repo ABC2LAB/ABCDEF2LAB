@@ -284,9 +284,9 @@ export function TargetApprovalPanel({
       const code = e instanceof Error ? e.message : "";
       const known = Object.hasOwn(reasons, code);
       setUncertain(!known);
-      setMessage(
-        known ? reasons[code] : "변경 결과를 확인하지 못했습니다. 자동 재전송하지 말고 대상 목록을 다시 조회하세요.",
-      );
+      // 결과 불명이면 글은 두지 않는다('변경 결과를 확인하지 못했습니다 …' 문장은 뺐다, 사용자 12/14).
+      // 버튼이 꺼지고 [대상 승인 다시 조회]만 남아 다시 보내지 않는 건 그대로다
+      setMessage(known ? reasons[code] : "");
     } finally {
       if (version === generation.current) {
         mutationLock.current = false;
