@@ -192,6 +192,7 @@ function DashRingRow({
   /** 점검할 경로 선택 대기 중인가 */
   selecting: boolean;
 }) {
+  const { goTo } = useShell();
   const by = (o: string) => found.filter((e) => diagnosticOutcome(e) === o).length;
   const total = found.length;
   // ① 위험도: 이 점검의 발견 전부(확정 · 검토 필요 · 판단 불가)를 위험도별로 센다(사용자 12/07 — 확정만 세면 검토 필요 후보가
@@ -292,8 +293,20 @@ function DashRingRow({
             : []
         }
       />
+      {/* 탐색 결과 · 커버리지 · 전송 통제 흐름 화면은 들어가는 버튼이 없어 주소(#explore 등)로만 열렸다(사용자 12/14, 발견 기록
+          F19). 이어 보는 점검의 화면이라 그 점검을 고른 이 카드에서 연다 */}
       <RingCard
         title="탐색"
+        acts={
+          <>
+            <button className={cx(s.btn, s.sm)} type="button" onClick={() => goTo("explore")}>
+              탐색 결과
+            </button>
+            <button className={cx(s.btn, s.sm)} type="button" onClick={() => goTo("coverage")}>
+              커버리지
+            </button>
+          </>
+        }
         ring={
           <Ring
             segs={
@@ -317,6 +330,11 @@ function DashRingRow({
       <RingCard
         title="전송 통제"
         warn={waiting.length > 0}
+        acts={
+          <button className={cx(s.btn, s.sm)} type="button" onClick={() => goTo("e2flow")}>
+            흐름 보기
+          </button>
+        }
         ring={
           <Ring
             segs={e2Segs}

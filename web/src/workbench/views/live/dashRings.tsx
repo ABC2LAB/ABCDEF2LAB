@@ -130,6 +130,7 @@ export function RingCard({
   legend,
   note,
   warn = false,
+  acts,
 }: {
   title: string;
   ring: ReactNode;
@@ -146,10 +147,16 @@ export function RingCard({
   note?: ReactNode;
   /** 사람이 할 일이 있으면 카드 테두리를 노랗게 */
   warn?: boolean;
+  /** 제목 줄 오른쪽 버튼(그 원의 자세한 화면으로 가기 — 사용자 12/14 '버튼 없는 화면 다 버튼') */
+  acts?: ReactNode;
 }) {
   return (
     <section className={cx(s.dring, warn && s.warn)} aria-label={title}>
-      <h3>{title}</h3>
+      {/* 제목 줄은 버튼이 없어도 버튼 높이로 둔다 — 버튼 있는 카드만 원이 내려가 줄이 어긋나지 않게 */}
+      <div className={s["dring-h"]}>
+        <h3>{title}</h3>
+        {acts !== undefined ? <div className={s["dring-a"]}>{acts}</div> : null}
+      </div>
       <div className={s["dring-b"]}>
         {ring}
         {/* 딱지 범례(위험도)는 수를 딱지 바로 옆에 붙이고 그 묶음을 카드 오른쪽 끝에 둔다 — 딱지는 원 옆 · 수는 오른쪽 끝이면

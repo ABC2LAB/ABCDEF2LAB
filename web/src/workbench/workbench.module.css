@@ -1413,6 +1413,16 @@ a.ph:hover {
   gap: 10px;
   flex-wrap: wrap;
 }
+/* 소제목 줄 오른쪽 버튼 묶음 (새 점검 안전 장치 [정책 선언] [정책 전체 보기]) */
+.sh-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+/* 새 점검 로그인 칸 밑 [계정 관리] — 계정 줄과 같은 왼쪽 끝 */
+.acct-open {
+  margin-top: 10px;
+}
 .sh h2 {
   font-size: 14.5px;
 }
@@ -3986,6 +3996,17 @@ select.inp {
   gap: 2px 12px;
   padding: 6px 12px;
   align-items: baseline;
+}
+/* 같은 줄 목록을 칸만 바꿔 쓴다(사용자 12/14 — 탐색 결과 · 커버리지도 한 줄 목록 + 오른쪽 상세)
+   탐색 결과: 메서드 · 경로 · 범위 · 상태 · 출처 · 근거 */
+.lh.ex-cols,
+.lr.ex-cols {
+  grid-template-columns: 56px minmax(180px, 2fr) 64px minmax(96px, 1fr) minmax(96px, 1fr) minmax(72px, 0.7fr);
+}
+/* 커버리지: 메서드 · 경로 · 출처 · 관찰(방문 · 선택 · 관찰 오류) · 응답 · 커버리지 */
+.lh.cov-cols,
+.lr.cov-cols {
+  grid-template-columns: 56px minmax(180px, 2fr) minmax(96px, 1fr) minmax(120px, 1.2fr) 56px minmax(96px, 0.9fr);
 }
 .lh {
   position: sticky;
@@ -8018,6 +8039,21 @@ select.dash-pick {
   font-size: 13px;
   font-weight: 600;
   color: var(--ink-2);
+}
+/* 제목 줄: 제목 왼쪽 · 자세한 화면 버튼 오른쪽. 높이는 작은 버튼(.btn.sm 28px)에 맞춰 버튼 없는 카드도 같게 */
+.dring-h {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  min-height: 28px;
+}
+.dring-a {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
 }
 .dring-b {
   display: flex;
