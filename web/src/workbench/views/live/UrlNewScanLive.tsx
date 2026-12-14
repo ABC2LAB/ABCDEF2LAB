@@ -1086,22 +1086,22 @@ export function UrlNewScanLive() {
                         revision={entryGen}
                         onAdded={() => setAccountsGen((n) => n + 1)}
                         compact
+                        action={
+                          // 시험 계정 화면(로그인 방식 등록 / 자격 지우기 / 다른 계정)은 로그인 방식 없음 경고에서만 열렸다(사용자 12/14
+                          // '버튼 없는 화면 다 버튼'). 승인된 대상이면 그 대상을 미리 고른 채 연다. [저장] 옆 같은 줄, 같은 높이(사용자 12/14)
+                          <button
+                            className={s.btn}
+                            type="button"
+                            onClick={() => {
+                              if (approvedTargetId) focusTargetOn(approvedTargetId);
+                              goTo("classify");
+                            }}
+                          >
+                            계정 관리
+                            <Icon name="arrow" />
+                          </button>
+                        }
                       />
-                      {/* 시험 계정 화면(로그인 방식 등록 · 자격 지우기 · 다른 계정)은 로그인 방식 없음 경고에서만 열렸다(사용자 12/14
-                          '버튼 없는 화면 다 버튼'). 승인된 대상이면 그 대상을 미리 고른 채 연다 */}
-                      <div className={s["acct-open"]}>
-                        <button
-                          className={cx(s.btn, s.sm)}
-                          type="button"
-                          onClick={() => {
-                            if (approvedTargetId) focusTargetOn(approvedTargetId);
-                            goTo("classify");
-                          }}
-                        >
-                          계정 관리
-                          <Icon name="arrow" />
-                        </button>
-                      </div>
                     </div>
                   </div>
                 </div>

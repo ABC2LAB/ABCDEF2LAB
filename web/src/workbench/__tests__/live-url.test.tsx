@@ -700,6 +700,10 @@ describe("서버 방식 확인 (catalog)", () => {
     });
     const { goTo } = mount("new");
     const field = await screen.findByLabelText(/^사이트 주소$/);
+    // [계정 관리]는 [저장] 바로 옆 같은 줄에 있다(사용자 12/14 '칸 맞춰')
+    expect(screen.getByRole("button", { name: "계정 관리" }).parentElement).toBe(
+      screen.getByRole("button", { name: "저장" }).parentElement,
+    );
     // 주소 전(대상 모름): 화면만 연다 — 고른 대상은 그대로
     const before = useWb.getState().focusTarget;
     fireEvent.click(screen.getByRole("button", { name: "계정 관리" }));

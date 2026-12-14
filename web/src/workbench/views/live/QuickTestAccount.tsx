@@ -16,7 +16,7 @@
 // ※ 줄 모양 두 가지: 시험 계정 화면은 테두리 상자 · 제목 · 상태 딱지(기본), 새 점검 로그인 칸은 compact — 새 점검 시안의 계정 줄
 //   (이름 · 역할 | 아이디 | 비밀번호) 모양 그대로 둔다(사용자 12/07, 기존 디자인 유지). 저장 · 비밀번호 처리 · 역할 진술은 같다.
 
-import { type RefObject, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
 
 import { cx } from "../../lib/cx";
 import {
@@ -111,6 +111,7 @@ export function QuickTestAccount({
   revision = 0,
   onAdded,
   compact = false,
+  action,
 }: {
   /** 승인된 대상. 없으면(승인 전) 칸은 보이고 저장만 막는다(사용자 11/24: 새 점검에서 늘 보이게) */
   target: ProductTargetRef | null;
@@ -122,6 +123,8 @@ export function QuickTestAccount({
   onAdded?: () => void;
   /** 새 점검 로그인 칸 모양(시안 계정 줄 — 상자 · 제목 없이 한 줄씩, 자격 지우기 · 로그인 방법 딱지는 시험 계정 화면에만) */
   compact?: boolean;
+  /** [저장] 바로 옆에 같은 줄로 둘 버튼(새 점검의 [계정 관리], 사용자 12/14 '칸 맞춰') */
+  action?: ReactNode;
 }) {
   const uid = useId();
   const targetId = target?.id ?? null;
@@ -369,6 +372,7 @@ export function QuickTestAccount({
       <button className={cx(s.btn, s.pri)} type="button" disabled={busy || !targetId || !rows} onClick={save}>
         {busy ? "저장하는 중…" : "저장"}
       </button>
+      {action}
       {error ? (
         <p className={s.err} role="alert">
           {error}
