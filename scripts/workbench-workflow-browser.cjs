@@ -108,7 +108,7 @@ async function eventually(read,predicate,code,ms=60000,intervalMs=150){const end
   await wait(`!!document.querySelector(${JSON.stringify(modeOption)})&&!document.querySelector(${JSON.stringify(modeOption)}).disabled`,'workflow_mode_unavailable');
   await evaluate(`document.querySelector(${JSON.stringify(modeOption)}).click()`);await fill('#nExcl','/excluded');
   // 12/15: 권한 확인 줄(#targetAttest)은 약관 동의에 늘 있어 대상 상태로 보지 않는다. 등록 안 된 대상은 주소 밑 줄로 알고,
-  // 주소 칸 오른쪽 [URL 인증]을 누르면 바로 등록한다(전엔 [대상 등록])
+  // '대상' 제목 줄 오른쪽 [URL 인증]을 누르면 바로 등록한다(전엔 [대상 등록])
   const newText="(document.querySelector('section[data-view=new]')?.innerText??'')";
   const unregistered=`${newText}.includes('아직 인증되지 않은 대상입니다')`;
   const targetReady=`!!document.querySelector('#targetReadonlyPaths')||!!document.querySelector('#targetChallengeName')||${newText}.includes('인증됨')||${unregistered}`;
