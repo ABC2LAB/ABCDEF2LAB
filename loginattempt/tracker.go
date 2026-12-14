@@ -80,6 +80,10 @@ const (
 	// RefusalEndpointRejections는 같은 계정(등록 비밀번호)·같은 아이디(등록 안 된 아이디)의 로그인 요청이 404·405를
 	// MaxEndpointRejections번 받아 막은 로그인이다(§5). 연속 실패 상한과 따로 센다.
 	RefusalEndpointRejections = "login_endpoint_rejections_exhausted"
+	// RefusalLoggedIn은 쓰기 승인 없는 탐색에서 이미 로그인한 계정의 로그인을 막은 사유다. 요청이 그 계정의 확인된 세션을
+	// 실었거나, 직접 입구(Bash) 로그인인데 그 계정이 로그인됨이다. 전에는 메서드 검사가 method_not_approved로 막아 모델이
+	// 왜 막혔는지 몰랐다(12/14 qwen4 Juice Shop 2차).
+	RefusalLoggedIn = "account_already_logged_in"
 )
 
 // 화면 계정 상태(§4 account_auth). not_attempted·unconfirmed는 모델 로그인에서 새로 생긴 값이다.
@@ -433,17 +437,27 @@ func (t *Tracker) Prepare(req Request, writeAllowed bool) Plan {
 	}
 	plan := Plan{Login: true, attempt: a}
 	if t.cfg.Exception && !writeAllowed && cand.Pair {
-		switch st := t.stateLocked(cand.AccountLabel); st {
-		case StateVerifying:
+		st := t.stateLocked(cand.AccountLabel)
+		switch {
+		case st == StateVerifying:
 			t.refuseLocked(a, RefusalPending)
 			return Plan{Login: true, Refusal: RefusalPending, account: cand.AccountLabel, failures: t.failures[cand.Identifier]}
-		case StateLoggedOut:
-			// 그 계정의 확인된 세션 값을 실은 요청은 로그인됨으로 보고 예외를 주지 않는다. 브라우저 문맥을 바꿔 상태가 '로그인
-			// 안 됨'이 돼도 직접 요청(curl)은 그 세션을 들고 있을 수 있다(사용자 결정 2026-11-26). 상태는 바꾸지 않는다(세션
-			// 없는 새 브라우저 문맥의 로그인은 예외를 받는다).
-			if t.carriesConfirmedLocked(req.Header, cand.AccountLabel) {
-				break
-			}
+		case t.carriesConfirmedLocked(req.Header, cand.AccountLabel):
+			// 그 계정의 확인된 세션 값을 실은 요청은 이미 로그인한 것이라 예외를 주지 않는다. 브라우저 문맥을 바꿔 상태가 '로그인
+			// 안 됨'이 돼도 직접 요청(curl)은 그 세션을 들고 있을 수 있다(사용자 결정 2026-11-26). 상태는 바꾸지 않는다.
+			t.refuseLocked(a, RefusalLoggedIn)
+			return Plan{Login: true, Refusal: RefusalLoggedIn, account: cand.AccountLabel, failures: t.failures[cand.Identifier]}
+		case st == StateLoggedIn && (req.Context == "" || t.carriedLabelsLocked(newRawSent(req.Header))[cand.AccountLabel]):
+			// 직접 입구(Bash)는 세션을 어디(파일·변수)에 들고 있는지 경계가 모르므로 로그인됨을 그대로 믿는다. 브라우저 문맥
+			// 요청이 그 계정의 미확인 세션(정확한 쿠키·토큰 값)을 실었으면 그 문맥이 세션을 들고 있다.
+			t.refuseLocked(a, RefusalLoggedIn)
+			return Plan{Login: true, Refusal: RefusalLoggedIn, account: cand.AccountLabel, failures: t.failures[cand.Identifier]}
+		default:
+			// 로그인 안 됨이거나, 로그인됨이어도 브라우저 문맥 요청이 그 계정 세션을 싣지 않았다. 브라우저 문맥은 쿠키
+			// 저장소가 하나라 그 문맥에는 세션이 없다(로그인 응답이 화면에 닿기 전에 페이지를 옮겼거나 Bash로 로그인함). 그
+			// 문맥에서는 로그인 안 됨으로 보고 예외를 준다(사용자 결정 2026-12-15, 12/14 qwen4 Juice Shop 2차: B 로그인은
+			// 성공했는데 브라우저엔 세션이 없어 탐색 끝까지 다시 로그인하지 못함). switch_browser_account로 문맥을 새로 열면
+			// 어차피 로그인 안 됨이 되므로 예외가 닿는 범위는 넓어지지 않는다. 연속 실패 상한은 위에서 그대로 받는다.
 			a.exception, a.priorState = true, st
 			a.row.WriteException = true
 			t.state[cand.AccountLabel] = StateVerifying

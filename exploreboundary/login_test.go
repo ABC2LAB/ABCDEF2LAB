@@ -95,8 +95,26 @@ func TestReadOnlyExplorationLoginException(t *testing.T) {
 	if s.login.ExceptionState("tester-a") != loginattempt.StateLoggedIn {
 		t.Fatal("실패가 분명하지 않은데 예외를 안 끔")
 	}
-	if d, _ := s.Admit(t.Context(), loginPost("user1", "alpha-pass-1")); d.Forward || d.Reason != ReasonMethodNotApproved {
-		t.Fatalf("로그인됨인데 예외로 보냄: %+v", d)
+	// 그 계정 세션(미확인 쿠키)을 실은 브라우저 로그인은 이미 로그인한 것이라 보내지 않고 사유를 따로 준다.
+	holding := loginPost("user1", "alpha-pass-1")
+	holding.Header = http.Header{"Cookie": {"sid=user-session-77"}}
+	if d, _ := s.Admit(t.Context(), holding); d.Forward || d.Reason != ReasonAccountLoggedIn {
+		t.Fatalf("세션을 든 브라우저 문맥의 로그인: %+v", d)
+	}
+	if r, rec := lastRow(t, s), lastRecord(t, s); r.Refusal != loginattempt.RefusalLoggedIn || r.WriteException || rec.Reason != ReasonAccountLoggedIn {
+		t.Fatalf("이미 로그인 거절 행: %+v / 경계 기록 %+v", r, rec)
+	}
+	// 세션을 싣지 않은 브라우저 로그인은 그 문맥에 세션이 없다는 뜻이라 다시 예외로 보낸다(사용자 결정 2026-12-15).
+	d, ticket = s.Admit(t.Context(), loginPost("user1", "alpha-pass-1"))
+	if !d.Forward {
+		t.Fatalf("세션 없는 브라우저 문맥의 재로그인을 막음: %+v", d)
+	}
+	if st := s.login.ExceptionState("tester-a"); st != loginattempt.StateVerifying {
+		t.Fatalf("재로그인 예외 상태: %s", st)
+	}
+	ticket.Done(Result{Status: 302, ResponseReceived: true, ResponseHeader: http.Header{"Location": {"/app/home"}, "Set-Cookie": {"sid=user-session-78; Path=/"}}})
+	if r := lastRow(t, s); s.login.ExceptionState("tester-a") != loginattempt.StateLoggedIn || !r.WriteException || r.Transport != loginattempt.TransportSent {
+		t.Fatalf("재로그인 뒤 상태·행: %+v", r)
 	}
 	other := approved("POST", "/app/items")
 	other.ContentType, other.Body = "application/json", []byte(`{"name":"x"}`)
@@ -292,7 +310,7 @@ func TestDirectIngressLoginFollowsSameRules(t *testing.T) {
 		t.Fatal(d)
 	}
 	ticket.Done(Result{Status: 302, ResponseReceived: true, ResponseHeader: http.Header{"Location": {"/app/home"}, "Set-Cookie": {"sid=user-session-77; Path=/"}}})
-	if d, _ := s2.Admit(t.Context(), direct("user1", "alpha-pass-1")); d.Forward || d.Reason != ReasonMethodNotApproved {
+	if d, _ := s2.Admit(t.Context(), direct("user1", "alpha-pass-1")); d.Forward || d.Reason != ReasonAccountLoggedIn {
 		t.Fatalf("로그인됨인 계정의 직접 로그인을 예외로 보냄: %+v", d)
 	}
 	home := approved("GET", "/app/home")
@@ -306,7 +324,7 @@ func TestDirectIngressLoginFollowsSameRules(t *testing.T) {
 	s2.ResetBrowserContext()
 	carrying := direct("user1", "alpha-pass-1")
 	carrying.Header = http.Header{"Cookie": {"sid=user-session-77"}}
-	if d, _ := s2.Admit(t.Context(), carrying); d.Forward || d.Reason != ReasonMethodNotApproved {
+	if d, _ := s2.Admit(t.Context(), carrying); d.Forward || d.Reason != ReasonAccountLoggedIn {
 		t.Fatalf("확인된 세션을 실은 직접 로그인에 예외를 줌: %+v", d)
 	}
 	if d, _ := s2.Admit(t.Context(), direct("user1", "alpha-pass-1")); !d.Forward {

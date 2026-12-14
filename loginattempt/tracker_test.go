@@ -301,8 +301,8 @@ func TestExplorationWriteExceptionStates(t *testing.T) {
 	if tr.ExceptionState("tester-b") != StateLoggedIn {
 		t.Fatal("대조 전 unconfirmed인데 예외를 안 끔")
 	}
-	if q := tr.Prepare(formLogin("user2", "bravo-pass-2"), false); q.Exception || q.Refusal != "" || !q.Login {
-		t.Fatalf("로그인됨인데 예외로 보냄: %+v", q)
+	if q := tr.Prepare(formLogin("user2", "bravo-pass-2"), false); q.Exception || q.Refusal != RefusalLoggedIn || !q.Login {
+		t.Fatalf("로그인됨인 계정의 직접 로그인: %+v", q)
 	}
 	if q := tr.Prepare(formLogin("user2", "wrong-pass"), false); q.Exception {
 		t.Fatal("등록 쌍이 아닌 POST를 예외로 보냄")
@@ -616,7 +616,7 @@ func TestExceptionNotForRequestsCarryingConfirmedSession(t *testing.T) {
 		t.Fatal("문맥 바꾼 뒤 상태")
 	}
 	carrying := formLogin("user2", "bravo-pass-2", "Cookie", "sid=user-session-b1")
-	if q := tr.Prepare(carrying, false); !q.Login || q.Exception || q.Refusal != "" {
+	if q := tr.Prepare(carrying, false); !q.Login || q.Exception || q.Refusal != RefusalLoggedIn {
 		t.Fatalf("확인된 세션을 실은 요청에 예외를 줌: %+v", q)
 	}
 	if tr.ExceptionState("tester-b") != StateLoggedOut {
@@ -628,6 +628,71 @@ func TestExceptionNotForRequestsCarryingConfirmedSession(t *testing.T) {
 	}
 	if q := tr.Prepare(inBrowser(formLogin("user2", "bravo-pass-2")), false); !q.Exception {
 		t.Fatal("세션 없는 새 문맥 로그인에 예외를 안 줌")
+	}
+}
+
+// 로그인됨인 계정도 브라우저 문맥 요청이 그 계정 세션을 싣지 않았으면 그 문맥엔 세션이 없으므로 다시 예외로 보낸다(사용자
+// 결정 2026-12-15, 12/14 qwen4 Juice Shop 2차: 성공한 로그인 응답이 화면에 닿지 않아 B가 탐색 끝까지 다시 로그인하지
+// 못함). 세션을 실은 브라우저 요청과 직접 입구 요청은 이미 로그인한 것으로 막고, 연속 실패 상한은 그대로다.
+func TestBrowserReloginWithoutSession(t *testing.T) {
+	tr, rec := newTracker(t, true)
+	tr.Observe(get("/home"), redirect("/login"))
+	inBrowser := func(r Request) Request { r.Context = "browser"; return r }
+	fail := func(ref string) {
+		t.Helper()
+		login := inBrowser(formLogin("user2", "bravo-pass-2"))
+		p := tr.Prepare(login, false)
+		if !p.Exception {
+			t.Fatalf("세션 없는 브라우저 로그인 %s에 예외를 안 줌: %+v", ref, p)
+		}
+		tr.Complete(p, ref, login, html(200, loginPage))
+	}
+	fail("1")
+	fail("2")
+	// 실패 둘 뒤 미확인 로그인: 로그인됨이 되지만 연속 실패 수는 그대로다.
+	login := inBrowser(formLogin("user2", "bravo-pass-2"))
+	p := tr.Prepare(login, false)
+	tr.Complete(p, "3", login, redirect("/home", "Set-Cookie", "sid=user-session-b1"))
+	if tr.ExceptionState("tester-b") != StateLoggedIn {
+		t.Fatal("미확인 로그인 뒤 상태")
+	}
+	if q := tr.Prepare(inBrowser(formLogin("user2", "bravo-pass-2", "Cookie", "sid=user-session-b1")), false); q.Exception || q.Refusal != RefusalLoggedIn {
+		t.Fatalf("미확인 세션을 든 브라우저 문맥의 재로그인: %+v", q)
+	}
+	if q := tr.Prepare(formLogin("user2", "bravo-pass-2"), false); q.Exception || q.Refusal != RefusalLoggedIn {
+		t.Fatalf("로그인됨인 계정의 직접 입구 재로그인: %+v", q)
+	}
+	if r := rec.last("exploration-5"); r.Refusal != RefusalLoggedIn || r.Transport != TransportNotSent || r.WriteException {
+		t.Fatalf("이미 로그인 거절 행: %+v", r)
+	}
+	// 세션 없는 브라우저 재로그인은 예외다. 다른 경계 규칙으로 못 보내면 로그인됨으로 되돌린다.
+	q := tr.Prepare(inBrowser(formLogin("user2", "bravo-pass-2")), false)
+	if !q.Exception || tr.ExceptionState("tester-b") != StateVerifying {
+		t.Fatalf("세션 없는 브라우저 재로그인: %+v", q)
+	}
+	tr.NotSent(q, "seq-9", "cap_exhausted")
+	if tr.ExceptionState("tester-b") != StateLoggedIn {
+		t.Fatal("못 보낸 재로그인 뒤 상태를 되돌리지 않음")
+	}
+	// 재로그인도 실패하면 연속 실패 상한(3)에 닿아 더 보내지 않는다.
+	fail("7")
+	if q := tr.Prepare(inBrowser(formLogin("user2", "bravo-pass-2")), false); q.Exception || q.Refusal != RefusalExhausted {
+		t.Fatalf("재로그인이 연속 실패 상한을 피함: %+v", q)
+	}
+	// 확인된(succeeded) 세션: 다른 계정으로 같은 규칙을 본다. B가 잡은 브라우저 문맥은 먼저 닫는다(switch_browser_account).
+	tr.ResetContext("browser")
+	a := inBrowser(formLogin("user1@owned.test", "alpha-pass-1"))
+	p = tr.Prepare(a, false)
+	tr.Complete(p, "9", a, redirect("/home", "Set-Cookie", "sid=user-session-a1"))
+	tr.Observe(get("/home", "Cookie", "sid=user-session-a1"), html(200, "<p>home</p>"))
+	if tr.AccountAuth()["tester-a"] != AuthAuthenticated {
+		t.Fatal("대조 성공 안 함")
+	}
+	if q := tr.Prepare(inBrowser(formLogin("user1@owned.test", "alpha-pass-1", "Cookie", "sid=user-session-a1")), false); q.Exception || q.Refusal != RefusalLoggedIn {
+		t.Fatalf("확인된 세션을 든 브라우저 문맥의 재로그인: %+v", q)
+	}
+	if q := tr.Prepare(inBrowser(formLogin("user1@owned.test", "alpha-pass-1")), false); !q.Exception {
+		t.Fatalf("확인된 세션이 없는 브라우저 문맥의 재로그인: %+v", q)
 	}
 }
 

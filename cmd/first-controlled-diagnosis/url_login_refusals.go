@@ -23,6 +23,8 @@ var workbenchLoginRefusals = map[string]bool{
 	loginattempt.RefusalContextInUse:         true,
 	loginattempt.RefusalPasswordUnregistered: true,
 	loginattempt.RefusalEndpointRejections:   true,
+	// 탐색 단계(쓰기 예외)에서만 나온다. 진단 단계 판정기는 예외를 켜지 않아 이 사유를 내지 않지만 판정기 목록과 맞춰 둔다.
+	loginattempt.RefusalLoggedIn: true,
 }
 
 // loginRefusals는 이 회차 진단 단계 로그인 시도 기록에서 판정기가 막은 행을 E② 시도 참조(call_ref/attempt_id)별로 모은다.

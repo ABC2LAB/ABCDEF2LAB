@@ -66,6 +66,9 @@ const (
 	ReasonLoginEndpointRejections = "login_endpoint_rejections_exhausted"
 	// 같은 브라우저 문맥에 다른 등록 계정이 로그인해 있음(계정을 바꾸려면 새 문맥, 팀 합의 2026-11-26 (나)).
 	ReasonBrowserAccountInUse = "browser_account_in_use"
+	// ReasonAccountLoggedIn은 이미 로그인한 계정의 로그인이다(판정기 loginattempt, 쓰기 승인 없는 탐색). 요청이 그 계정의
+	// 확인된 세션을 실었거나, Bash 로그인인데 그 계정이 로그인됨이다.
+	ReasonAccountLoggedIn = "account_already_logged_in"
 )
 
 var (

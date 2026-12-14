@@ -507,8 +507,9 @@ func (s *Session) admitApproved(ctx context.Context, req Request) (Decision, *Ti
 		return s.denyLocked(req, DestApproved, ReasonProtocolUnsupported, ""), nil
 	}
 	// 모델 직접 로그인(계약 §2-2·§5): 범위·위험 경로 검사를 지난 요청만 판정기에 묻는다. 같은 아이디 연속 실패 상한과
-	// 예외 판정 대기 중인 계정의 예외 로그인은 여기서 막고, 쓰기 승인이 없는 회차에서는 그 계정이 '로그인 안 됨'일 때 등록
-	// 아이디·비밀번호 쌍이 정확히 든 로그인 POST만 메서드 검사의 예외로 보낸다.
+	// 예외 판정 대기 중인 계정의 예외 로그인은 여기서 막고, 쓰기 승인이 없는 회차에서는 그 계정이 '로그인 안 됨'일 때(브라우저
+	// 문맥은 그 계정 세션을 싣지 않았을 때도) 등록 아이디·비밀번호 쌍이 정확히 든 로그인 POST만 메서드 검사의 예외로 보낸다.
+	// 이미 로그인한 계정의 로그인은 account_already_logged_in으로 막는다.
 	var plan loginattempt.Plan
 	var loginReq loginattempt.Request
 	tracked := s.login != nil

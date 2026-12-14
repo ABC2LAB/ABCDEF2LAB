@@ -180,8 +180,9 @@ const explorationShellLimits = `Do not log in, supply a password, add authentica
 // 직접 하고, 같은 아이디로 연달아 실패한 로그인은 회차당 3번까지다). 로그인 방식은 모델이 대상에서 찾는다. 로그인 화면이 없는
 // 대상의 API 로그인 예외(explorationAPILogin, 사용자 결정 2026-12-01)와 어긋나지 않게 '브라우저로만'이라고 하지 않는다.
 // 'Bash 인증 헤더 금지' 문장은 뺐다(사용자 결정 2026-12-02: 공통 규칙에서 이미 뺐는데 탐색 지침에만 남아, 로그인 화면 없는
-// API 대상은 로그인해도 받은 토큰으로 탐색하지 못했다 — 12/2 실제 회차 VAmPI 탐색 로그인 not_attempted).
-const explorationLogin = `Log in with the registered accounts listed below through the browser tools, on the target's own login page. Keep using the session the target issues in the browser; if it stops working (you are sent back to the login page), log in again. Three failed logins in a row for the same username block that username for the rest of this run, so read the login form before submitting. Do not register new accounts, change passwords, delete accounts, upload files, change browser routing, or enable additional MCP tools. Unsafe diagnostic/reproduction work is unavailable here.`
+// API 대상은 로그인해도 받은 토큰으로 탐색하지 못했다 — 12/2 실제 회차 VAmPI 탐색 로그인 not_attempted). account_already_logged_in
+// 문장은 막힌 로그인의 이유를 모델이 알게 한다(12/14 qwen4 Juice Shop 2차: method_not_approved만 보고 같은 로그인을 되풀이).
+const explorationLogin = `Log in with the registered accounts listed below through the browser tools, on the target's own login page. Keep using the session the target issues in the browser; if it stops working (you are sent back to the login page), log in again. Three failed logins in a row for the same username block that username for the rest of this run, so read the login form before submitting. A login refused with account_already_logged_in means that account is already logged in (the request already carried its session, or its earlier Bash login succeeded): keep using that session instead of logging in again. Do not register new accounts, change passwords, delete accounts, upload files, change browser routing, or enable additional MCP tools. Unsafe diagnostic/reproduction work is unavailable here.`
 
 // explorationAPILogin은 등록 계정과 직접 Bash가 둘 다 결속된 세션의 안내다. 로그인 화면이 없는 대상(JSON 로그인 API만
 // 있는 대상)은 위 브라우저 로그인 문장만으로는 로그인할 길이 없었다(2026-12-01 실제 회차 VAmPI 두 회차 탐색 로그인 0).
