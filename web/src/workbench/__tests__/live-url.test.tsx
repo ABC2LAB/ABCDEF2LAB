@@ -817,7 +817,8 @@ describe("서버 방식 확인 (catalog)", () => {
     fireEvent.change(target, { target: { value: "https://target.example/" } });
     // 제외 경로 칸의 흐린 예시는 안전 장치 (?) 메모와 같은 주소 (시안 v50)
     // 한 줄에 쉼표로 나눠 적는다(사용자 11/24)
-    expect(screen.getByLabelText(/^제외 경로/)).toHaveAttribute("placeholder", "/logout, /delete");
+    // 칸 이름은 '제외 경로'만(사용자 12/15)
+    expect(screen.getByLabelText(/^제외 경로$/)).toHaveAttribute("placeholder", "/logout, /delete");
     // 점검 이름 없이 주소와 시작 확인만으로 범위 확인을 보낼 수 있고, 입력에 display_name 이 없다
     tickStartConfirm();
     const send = screen.getAllByRole("button", { name: "승인 범위 확인" })[0];

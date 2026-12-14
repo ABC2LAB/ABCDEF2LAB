@@ -1115,8 +1115,9 @@ export function UrlNewScanLive() {
                         </div>
                       </div>
                       <div className={s.field}>
+                        {/* 칸 이름은 '제외 경로'만(' / 선택'은 뺐다, 사용자 12/15) */}
                         <label className={s.lbl} htmlFor="nExcl">
-                          제외 경로 / 선택
+                          제외 경로
                         </label>
                         <input
                           id="nExcl"
