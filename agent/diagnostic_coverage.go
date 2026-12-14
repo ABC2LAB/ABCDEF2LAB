@@ -437,16 +437,32 @@ type coverageToolScope struct {
 // 함께 적었을 때만 더한다. 2026-12-15 qwen4 Juice Shop: 시험했고 이상 신호도 본 유형을 두 곳에 적어, 어느 칸끼리 겹쳤는지
 // 없는 "appears more than once"만 받고 같은 항목을 여섯 번 다시 보냈다(그중 셋은 이미 거절된 배치 그대로).
 const (
-	coverageDuplicateRule  = "list each kind in exactly one of tried, not_applicable, untested or signals"
+	coverageDuplicateRule  = "each listed kind must appear exactly once in tried, not_applicable, untested or signals"
 	coverageSignalNotTried = "a kind you tested whose response showed an anomaly without a concluded candidate or exclusion goes only in signals, not also in tried"
 )
 
-// coverageDuplicate는 겹친 유형 하나를 어느 칸끼리 겹쳤는지와 함께 적는다.
-func coverageDuplicate(kind, first, again string) string {
-	if first == again {
-		return fmt.Sprintf("kind %q appears more than once (twice in %s)", kind, first)
+// coverageDuplicate는 겹친 유형 하나를 나온 칸 모두와 칸마다 나온 횟수와 함께 적는다. places는 나온 차례대로의 칸 이름이다.
+func coverageDuplicate(kind string, places []string) string {
+	var order []string
+	count := make(map[string]int, len(places))
+	for _, place := range places {
+		if count[place] == 0 {
+			order = append(order, place)
+		}
+		count[place]++
 	}
-	return fmt.Sprintf("kind %q appears more than once (in %s and %s)", kind, first, again)
+	parts := make([]string, 0, len(order))
+	for _, place := range order {
+		switch n := count[place]; n {
+		case 1:
+			parts = append(parts, "in "+place)
+		case 2:
+			parts = append(parts, "twice in "+place)
+		default:
+			parts = append(parts, fmt.Sprintf("%d times in %s", n, place))
+		}
+	}
+	return fmt.Sprintf("kind %q appears more than once (%s)", kind, strings.Join(parts, " and "))
 }
 
 // checkCoverageEntry는 적은 유형이 항목마다 한 번씩(tried·not_applicable·untested·signals 가운데 한 곳) 있는지, 자산이 작업
@@ -461,24 +477,17 @@ func checkCoverageEntry(e coverageEntry, known map[int64]bool) string {
 			return fmt.Sprintf("asset %d is not an endpoint asset of this task (use list_assets with type endpoint)", id)
 		}
 	}
-	where := make(map[string]string, len(coverageKinds))
-	reported := make(map[string]bool)
-	var duplicates []string
-	signalTried := false
+	// 유형마다 나온 칸을 모두 모아 두고 끝에서 겹친 것만 알린다. 세 번 이상 나온 유형도 칸을 빠뜨리지 않는다(Codex 리뷰 12/15).
+	places := make(map[string][]string, len(coverageKinds))
+	var order []string
 	mark := func(kind, group string) string {
 		if !slices.Contains(coverageKinds, kind) {
 			return fmt.Sprintf("unknown kind %q (kinds: %s)", kind, strings.Join(coverageKinds, ", "))
 		}
-		first, seen := where[kind]
-		if !seen {
-			where[kind] = group
-			return ""
+		if len(places[kind]) == 0 {
+			order = append(order, kind)
 		}
-		if !reported[kind] {
-			reported[kind] = true
-			duplicates = append(duplicates, coverageDuplicate(kind, first, group))
-			signalTried = signalTried || (first == "tried" && group == "signals")
-		}
+		places[kind] = append(places[kind], group)
 		return ""
 	}
 	for _, kind := range e.Tried {
@@ -517,6 +526,15 @@ func checkCoverageEntry(e coverageEntry, known map[int64]bool) string {
 				return problem
 			}
 		}
+	}
+	var duplicates []string
+	signalTried := false
+	for _, kind := range order {
+		if len(places[kind]) < 2 {
+			continue
+		}
+		duplicates = append(duplicates, coverageDuplicate(kind, places[kind]))
+		signalTried = signalTried || (slices.Contains(places[kind], "tried") && slices.Contains(places[kind], "signals"))
 	}
 	if len(duplicates) == 0 {
 		return ""
