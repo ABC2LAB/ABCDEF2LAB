@@ -336,6 +336,8 @@ it("오른쪽 패널은 고른 묶음의 실제 기록만: 판정 / 사유 / 승
   render(at());
   const panel = screen.getByRole("complementary", { name: "요청 상세" });
   await waitFor(() => expect(within(panel).getByRole("heading", { level: 2 })).toHaveTextContent("POST /w"));
+  // 긴 경로가 옆으로 나가지 않게 줄바꿈 칸(.ef-title)
+  expect(within(panel).getByRole("heading", { level: 2 }).querySelector("code")?.className).toMatch(/ef-title/);
   expect(within(panel).getByText("승인 후 보냄")).toBeInTheDocument();
   const kv = Object.fromEntries(
     [...panel.querySelectorAll("dt")].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]),

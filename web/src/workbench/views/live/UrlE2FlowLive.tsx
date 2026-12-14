@@ -549,7 +549,8 @@ function GroupDetail({ g }: { g: Group }) {
     <>
       <InspHead
         title={
-          <code>
+          // 긴 경로(질의 값 등)가 패널 밖으로 나가지 않게 아무 데서나 줄을 바꾼다(사용자 12/15)
+          <code className={s["ef-title"]}>
             {a.method} {e2PathPlaceholderText(a.path_pattern) ?? a.path_pattern}
           </code>
         }

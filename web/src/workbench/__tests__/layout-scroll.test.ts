@@ -5,6 +5,12 @@ import { join } from "node:path";
 
 const css = readFileSync(join(__dirname, "../workbench.module.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
 
+it("전송 통제 흐름 오른쪽 패널 제목은 띄어쓰기 없는 긴 경로도 줄을 바꾼다(사용자 12/15 — 옆으로 튀어나옴)", () => {
+  const rule = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, sel]) => sel.trim() === ".ef-title");
+  expect(rule?.[2]).toMatch(/overflow-wrap:\s*anywhere/);
+  expect(rule?.[2]).toMatch(/word-break:\s*break-all/);
+});
+
 it("본문 칸(.vm)은 스크롤 막대 자리를 늘 비워 둔다 — 내용 길이가 바뀌어도 폭이 그대로(자산 탐색 기록 보기 전환이 좌우로 흔들림, 사용자 11/30)", () => {
   const vm = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, sel]) => sel.trim() === ".vm");
   expect(vm?.[2]).toMatch(/scrollbar-gutter:\s*stable/);

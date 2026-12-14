@@ -4107,6 +4107,11 @@ select.inp {
     column-gap: 8px;
   }
 }
+/* 오른쪽 패널 제목(메서드 + 경로): 띄어쓰기 없는 긴 경로도 패널 안에서 줄을 바꾼다 */
+.ef-title {
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
 /* 오른쪽 패널 '요청 n회': 시간 / 잘림 / 시도 ID 한 줄씩, 길면 칸 안에서 스크롤 */
 .ef-tries {
   list-style: none;
