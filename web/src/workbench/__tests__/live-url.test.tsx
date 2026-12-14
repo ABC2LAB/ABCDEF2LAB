@@ -81,16 +81,6 @@ vi.mock("../live/api", async (importOriginal) => ({
   fetchCoverage: vi.fn(),
   fetchTasks: vi.fn(),
 }));
-// 단가 상한 한 줄은 제 시험(price-caps-line.test)이 있다 — 여기서는 어느 화면 어느 자리에 두는지만 본다
-vi.mock("../views/live/PriceCapsLine", async () => {
-  const { createElement } = await import("react");
-  return {
-    PriceCapsLine: ({ taskId, ready }: { taskId: string; ready: boolean }) =>
-      ready
-        ? createElement("span", { "data-testid": "price-caps", "data-task": taskId }, "단가 상한 입 $0.2 출 $1.5")
-        : null,
-  };
-});
 vi.mock("../live/diagnosticCandidates", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../live/diagnosticCandidates")>()),
   fetchLiveCandidates: vi.fn(),
@@ -1523,7 +1513,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(within(insp).getByRole("heading", { level: 2, name: "진행 요약" })).toBeInTheDocument();
     // 모델 사용량: 이 진단의 예산 기록(model_usage) 입 · 출 칩 한 줄 (캐시는 없음), 가운데 상태 카드 안 (오른쪽에는 없다).
     // 제품 서버가 열지 않는 원본 토큰 집계(/api/exploration/tokens)는 부르지 않는다
-    expect(screen.getByText(/^작업 합계/).parentElement).toHaveTextContent(/^작업 합계 \/ 입 51M 출 868k$/);
+    expect(screen.getByText(/^작업 합계/).parentElement).toHaveTextContent(/^작업 합계 \/ 입력 51M 출력 868k$/);
     expect(vi.mocked(teamApi.apiFetch).mock.calls.some(([path]) => String(path).includes("/exploration/tokens"))).toBe(
       false,
     );
@@ -1598,7 +1588,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     const line = (await screen.findByText(/^작업 합계/)).parentElement as HTMLElement;
     // 예약량으로 센 호출이 있어도 점검 진행 칩 옆엔 '(최대)'(사용자 11/18) · (?) 설명(사용자 11/19)을 두지 않고,
     // 마우스를 올린 정확한 값에 최대치를 남긴다
-    expect(line).toHaveTextContent(/^작업 합계 \/ 입 1.2k 출 300$/);
+    expect(line).toHaveTextContent(/^작업 합계 \/ 입력 1.2k 출력 300$/);
     expect(within(line).queryByRole("button")).toBeNull();
     expect(line).toHaveAttribute("title", "입력 1,200 토큰 (최대치)\n출력 300 토큰 (최대치)");
     cleanup();
@@ -3369,7 +3359,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(md).toContain("`````text\na ```` b\n`````");
   });
 
-  it("보고서 머리 줄의 모델 사용량은 점검 진행과 같은 입 · 출 칩, 마우스를 올리면 정확한 값과 최대치", async () => {
+  it("보고서 머리 줄의 모델 사용량은 점검 진행과 같은 입력 / 출력 수, 마우스를 올리면 정확한 값과 최대치", async () => {
     saveHandle();
     u.readURLStatus.mockResolvedValue({
       ...completed,
@@ -3390,12 +3380,12 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
       "header",
     ) as HTMLElement;
     const use = await within(header).findByText(/^토큰/);
-    expect(use).toHaveTextContent(/^토큰 입 1.2k 출 300 \(최대\)$/);
+    expect(use).toHaveTextContent(/^토큰 입력 1.2k 출력 300 \(최대\)$/);
     expect(use).toHaveAttribute("title", "입력 1,200 토큰 (최대치)\n출력 300 토큰 (최대치)");
     expect(header).not.toHaveTextContent("자산 커버리지");
   });
 
-  it("단가 상한은 보고서 머리의 토큰 줄 바로 밑에 한 줄 — 점검 진행 화면에는 두지 않는다(사용자 12/03)", async () => {
+  it("단가 상한은 어디에도 없다 — 보고서 머리는 모델 / 토큰 한 줄에서 끝난다(사용자 12/15, 12/03 의 토큰 밑 한 줄도 뺌)", async () => {
     saveHandle();
     u.readURLStatus.mockResolvedValue(completed);
     a.fetchRemediation.mockResolvedValue({ task_id: 42, entries: [candidate(1)] });
@@ -3403,17 +3393,18 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     const header = (await screen.findByRole("heading", { level: 1, name: "target.example 보고서" })).closest(
       "header",
     ) as HTMLElement;
-    const caps = await within(header).findByTestId("price-caps");
-    expect(caps).toHaveAttribute("data-task", "42");
-    // 토큰이 든 줄 다음 줄(같은 메타 묶음)
     const tokenLine = (await within(header).findByText(/^토큰/)).parentElement as HTMLElement;
-    expect(tokenLine.nextElementSibling).toBe(caps);
+    expect(tokenLine.nextElementSibling).toBeNull();
+    expect(header).not.toHaveTextContent("단가 상한");
+    // 회차 기록(단가 상한이 든 model 칸)을 머리 때문에 따로 읽지 않는다
+    expect(vi.mocked(teamApi.apiFetch).mock.calls.some(([path]) => String(path).includes("/diagnosis-run"))).toBe(
+      false,
+    );
     view.unmount();
     cleanup();
     saveHandle();
     mount("live");
     expect(await screen.findByText(/점검을 마쳤습니다/)).toBeInTheDocument();
-    expect(screen.queryByTestId("price-caps")).toBeNull();
     expect(screen.queryByText(/단가 상한/)).toBeNull();
   });
 
