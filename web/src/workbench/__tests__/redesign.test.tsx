@@ -1963,13 +1963,13 @@ describe("점검 진행", () => {
     // 거부는 빨강 · 허용은 초록 딱지로 갈린다(사용자 11/25)
     expect(within(rows[0]).getByText("거부").className).toMatch(/deny/);
     expect(within(rows[1]).getByText("허용").className).toMatch(/\bin\b|_in_/);
-    // 결과로 거르기: 있는 결과만(허용 1 · 거부 1, 만료 없음), 누르면 그것만 · 다시 누르면 전체
+    // 결과로 거르기: 승인 / 거부는 늘, 만료 / 취소는 있을 때만. 누르면 그것만, 다시 누르면 전체
     const fil = within(side).getByRole("group", { name: "결과로 거르기" });
     expect(
       within(fil)
         .getAllByRole("button")
         .map((b) => b.textContent),
-    ).toEqual(["허용 1", "거부 1"]);
+    ).toEqual(["승인 1", "거부 1"]);
     fireEvent.click(within(fil).getByRole("button", { name: "거부 1" }));
     const only = () =>
       within(within(side).getByRole("list", { name: "요청 완료" }))

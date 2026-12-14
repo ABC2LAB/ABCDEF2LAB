@@ -431,19 +431,29 @@ export function ApprovalQueue({
   );
 }
 
-/** 처리된 요청 거르기: 허용 · 거부 · 만료 · 취소(사용자 11/26: '만료'를 누르면 만료만 모이게 — 취소는 따로) */
+/** 처리된 요청 거르기: 승인 / 거부 / 만료 / 취소(사용자 11/26: '만료'를 누르면 만료만 모이게, 취소는 따로).
+ * 이름은 카드 버튼 [승인]과 맞춘다(사용자 12/15, 전엔 '허용') */
 type DoneFilter = Exclude<RequestApproval["state"], "pending">;
 const DONE_FILTERS: readonly (readonly [DoneFilter, string])[] = [
-  ["allowed", "허용"],
+  ["allowed", "승인"],
   ["denied", "거부"],
   ["expired", "만료"],
   ["cancelled", "취소"],
 ];
+// 사람이 누른 결과(승인 / 거부)는 0건이어도 버튼을 둔다(사용자 12/15). 만료 / 취소는 있을 때만
+const ALWAYS_SHOWN: ReadonlySet<DoneFilter> = new Set(["allowed", "denied"]);
+// 0건 버튼을 눌렀을 때 목록 자리에 두는 글
+const EMPTY_FILTER_TEXT: Readonly<Record<DoneFilter, string>> = {
+  allowed: "승인한 요청이 없습니다.",
+  denied: "거부한 요청이 없습니다.",
+  expired: "만료된 요청이 없습니다.",
+  cancelled: "취소된 요청이 없습니다.",
+};
 // done 은 대기(pending)를 뺀 줄만 받는다(doneApprovals)
 const doneGroup = (r: RequestApproval): DoneFilter | null => (r.state === "pending" ? null : r.state);
 
 /**
- * 오른쪽 패널의 처리된 요청 목록(최근 것부터). 위 거르기(허용 · 거부 · 만료 · 취소, 수와 함께 — 있는 것만)로 나눠 보고, 다시 누르면
+ * 오른쪽 패널의 처리된 요청 목록(최근 것부터). 위 거르기(승인 / 거부는 늘, 만료 / 취소는 있을 때만, 수와 함께)로 나눠 보고, 다시 누르면
  * 전체. 줄을 누르면 미리보기 · 승인 정보가 펼쳐진다(승인 · 거부 버튼은 없다).
  */
 export function ApprovalHistory({
@@ -458,7 +468,7 @@ export function ApprovalHistory({
   const done = doneApprovals(a.rows);
   if (!done.length) return <p className={s.empty}>완료된 요청이 없습니다.</p>;
   const countOf = (k: DoneFilter) => done.filter((r) => doneGroup(r) === k).length;
-  const chips = DONE_FILTERS.filter(([k]) => countOf(k) > 0);
+  const chips = DONE_FILTERS.filter(([k]) => ALWAYS_SHOWN.has(k) || countOf(k) > 0);
   const shown = only ? done.filter((r) => doneGroup(r) === only) : done;
   return (
     <>
@@ -470,7 +480,11 @@ export function ApprovalHistory({
           </button>
         ))}
       </div>
-      <ApprovalHistoryList a={a} rows={shown} open={open} setOpen={setOpen} planTitle={planTitle} />
+      {only && !shown.length ? (
+        <p className={s.empty}>{EMPTY_FILTER_TEXT[only]}</p>
+      ) : (
+        <ApprovalHistoryList a={a} rows={shown} open={open} setOpen={setOpen} planTitle={planTitle} />
+      )}
     </>
   );
 }

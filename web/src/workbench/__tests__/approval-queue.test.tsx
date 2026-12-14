@@ -2,7 +2,7 @@
 // 처리된 요청은 가운데에 남지 않고 머리 [요청 완료 n]으로 넘어간다.
 
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import type { RequestApproval } from "@/lib/diagnosis/request-approvals";
@@ -10,6 +10,7 @@ import type { RequestApproval } from "@/lib/diagnosis/request-approvals";
 import {
   APPROVAL_CLOSED_REASON_TEXT,
   ApprovalFacts,
+  ApprovalHistory,
   ApprovalQueue,
   type Approvals,
   approvalTagText,
@@ -83,6 +84,27 @@ it("대기 카드는 보낼 요청 밑에 승인, 거부 버튼만 둔다(사용
   ).toEqual(["승인", "거부"]);
   // attempt 는 글로 안 보여도 줄에 남아 브라우저 인수 대본이 그 줄의 버튼을 찾는다
   expect(card.closest("li")).toHaveAttribute("data-attempt", "attempt-1");
+});
+
+it("요청 완료 거르기: 승인 / 거부는 0건이어도 두고, 누르면 빈 안내, 다시 누르면 전체(사용자 12/15)", () => {
+  render(
+    <ApprovalHistory a={approvals([row(1, "cancelled"), row(2, "cancelled"), row(3)])} planTitle={() => "계획"} />,
+  );
+  const fil = screen.getByRole("group", { name: "결과로 거르기" });
+  expect(
+    within(fil)
+      .getAllByRole("button")
+      .map((b) => b.textContent),
+  ).toEqual(["승인 0", "거부 0", "취소 2"]);
+  const list = () => screen.queryByRole("list", { name: "요청 완료" });
+  expect(within(list() as HTMLElement).getAllByRole("listitem")).toHaveLength(2);
+  fireEvent.click(within(fil).getByRole("button", { name: "승인 0" }));
+  expect(screen.getByText("승인한 요청이 없습니다.")).toBeInTheDocument();
+  expect(list()).toBeNull();
+  fireEvent.click(within(fil).getByRole("button", { name: "승인 0" }));
+  expect(within(list() as HTMLElement).getAllByRole("listitem")).toHaveLength(2);
+  fireEvent.click(within(fil).getByRole("button", { name: "거부 0" }));
+  expect(screen.getByText("거부한 요청이 없습니다.")).toBeInTheDocument();
 });
 
 it("닫힌 까닭(closed_reason, #953): 줄 상태 글 · 승인 정보 · 결정 직전 안내에 서버 까닭을 붙인다", () => {
