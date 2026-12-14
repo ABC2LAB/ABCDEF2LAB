@@ -1105,7 +1105,7 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
     };
   };
 
-  it("보낸 요청 줄을 누르면 그 줄의 전송 결과(결정 · 사유 · 응답)와 헤더 · 본문 '저장 안 함'이 나오고, 마지막 관찰 한 줄은 없다", async () => {
+  it("보낸 요청 줄을 누르면 그 줄의 전송 결과(결정 / 사유 / 응답)와 헤더 / 본문 칸(저장 안 된 이유)이 나오고, 마지막 관찰 한 줄은 없다", async () => {
     vi.mocked(e2req.readE2RequestDetail).mockResolvedValue({ ok: true, detail: detail(A1) });
     const { log, aside } = await mount([
       {
@@ -1127,11 +1127,23 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
     expect(within(box).getByText("html_link")).toBeInTheDocument();
     expect(await within(box).findByText("허용")).toBeInTheDocument();
     expect(within(box).getByText("응답 받음")).toBeInTheDocument();
-    expect(within(box).getByText("다 받음")).toBeInTheDocument();
-    // 경로 틀 · 저장 안 된 이유(전수조사 11/26): 경로와 그 모양, 헤더 · 본문 칸의 이유 글 · 이유 코드
-    expect(within(box).getByText("/api/products/{id}")).toBeInTheDocument();
-    expect(within(box).getByText(/값을 가린 경로 틀/)).toBeInTheDocument();
-    expect(within(box).getAllByText(/헤더 \/ 본문 저장 안 함/)).toHaveLength(2);
+    // 전송 결과 칸은 결정 / 사유 / 응답 세 줄뿐(사용자 12/14): 보냄, 받은 응답, 경로 틀, 규칙, 요청 종류, 기록 번호와
+    // 사유 코드는 두지 않는다. 그 밑 요청 / 응답 헤더 / 본문 칸은 남긴다(사용자 12/14)
+    const result = within(box).getByRole("heading", { name: "전송 결과" }).parentElement as HTMLElement;
+    expect([...result.querySelectorAll("dt")].map((dt) => dt.textContent)).toEqual(["결정", "사유", "응답"]);
+    for (const gone of [
+      "보냄",
+      "받은 응답",
+      "다 받음",
+      "경로 표시",
+      "규칙",
+      "요청 종류",
+      "전송 기록 #",
+      "/api/products/{id}",
+    ])
+      expect(result).not.toHaveTextContent(gone);
+    // 헤더 / 본문 칸은 이유 글과 이유 코드만, 그 위 '헤더 / 본문 저장 안 함' 줄은 없다(사용자 12/14)
+    expect(box).not.toHaveTextContent("저장 안 함");
     expect(within(box).getAllByText(/헤더 \/ 본문 \/ 크기를 저장하지 않아요/)).toHaveLength(2);
     expect(within(box).getAllByText("not_stored")).toHaveLength(2);
     expect(box).not.toHaveTextContent("HTTP/1.1");
@@ -1148,7 +1160,7 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
     expect(vi.mocked(e2req.readE2RequestDetail)).toHaveBeenCalledTimes(1);
   });
 
-  it("경로 상태 칸이 없는 이전 서버 응답이면 경로만 보이고 '경로 표시'는 두지 않는다(계약 §4.1)", async () => {
+  it("경로 상태 칸이 없는 이전 서버 응답도 전송 결과를 보인다(계약 §4.1)", async () => {
     vi.mocked(e2req.readE2RequestDetail).mockResolvedValue({
       ok: true,
       detail: { ...detail(A1), path_detail_state: null },
@@ -1165,7 +1177,7 @@ describe("탐색 기록 상세 · 전송 결과 (요청 상세, 11/26)", () => {
       },
     ]);
     fireEvent.click(within(log).getByRole("button", { name: /GET/ }));
-    expect(await within(aside).findByText("/api/products/{id}")).toBeInTheDocument();
+    expect(await within(aside).findByText("허용")).toBeInTheDocument();
     expect(within(aside).queryByText("경로 표시")).toBeNull();
   });
 
