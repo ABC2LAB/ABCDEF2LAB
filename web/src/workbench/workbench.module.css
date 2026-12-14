@@ -2654,7 +2654,7 @@ select.inp {
   color: var(--hi);
   font-weight: 500;
 }
-/* 취약점 상세 요청 요약(사용자 12/09): 요청 수 · 결과별 수 + [요청 보기]. 요청 줄 · 명령 · 응답은 넓은 창에서 */
+/* 취약점 상세 요청 요약(사용자 12/09): 요청 수 + [요청 보기](결과별 수는 12/15 뺌). 요청 줄, 명령, 응답은 넓은 창에서 */
 .rq-sum {
   display: flex;
   flex-wrap: wrap;
@@ -2667,25 +2667,6 @@ select.inp {
 .rq-sum > b {
   font-size: 13px;
   font-weight: 600;
-}
-.rq-tally {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 12px;
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.rq-tally li {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 4px;
-}
-.rq-tn {
-  font-family: var(--mono);
-  font-size: 12px;
-  color: var(--ink-2);
 }
 .rq-open {
   margin-left: auto;

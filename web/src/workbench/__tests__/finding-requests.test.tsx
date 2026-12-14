@@ -231,18 +231,15 @@ const tipHead = (p: HTMLElement, name: string) => {
   return note.querySelector("b")?.textContent ?? null;
 };
 
-it("패널엔 요청 수 · 호출 수 · 결과별 수와 [요청 보기]만 — 요청 상세는 창을 열 때만 읽는다 (사용자 12/09)", () => {
+it("패널엔 요청 수와 [요청 보기]만 — 호출 수, 결과별 수는 없고(12/15) 요청 상세는 창을 열 때만 읽는다 (사용자 12/09)", () => {
   render(<FindingRequests task="42" entry={entry()} shot={() => null} />);
   const sum = screen.getByRole("region", { name: "요청 요약" });
   expect(sum).toHaveTextContent(/요청 3개/);
   // 호출 수는 두지 않는다(사용자 12/15 시연 영상)
   expect(sum).not.toHaveTextContent(/호출/);
-  // 결과별 수: 응답 코드 오름차순, 그다음 막음
-  expect(
-    within(screen.getByRole("list", { name: "결과별 수" }))
-      .getAllByRole("listitem")
-      .map((x) => x.textContent),
-  ).toEqual(["2001", "4041", "막음1"]);
+  // 결과별 수('200 1 / 404 1 / 막음 1')도 두지 않는다(사용자 12/15 시연 영상)
+  expect(screen.queryByRole("list", { name: "결과별 수" })).toBeNull();
+  expect(sum).toHaveTextContent(/^요청 3개요청 보기$/);
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(readE2RequestDetail).not.toHaveBeenCalled();
 });

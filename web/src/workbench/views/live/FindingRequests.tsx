@@ -43,7 +43,6 @@ import {
   requestMsgOf,
   responseCutOf,
   responseLines,
-  resultTally,
   resultWord,
   stepTitleOf,
   type ToolCall,
@@ -771,7 +770,7 @@ function RequestViewer({
   );
 }
 
-/** 오른쪽 패널 · 상세 페이지의 요청 요약(요청 수 · 결과별 수) + [요청 보기]. 요청 표 · 요청 · 응답 글은 창에서 본다 */
+/** 오른쪽 패널, 상세 페이지의 요청 요약(요청 수) + [요청 보기]. 요청 표와 요청, 응답 글은 창에서 본다 */
 export function FindingRequests({
   task,
   entry,
@@ -783,7 +782,6 @@ export function FindingRequests({
 }) {
   const calls = useMemo(() => (entry.evidence ? toolCallsOf(entry.evidence) : null), [entry.evidence]);
   const reqs = useMemo(() => findingRequestsOf(entry, calls), [entry, calls]);
-  const tally = useMemo(() => resultTally(reqs), [reqs]);
   const [host, setHost] = useState<HTMLElement | null>(null);
   const opener = useRef<HTMLButtonElement>(null);
   function open() {
@@ -798,15 +796,8 @@ export function FindingRequests({
   return (
     <section className={s["rq-sum"]} aria-label="요청 요약">
       {/* 호출 수('호출 3번')는 뺐다(사용자 12/15 시연 영상) — 호출별로는 [요청 보기] 표의 호출 칸에서 본다 */}
+      {/* 결과별 수('200 3')도 뺐다(사용자 12/15 시연 영상) — 요청마다 결과는 [요청 보기] 표의 상태 칸에서 본다 */}
       <b>요청 {reqs.length}개</b>
-      <ul className={s["rq-tally"]} aria-label="결과별 수">
-        {tally.map((t) => (
-          <li key={t.word}>
-            <ResultMark word={t.word} />
-            <span className={s["rq-tn"]}>{t.n}</span>
-          </li>
-        ))}
-      </ul>
       <button ref={opener} className={cx(s.btn, s.sm, s["rq-open"])} type="button" onClick={open}>
         요청 보기
       </button>

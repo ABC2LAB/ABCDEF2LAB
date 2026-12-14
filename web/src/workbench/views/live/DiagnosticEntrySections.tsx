@@ -165,7 +165,7 @@ function RequestSteps({ task, entry }: { task: string; entry: RemediationEntry }
       {entry.source_load_failed ? (
         <p role="alert">근거 불러오기 실패. 현재 결속을 확인할 수 없어 재현 단계를 제공하지 않습니다.</p>
       ) : null}
-      {entry.steps_truncated ? <p role="status">실행 관측이 잘렸습니다. 전체 재현 절차로 해석하지 마세요.</p> : null}
+      {/* 실행 관측 잘림 안내 문장은 뺐다(사용자 12/15 시연 영상) */}
       {entry.steps?.length ? (
         <FindingRequests task={task} entry={entry} shot={shot} />
       ) : (
@@ -188,7 +188,8 @@ function EvidenceRaw({ entry }: { entry: RemediationEntry }) {
 export function DiagnosticEntryRequests({ task, entry }: { task: string; entry: RemediationEntry }) {
   return (
     <Isec>
-      <h3>① 요청 시도 / 응답 관찰</h3>
+      {/* 칸 이름 '요청 시도 / 응답 관찰' → '요청 / 응답'(사용자 12/15 시연 영상) */}
+      <h3>① 요청 / 응답</h3>
       <RequestSteps task={task} entry={entry} />
       {entry.steps?.length ? null : (
         <section className={s.dcard} aria-label="증거">

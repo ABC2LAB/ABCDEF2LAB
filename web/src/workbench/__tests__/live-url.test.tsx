@@ -3278,21 +3278,17 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     );
     const det = view.container.querySelector(`.${s.fdet}`) as HTMLElement;
     const firstHead = (el: Element | undefined) => el?.querySelector("h3")?.textContent ?? null;
-    expect([...det.children].slice(0, 2).map(firstHead)).toEqual(["상태", "① 요청 시도 / 응답 관찰"]);
+    expect([...det.children].slice(0, 2).map(firstHead)).toEqual(["상태", "① 요청 / 응답"]);
     expect([...det.querySelectorAll("h3")].map((h) => h.textContent)).toEqual([
       "상태",
-      "① 요청 시도 / 응답 관찰",
+      "① 요청 / 응답",
       "심각도 근거 / 모델 제안",
       "② AI 분석",
     ]);
     // 다른 발견으로 바꿔 그리면 칸을 새로 그린다 — 옛 발견의 칸이 남아 쌓이지 않는다
     view.rerender(<FindingDetail e={candidate(2)} host={null} taskId="42" onReload={noop} />);
     view.rerender(<FindingDetail e={candidate(3)} host={null} taskId="42" onReload={noop} />);
-    expect([...det.querySelectorAll("h3")].map((h) => h.textContent)).toEqual([
-      "상태",
-      "① 요청 시도 / 응답 관찰",
-      "② AI 분석",
-    ]);
+    expect([...det.querySelectorAll("h3")].map((h) => h.textContent)).toEqual(["상태", "① 요청 / 응답", "② AI 분석"]);
     expect(within(det).getAllByText("다른 계정 응답 후보")).toHaveLength(1);
     view.unmount();
   });
