@@ -4473,8 +4473,9 @@ it("'사이트 주소' 줄 오른쪽 끝 [URL 인증]은 권한 확인 줄에 �
     name: "약관 동의",
   });
   expect(within(terms).getAllByRole("checkbox")[0]).toBe(authBox());
-  // 등록할 수 있는 대상이면 권한 확인 줄에 조회 승인 범위 (?) 메모가 붙는다
-  expect(within(terms).getByRole("button", { name: "읽기 승인 설명 보기" })).toBeInTheDocument();
+  // 등록할 수 있는 대상이면 권한 확인 줄에 조회 승인 범위 (?) 메모가 붙는다. 부모는 칸의 상태 알림(onStatus 효과)을 받은 뒤에
+  // 그리므로 줄이 나온 바로 그때가 아니라 기다려 본다(한 번 흔들렸다, 12/15)
+  expect(await within(terms).findByRole("button", { name: "읽기 승인 설명 보기" })).toBeInTheDocument();
   expect(auth).toBeDisabled();
   expect(auth).toHaveAttribute("title", "오른쪽 약관 동의에 체크하세요");
   fireEvent.click(authBox());
