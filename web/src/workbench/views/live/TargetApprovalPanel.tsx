@@ -454,7 +454,7 @@ export function TargetApprovalPanel({
                 <span>
                   {TARGET_WRITE_STATEMENT}{" "}
                   <HelpTip label="쓰기 승인 설명 보기">
-                    POST/PUT/PATCH 검사 권한이 있는 소유 시험 환경이어야 합니다. 확인하며 점검은 요청마다 전송 전에
+                    POST/PUT/PATCH 검사 권한이 있는 소유 시험 환경이어야 합니다. 사용자 승인은 요청마다 전송 전에
                     확인합니다. 어떤 쓰기 요청이 나갈지 미리 모두 알 수 없고 대상 데이터나 상태가 바뀔 수 있습니다.
                     <br />
                     <br />

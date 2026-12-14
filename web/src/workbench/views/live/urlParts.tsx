@@ -143,7 +143,7 @@ export function reasonText(code: string): string {
 /** 점검 방식 글 (탐색 흐름이 없는 점검은 설치 범위로 바로 진단). */
 const MODE_TEXT: Readonly<Record<NonNullable<URLDiagnosisJob["input"]["workflow_mode"]> | "none", string>> = {
   ai_auto_v1: "AI 자동 승인",
-  user_approval_v1: "확인하며 점검",
+  user_approval_v1: "사용자 승인",
   none: "설치 범위",
 };
 

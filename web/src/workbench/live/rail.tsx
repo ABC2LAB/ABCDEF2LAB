@@ -303,7 +303,7 @@ export function LiveAccountModel() {
         <div className={s["am-info"]}>
           <Icon name="shield" />
           <div>
-            {approval ? "확인하며 점검" : "AI 자동 승인"}
+            {approval ? "사용자 승인" : "AI 자동 승인"}
             <span>{approval ? "상태 변경은 승인 후 전송" : "대상이 쓰기를 승인했으면 건별 확인 없이 전송"}</span>
           </div>
         </div>

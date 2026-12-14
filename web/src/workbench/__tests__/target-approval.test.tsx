@@ -245,7 +245,7 @@ it("새 origin에는 이전 대상의 쓰기 동의가 넘어가지 않는다", 
   expect(note).not.toHaveTextContent(/AI 자동 승인/);
   fireEvent.click(within(label).getByRole("button", { name: "쓰기 승인 설명 보기" }));
   expect(note).toBeVisible();
-  expect(note).toHaveTextContent("확인하며 점검은 요청마다 전송 전에 확인합니다");
+  expect(note).toHaveTextContent("사용자 승인은 요청마다 전송 전에 확인합니다");
   // 실제 집행대로 적는다: DELETE만 보내지 않고, 초기화·결제 같은 경로는 운영자가 제외 경로에 넣어야 막힌다(2026-11-21,
   // 서버 동의 판 auto_without_confirmation_v2). 이전 문구 "삭제·초기화·결제는 제외"는 지키지 못하는 약속이었다.
   expect(note).toHaveTextContent(/DELETE 요청은 보내지 않습니다/);

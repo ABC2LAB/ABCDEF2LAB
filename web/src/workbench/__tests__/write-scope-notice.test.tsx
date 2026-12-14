@@ -25,7 +25,7 @@ it("C21 자동 범위 승인과 요청별 수동 승인을 구분한다", () => 
   render(
     <ApprovedWriteNotice scope={{ ...scope, methods: ["GET", "POST"], approval_mode: "workbench_selective_v1" }} />,
   );
-  expect(screen.getByText(/확인하며 점검:/)).toHaveTextContent("요청마다 사람이 내용을 확인하고 승인한 뒤");
+  expect(screen.getByText(/사용자 승인:/)).toHaveTextContent("요청마다 사람이 내용을 확인하고 승인한 뒤");
   expect(screen.queryByText(/수동 확인하지 않고/)).toBeNull();
 });
 it.each([

@@ -69,7 +69,7 @@ describe("점검 주소 · 진단 모드 캐시(runInput)", () => {
     cleanup();
     read.mockResolvedValue(job("user_approval_v1"));
     render(<Row />);
-    expect(await screen.findByText("a.example / 확인하며 점검")).toBeInTheDocument();
+    expect(await screen.findByText("a.example / 사용자 승인")).toBeInTheDocument();
     expect(read).toHaveBeenCalledTimes(2);
   });
 

@@ -2121,7 +2121,7 @@ export function UrlReportLive() {
     const mode = job.input.workflow_mode;
     let modeText = "설치 범위";
     if (mode === "ai_auto_v1") modeText = "AI 자동 승인";
-    else if (mode === "user_approval_v1") modeText = "확인하며 점검";
+    else if (mode === "user_approval_v1") modeText = "사용자 승인";
     docBody = (
       <PocReport
         entries={sorted}

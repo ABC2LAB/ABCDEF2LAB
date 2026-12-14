@@ -62,7 +62,7 @@ const ELAPSED_TICK_MS = 10_000;
 /** 'YYYY-MM-DD HH:MM:SS' 에서 날짜 부분 길이 */
 const DATE_LENGTH = 10;
 
-const MODE_TEXT = { ai_auto_v1: "AI 자동 승인", user_approval_v1: "확인하며 점검", none: "설치 범위" } as const;
+const MODE_TEXT = { ai_auto_v1: "AI 자동 승인", user_approval_v1: "사용자 승인", none: "설치 범위" } as const;
 
 export type RunKind = "run" | "wait" | "scope";
 export type DoneKind = "hit" | "review" | "clean" | "und";

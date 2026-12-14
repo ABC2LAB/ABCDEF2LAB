@@ -39,9 +39,6 @@ SECRETISH = [(re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]+"), r"\1[가림]"),
              (re.compile(r"[A-Za-z0-9_\-+/=]{32,}"), "[긴 값 가림]")]
 
 
-# 계획 파일(ui-plan.*.json)의 진단 모드 이름 → 지금 화면의 라디오 이름
-MODE_LABEL = {"AI 자동": "AI 자동 승인", "사용자 승인": "확인하며 점검"}
-
 def now() -> dt.datetime:
     return dt.datetime.now(dt.timezone.utc)
 
@@ -242,8 +239,7 @@ def fill_new_scan(page: Page, plan: dict, scan: dict, st: Step) -> None:
     page.wait_for_timeout(3000)
     page.get_by_role("button", name="다음", exact=True).click()
     page.wait_for_timeout(2500)
-    # 화면의 진단 모드 이름은 12/14에 바뀌었다(사용자 승인 → 확인하며 점검, AI 자동 → AI 자동 승인). 계획 파일은 옛 이름 그대로 둔다
-    page.get_by_role("radio", name=re.compile("^" + MODE_LABEL.get(scan["mode"], scan["mode"]))).check()
+    page.get_by_role("radio", name=re.compile("^" + scan["mode"])).check()
     page.get_by_role("textbox", name="제외 경로 / 선택").fill("\n".join(plan["exclusions"]))
     # 외부 모델 회차의 시험 계정 외부 전송 동의(external_test_accounts). 이 칸은 '승인 범위 확인' 전에만 보인다(1차 첫 시도에서
     # 놓쳐 시험 계정 없이 돌았다 — 2026-11-21). 대상에 시험 계정이 있고 서버 진술 문장을 받았을 때만 나온다.

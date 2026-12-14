@@ -80,7 +80,7 @@ function draftInput(
 
 // 진단 모드 고르기: 이름만(사용자 12/14 — 두 모드 밑 설명 문장 뺌)
 const MODES = [
-  ["user_approval_v1", "확인하며 점검"],
+  ["user_approval_v1", "사용자 승인"],
   ["ai_auto_v1", "AI 자동 승인"],
 ] as const;
 
