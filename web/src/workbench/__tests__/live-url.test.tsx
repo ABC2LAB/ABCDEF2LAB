@@ -585,7 +585,8 @@ describe("서버 방식 확인 (catalog)", () => {
     // 아이디 · 비밀번호는 시험 계정 화면과 같은 3줄(A · B 일반 회원, C 관리자 선택 — 사용자 12/07)이고 실제로 저장한다(대상 승인 전이라 막힘)
     const box = screen.getByRole("region", { name: "시험 계정" });
     expect(within(box).getByRole("button", { name: "저장" })).toBeDisabled();
-    expect(within(box).getByText("대상이 승인되면 저장할 수 있습니다")).toBeInTheDocument();
+    // 승인 전 안내 글은 없다(사용자 12/14) — [저장]이 꺼져 있는 것만
+    expect(box).not.toHaveTextContent("대상이 승인되면");
     // 검증 전용 안내 문장은 새 점검에서 뺐다(사용자 12/11 — 시험 계정 화면에만)
     expect(box).not.toHaveTextContent("검증 전용으로 설정해");
     expect(box).not.toHaveTextContent("진행 중인 선택 검증의 로그인");

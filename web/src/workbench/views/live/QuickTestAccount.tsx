@@ -287,9 +287,8 @@ export function QuickTestAccount({
       .finally(() => setBusy(false));
   }
 
-  let blocked: string | null = null;
-  if (!targetId) blocked = "대상이 승인되면 저장할 수 있습니다";
-  else if (readFailed) blocked = "계정 정보를 읽지 못했습니다";
+  // 대상 승인 전엔 글 없이 [저장]만 꺼 둔다(사용자 12/14 — '대상이 승인되면 저장할 수 있습니다' 뺌)
+  const blocked = targetId && readFailed ? "계정 정보를 읽지 못했습니다" : null;
 
   const stateOf = (a: TargetAccount | undefined): string => {
     if (rows && !a) return "등록 안 됨";
