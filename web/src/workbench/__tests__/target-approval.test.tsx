@@ -338,7 +338,7 @@ it("설치 상한이 없으면 등록하지 않고 이유를 보인다", async (
   expect(screen.getByRole("button", { name: "대상 등록" })).toBeDisabled();
   expect(apiFetch).toHaveBeenCalledTimes(1);
 });
-it("설치 상한으로 등록하고 등록·승인 화면에 회차당 요청 상한을 보인다", async () => {
+it("설치 상한으로 등록하고, 등록 칸 / TXT 확인 대기 / 승인 화면엔 회차당 요청 상한 줄이 없다", async () => {
   vi.mocked(apiFetch)
     .mockResolvedValueOnce({})
     .mockResolvedValueOnce({ target: { ...pending, requests: 400 } });
@@ -351,7 +351,11 @@ it("설치 상한으로 등록하고 등록·승인 화면에 회차당 요청 �
   fireEvent.click(screen.getByRole("button", { name: "대상 등록" }));
   await screen.findByRole("button", { name: "TXT 레코드 확인" });
   expect(JSON.parse(String(vi.mocked(apiFetch).mock.calls[1][1]?.body)).requests).toBe(400);
-  expect(document.getElementById("targetPendingRequestLimit")).toHaveTextContent("회차당 요청 상한 400");
+  // TXT 확인 대기에도 상한 줄은 없다(사용자 12/15) — TXT 레코드만
+  expect(document.getElementById("targetPendingRequestLimit")).toBeNull();
+  expect(document.getElementById("targetChallengeName")?.closest("p, div")?.parentElement).not.toHaveTextContent(
+    "회차당 요청 상한",
+  );
   cleanup();
   vi.mocked(apiFetch).mockResolvedValueOnce({ target: { ...approved, requests: 400, path_prefixes: ["/"] } });
   render(<TargetApprovalPanel url={url} disabled={false} requestLimit={400} />);

@@ -485,24 +485,20 @@ export function TargetApprovalPanel({
     );
   }
 
-  // 소유 확인 대기의 TXT 레코드(이름 / 유형 / 값)와 회차당 요청 상한. 소유 확인 상자와 주소 밑 인증 줄이 같이 쓴다
+  // 소유 확인 대기의 TXT 레코드(이름 / 유형 / 값). 소유 확인 상자와 주소 밑 인증 줄이 같이 쓴다. 그 위의 '회차당 요청 상한'
+  // 줄은 뺐다(사용자 12/15 — 등록 칸과 승인된 대상 줄에서 뺀 것과 같게, 값은 설치 상한 그대로 보낸다)
   const challenge = pending ? (
-    <>
-      <p className={s["v-kv"]} id="targetPendingRequestLimit">
-        <span>회차당 요청 상한</span> <b>{pending.requests}</b>
-      </p>
-      <div className={s.rec}>
-        <span className={s.k}>이름</span>
-        <code id="targetChallengeName">{pending.challenge_name}</code>
-        <CopyButton text={pending.challenge_name ?? ""} label="이름 복사" />
-        <span className={s.k}>유형</span>
-        <code>TXT</code>
-        <span />
-        <span className={s.k}>값</span>
-        <code id="targetChallengeValue">{pending.challenge_value}</code>
-        <CopyButton text={pending.challenge_value ?? ""} label="값 복사" />
-      </div>
-    </>
+    <div className={s.rec}>
+      <span className={s.k}>이름</span>
+      <code id="targetChallengeName">{pending.challenge_name}</code>
+      <CopyButton text={pending.challenge_name ?? ""} label="이름 복사" />
+      <span className={s.k}>유형</span>
+      <code>TXT</code>
+      <span />
+      <span className={s.k}>값</span>
+      <code id="targetChallengeValue">{pending.challenge_value}</code>
+      <CopyButton text={pending.challenge_value ?? ""} label="값 복사" />
+    </div>
   ) : null;
   const approveButton = (
     <button className={cx(s.btn, s.pri, s.sm)} type="button" disabled={off} onClick={() => void change("approve")}>

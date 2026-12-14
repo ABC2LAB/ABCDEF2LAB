@@ -4521,6 +4521,9 @@ it("'사이트 주소' 줄 오른쪽 끝 [URL 인증]은 권한 확인 줄에 �
   expect(nameLabel.parentElement).toContainElement(waitTag);
   expect(screen.queryByRole("button", { name: "URL 인증" })).toBeNull();
   expect(screen.getByRole("button", { name: "TXT 레코드 확인" })).toBeInTheDocument();
+  // 주소 밑 TXT 대기 줄엔 TXT 레코드만, '회차당 요청 상한' 줄은 없다(사용자 12/15)
+  expect(document.getElementById("targetChallengeName")).toHaveTextContent(pendingTarget.challenge_name);
+  expect(document.getElementById("targetApproval")).not.toHaveTextContent("회차당 요청 상한");
   expect(authBox()).toBeChecked();
   cleanup();
   resolveReply = { target: approvedTarget };
