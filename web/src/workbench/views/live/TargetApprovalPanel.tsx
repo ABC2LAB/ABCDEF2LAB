@@ -45,6 +45,8 @@ export const TARGET_READONLY_STATEMENT =
 /** 쓰기 승인 동의 한 줄(대상 등록 때 POST · PUT · PATCH 까지 열 때). 실제 집행 설명은 (?) 메모에 둔다 */
 export const TARGET_WRITE_STATEMENT =
   "복구 가능한 시험 환경이라 쓰기(POST / PUT / PATCH)로 데이터가 바뀌어도 됩니다 / AI 자동 승인은 건마다 묻지 않고 보냅니다";
+// 대상 승인 조회(resolve)가 실패했을 때 글
+const LOOKUP_FAILED = "대상 승인을 확인하지 못했습니다. 대상 목록을 다시 조회해 주세요.";
 const reasons: Record<string, string> = {
   dns_ownership_required: "IP 주소 직접 등록은 지원하지 않습니다. DNS 소유 확인이 가능한 호스트를 사용하세요.",
   target_approval_expired: "TLS 확인 중 승인 시간이 지났습니다. 현재 승인 상태를 다시 조회하세요.",
@@ -185,7 +187,7 @@ export function TargetApprovalPanel({
       if (e instanceof ApiError && [404, 501].includes(e.status)) setUnsupported(true);
       else {
         setUncertain(true);
-        setMessage("대상 승인을 확인하지 못했습니다. 대상 목록을 다시 조회해 주세요.");
+        setMessage(LOOKUP_FAILED);
       }
     }
   }, [url, origin]);
@@ -294,23 +296,28 @@ export function TargetApprovalPanel({
   }
   if (!origin) return null;
   const off = disabled || busy || uncertain;
-  const host = new URL(origin).hostname;
+  // 승인 경로 줄에 쓰는 주소(포트까지)
+  const hostPort = new URL(origin).host;
   const pending = selected?.state === "pending" ? selected : null;
-  // 결과 글 · 다시 조회 (어느 상태든 같은 자리: 상자 안 맨 아래)
+  // 결과 글 · 다시 조회 (승인된 줄 · 접힌 칸은 맨 아래 tail, 소유 확인 상자는 다시 조회를 버튼 줄에 같이 둔다)
+  const boxShown = selected?.state !== "approved" && !(inline && !pending && !open);
+  // 조회 실패 글은 상자 머리('승인 상태를 확인하지 못했습니다')와 겹치면 다시 적지 않는다
+  const repeated = boxShown && uncertain && !pending && message === LOOKUP_FAILED;
+  const messageLine =
+    message && !repeated ? (
+      <p role="status" className={s.help}>
+        {message}
+      </p>
+    ) : null;
+  const retry = uncertain ? (
+    <button className={cx(s.btn, s.sm)} type="button" disabled={busy} onClick={() => void list()}>
+      대상 승인 다시 조회
+    </button>
+  ) : null;
   const tail = (
     <>
-      {message ? (
-        <p role="status" className={s.help}>
-          {message}
-        </p>
-      ) : null}
-      {uncertain ? (
-        <div>
-          <button className={cx(s.btn, s.sm)} type="button" disabled={busy} onClick={() => void list()}>
-            대상 승인 다시 조회
-          </button>
-        </div>
-      ) : null}
+      {messageLine}
+      {retry ? <div>{retry}</div> : null}
     </>
   );
 
@@ -361,28 +368,33 @@ export function TargetApprovalPanel({
         </div>
       )}
       <div className={s.verify}>
+        {/* 머리: 굵은 제목 한 줄 + 흐린 설명 한 줄(사용자 12/14 '보기 쉽게'). 주소는 바로 위 주소 칸에 있어 다시 적지 않는다 */}
         <div className={s.vt}>
           <Icon name="alert" />
-          <div>
+          <div className={s["vt-txt"]}>
             {/* 서버 답을 못 받았으면 '승인 안 됨'으로 단정하지 않는다(규칙 5) */}
             {uncertain && !pending ? (
               <>
-                <b className={s.mono}>{host}</b> 의 승인 상태를 확인하지 못했습니다. 다시 조회해 확인되면 등록할 수
-                있습니다.
+                <b>승인 상태를 확인하지 못했습니다</b>
+                <span>다시 조회해 확인되면 등록할 수 있습니다.</span>
               </>
             ) : (
               <>
-                <b className={s.mono}>{host}</b> 은(는) 아직 승인되지 않은 대상입니다.{" "}
-                {pending
-                  ? "아래 TXT 레코드를 도메인 DNS에 추가한 뒤 확인을 누르세요."
-                  : "대상을 등록하면 도메인 DNS에 추가할 TXT 레코드가 나옵니다."}
+                <b>아직 승인되지 않은 대상입니다</b>
+                <span>
+                  {pending
+                    ? "아래 TXT 레코드를 도메인 DNS에 추가한 뒤 확인을 누르세요."
+                    : "대상을 등록하면 도메인 DNS에 추가할 TXT 레코드가 나옵니다."}
+                </span>
               </>
             )}
           </div>
         </div>
         {pending ? (
           <>
-            <p className={s.help} id="targetPendingRequestLimit">{`회차당 요청 상한 ${pending.requests}`}</p>
+            <p className={s["v-kv"]} id="targetPendingRequestLimit">
+              <span>회차당 요청 상한</span> <b>{pending.requests}</b>
+            </p>
             <div className={s.rec}>
               <span className={s.k}>이름</span>
               <code id="targetChallengeName">{pending.challenge_name}</code>
@@ -394,7 +406,8 @@ export function TargetApprovalPanel({
               <code id="targetChallengeValue">{pending.challenge_value}</code>
               <CopyButton text={pending.challenge_value ?? ""} label="값 복사" />
             </div>
-            <div className={s.acts}>
+            <div className={cx(s.acts, s["v-foot"])}>
+              {retry}
               <button
                 className={cx(s.btn, s.pri, s.sm)}
                 type="button"
@@ -408,8 +421,8 @@ export function TargetApprovalPanel({
         ) : null}
         {!pending && open ? (
           <div className={s["fsec-b"]} id="targetRegister">
-            <p className={s.help} id="targetScopeLine">
-              승인 경로 <code>{approvePath}</code> 아래
+            <p className={s["v-kv"]} id="targetScopeLine">
+              <span>승인 경로</span> <code>{`${hostPort}${approvePath}`}</code> 아래 전체
             </p>
             {/* 점검 근거: 운영자 진술 체크 한 줄 + 원래 고지 문장은 (?) 메모에(글 칸 · 경로 칸은 뺐다, 사용자 11/24) */}
             <label className={cx(s.ckline, s.tipline)} id="targetHarmlessNote">
@@ -471,7 +484,8 @@ export function TargetApprovalPanel({
                 설치의 회차당 요청 상한을 받지 못해 대상을 등록할 수 없습니다
               </p>
             )}
-            <div className={s.acts}>
+            <div className={cx(s.acts, s["v-foot"])}>
+              {retry}
               <button
                 className={cx(s.btn, s.pri, s.sm)}
                 type="button"
@@ -494,9 +508,10 @@ export function TargetApprovalPanel({
             <button className={cx(s.btn, s.pri, s.sm)} type="button" disabled={off} onClick={() => setOpen(true)}>
               대상 등록하기
             </button>
+            {retry}
           </div>
         ) : null}
-        {tail}
+        {messageLine}
       </div>
     </div>
   );

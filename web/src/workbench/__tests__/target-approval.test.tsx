@@ -139,7 +139,9 @@ it("경로 · 점검 근거 글 · 유효 시간 칸 없이, 주소의 경로를
   expect(screen.queryByLabelText("점검할 경로 (조회만)")).toBeNull();
   expect(screen.queryByLabelText("점검 근거")).toBeNull();
   // 승인될 경로는 주소에서 읽어 보인다 — 좁히려면 주소를 그 경로까지 넣는다
-  expect(document.getElementById("targetScopeLine")).toHaveTextContent("승인 경로 /users/v1 아래");
+  expect(document.getElementById("targetScopeLine")).toHaveTextContent(
+    "승인 경로 owned.example.test/users/v1 아래 전체",
+  );
   fireEvent.click(attest());
   fireEvent.click(screen.getByRole("button", { name: "대상 등록" }));
   await screen.findByRole("button", { name: "TXT 레코드 확인" });
@@ -273,7 +275,9 @@ it("시안 v91 모양: 소유 확인 필요 딱지 · 등록 칸은 접혀 있�
   render(<TargetApprovalPanel requestLimit={4} url={url} disabled={false} />);
   await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(1));
   expect(screen.getByText("소유 확인 필요")).toBeVisible();
-  expect(screen.getByText(/아직 승인되지 않은 대상입니다/)).toHaveTextContent("owned.example.test");
+  // 머리는 제목 한 줄 + 설명 한 줄(사용자 12/14) — 주소는 바로 위 주소 칸에 있어 다시 적지 않는다
+  expect(screen.getByText("아직 승인되지 않은 대상입니다")).toBeVisible();
+  expect(screen.getByText(/대상을 등록하면 도메인 DNS에 추가할 TXT 레코드가 나옵니다/)).toBeVisible();
   // 접혀 있을 때는 입력칸이 없다 (시안처럼 한 줄 + 버튼)
   expect(screen.queryByRole("checkbox", { name: /점검 권한이 있고/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "대상 등록하기" }));
@@ -382,8 +386,9 @@ describe("주소 옆 인증 칸 모드(openSignal · onStatus)", () => {
     vi.mocked(apiFetch).mockRejectedValueOnce(new Error("network"));
     render(<TargetApprovalPanel requestLimit={4} url={url} disabled={false} openSignal={0} onStatus={onStatus} />);
     await waitFor(() => expect(onStatus).toHaveBeenLastCalledWith("uncertain"));
-    // 접혀 있어도 다시 조회는 보인다
+    // 접혀 있어도 다시 조회는 보인다(상자 머리가 없으니 실패 글도 같이)
     expect(screen.getByRole("button", { name: "대상 승인 다시 조회" })).toBeInTheDocument();
+    expect(screen.getByText(/대상 승인을 확인하지 못했습니다/)).toBeInTheDocument();
     cleanup();
     vi.mocked(apiFetch).mockReset();
     vi.mocked(apiFetch).mockRejectedValueOnce(new ApiError(404, "unsupported"));
@@ -409,6 +414,11 @@ describe("주소 옆 인증 칸 모드(openSignal · onStatus)", () => {
     expect(screen.getByRole("button", { name: "대상 등록" })).toBeDisabled();
     expect(screen.getByText(/승인 상태를 확인하지 못했습니다/)).toBeInTheDocument();
     expect(screen.queryByText(/아직 승인되지 않은 대상입니다/)).toBeNull();
+    // 펼친 상자에선 머리와 같은 뜻의 실패 글을 밑에 또 적지 않고, 다시 조회는 등록 버튼 옆에 둔다(사용자 12/14)
+    expect(screen.queryByText(/대상 승인을 확인하지 못했습니다/)).toBeNull();
+    expect(screen.getByRole("button", { name: "대상 승인 다시 조회" }).parentElement).toBe(
+      screen.getByRole("button", { name: "대상 등록" }).parentElement,
+    );
     // 다시 물어 답을 받으면 등록할 수 있다
     vi.mocked(apiFetch).mockResolvedValueOnce({});
     fireEvent.click(screen.getByRole("button", { name: "대상 승인 다시 조회" }));
