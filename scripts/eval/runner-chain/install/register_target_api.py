@@ -20,7 +20,7 @@ import jindo_paths as jp  # noqa: E402
 R = jp.STATE
 BASE = "http://127.0.0.1:" + (os.environ.get("JINDO_PRODUCT_PORT") or os.environ.get("PRODUCT_PORT") or "48787")
 # web/src/workbench/views/live/TargetApprovalPanel.tsx TARGET_READONLY_STATEMENT · TARGET_APPROVAL_HOURS (dev 2d17c151)
-READONLY = "이 대상의 점검 권한이 있고, 승인 경로는 조회(GET · HEAD)해도 데이터가 바뀌지 않습니다"
+READONLY = "이 대상의 점검 권한이 있고, 승인 경로는 조회(GET / HEAD)해도 데이터가 바뀌지 않습니다"
 HOURS = 4
 
 
