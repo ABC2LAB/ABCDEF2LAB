@@ -57,19 +57,19 @@ it("http 대상도 등록 칸을 그리고 TLS 고정값 없는 승인을 받는
   const plain = { ...approved, origin: "http://owned.example.test", port: 80, tls_spki_sha256: undefined };
   vi.mocked(apiFetch).mockResolvedValueOnce({ target: plain });
   render(<TargetApprovalPanel requestLimit={4} url={plainURL} disabled={false} />);
-  await screen.findByText(/서버가 확인한 연결 .*TLS 없음\(http\)/);
-  // 노란 평문 고지 상자는 없다(사용자 12/14) — 평문이라는 건 위 연결 줄의 'TLS 없음(http)'이 말한다
+  await screen.findByRole("button", { name: "승인 철회" });
+  // 노란 평문 고지 상자는 없다(사용자 12/14)
   expect(screen.queryByText(/암호화하지 않는 주소/)).toBeNull();
   cleanup();
   vi.mocked(apiFetch).mockResolvedValueOnce({ target: { ...plain, tls_spki_sha256: "a".repeat(64) } });
   render(<TargetApprovalPanel requestLimit={4} url={plainURL} disabled={false} />);
   await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(2));
-  expect(screen.queryByText(/서버가 확인한 연결/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "승인 철회" })).toBeNull();
 });
 it("평문 고지 상자는 https 승인 대상에도 http 등록 칸에도 없다(사용자 12/14)", async () => {
   vi.mocked(apiFetch).mockResolvedValueOnce({ target: approved });
   render(<TargetApprovalPanel requestLimit={4} url={url} disabled={false} />);
-  await screen.findByText(/서버가 확인한 연결 .*TLS 공개키/);
+  await screen.findByRole("button", { name: "승인 철회" });
   expect(screen.queryByText(/암호화하지 않는 주소/)).toBeNull();
   cleanup();
   vi.mocked(apiFetch).mockResolvedValueOnce({});
@@ -159,10 +159,11 @@ it("경로 · 점검 근거 글 · 유효 시간 칸 없이, 주소의 경로를
     valid_hours: 4,
   });
 });
-it("승인된 대상의 만료는 읽을 수 있는 현지 시각으로 보인다", async () => {
+it("승인된 대상 줄엔 만료 시각을 두지 않는다(사용자 12/15) — 범위 확인 뒤 오른쪽 안전 장치에 나온다", async () => {
   vi.mocked(apiFetch).mockResolvedValueOnce({ target: approved });
   render(<TargetApprovalPanel requestLimit={4} url={url} disabled={false} />);
-  await screen.findByText(new RegExp(`만료 ${dateTimeOf(approved.expires_at)}`));
+  await screen.findByRole("button", { name: "승인 철회" });
+  expect(screen.queryByText(new RegExp(dateTimeOf(approved.expires_at)))).toBeNull();
   expect(screen.queryByText(/2099-01-01T00:00:00Z/)).toBeNull();
 });
 it.each([
@@ -350,11 +351,19 @@ it("설치 상한으로 등록하고 등록·승인 화면에 회차당 요청 �
   cleanup();
   vi.mocked(apiFetch).mockResolvedValueOnce({ target: { ...approved, requests: 400, path_prefixes: ["/"] } });
   render(<TargetApprovalPanel url={url} disabled={false} requestLimit={400} />);
-  await screen.findByText(/회차당 요청 상한 400, 만료/);
-  // 칸마다 이름이 붙어 경로 '/' 가 구분자와 겹치지 않는다(사용자 12/15)
-  const line = document.getElementById("targetApprovedLine") as HTMLElement;
-  expect(line.textContent).toMatch(/^인증 경로 \/, 메서드 GET\/HEAD, 회차당 요청 상한 400, 만료 /);
-  expect(line.textContent).not.toMatch(/\/ \//);
+  await screen.findByRole("button", { name: "승인 철회" });
+  // 승인된 대상은 주소 밑에 [승인 철회]만 — 인증 경로 / 메서드 / 상한 / 만료, 서버가 확인한 연결 줄은 없다(사용자 12/15)
+  const box = document.getElementById("targetApproval") as HTMLElement;
+  for (const t of [
+    "인증 경로",
+    "메서드",
+    "회차당 요청 상한",
+    "만료",
+    "서버가 확인한 연결",
+    "10.200.1.10",
+    "TLS 공개키",
+  ])
+    expect(box).not.toHaveTextContent(t);
 });
 
 // 새 점검 주소 옆 인증 칸(사용자 11/24): 상자는 머리 딱지 · 접힌 상자 없이 열리고, 상태는 onStatus 로 부모에 알린다
@@ -394,7 +403,7 @@ describe("주소 옆 인증 칸 모드(openSignal · onStatus)", () => {
     vi.mocked(apiFetch).mockResolvedValueOnce({ target: approved });
     render(<TargetApprovalPanel requestLimit={4} url={url} disabled={false} openSignal={0} onStatus={onStatus} />);
     await waitFor(() => expect(onStatus).toHaveBeenLastCalledWith("approved"));
-    expect(screen.getByText(/서버가 확인한 연결/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "승인 철회" })).toBeInTheDocument();
     expect(screen.queryByText("승인된 대상")).toBeNull();
   });
 

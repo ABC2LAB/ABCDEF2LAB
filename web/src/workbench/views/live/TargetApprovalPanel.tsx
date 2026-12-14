@@ -5,7 +5,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, apiFetch } from "@/lib/diagnosis/api";
 
 import { cx } from "../../lib/cx";
-import { dateTimeOf } from "../../live/map";
 import { Icon } from "../../ui/icons";
 import { HelpTip } from "../../ui/parts";
 import s from "../../workbench.module.css";
@@ -59,8 +58,8 @@ const reasons: Record<string, string> = {
   readonly_scope_required: "GET/HEAD 경로와 비변경 승인 근거를 구체적으로 등록하세요.",
   invalid_path_scope: "허용 경로 형식을 확인하세요. query/fragment/인코딩은 허용하지 않습니다.",
 };
-// http 대상(C22) 노란 고지 상자는 [URL 인증] 칸과 승인된 줄 밑에서 뺐다(사용자 12/14). 평문이라는 사실은 승인된 줄의
-// 'TLS 없음(http)'과 범위 확인 뒤 오른쪽 안전 장치 '암호화하지 않는 주소 (http)' 줄에 남는다
+// http 대상(C22) 노란 고지 상자는 [URL 인증] 칸과 승인된 줄 밑에서 뺐다(사용자 12/14). 평문이라는 사실은 범위 확인 뒤
+// 오른쪽 안전 장치 '암호화하지 않는 주소 (http)' 줄에 남는다
 
 function originOf(raw: string): string {
   try {
@@ -318,27 +317,18 @@ export function TargetApprovalPanel({
     </>
   );
 
-  // 승인된 대상: 시안처럼 상자 없이 주소 밑 한 줄
+  // 승인된 대상: 상자 없이 주소 밑에 [승인 철회]만. 인증 경로 / 메서드 / 회차당 요청 상한 / 만료 줄과
+  // '서버가 확인한 연결(IP / 포트 / TLS 공개키)' 줄은 뺐다(사용자 12/15) — 경로 / 메서드 / 상한 / 만료는 범위 확인 뒤
+  // 오른쪽 안전 장치에 다시 나온다
   if (selected?.state === "approved") {
     return (
       <div className={cx(s.tgt, s.field)} id="targetApproval">
         <div className={s.hostline}>
           {inline ? null : <span className={cx(s.pill, s.ok)}>승인된 대상</span>}
-          {/* 칸마다 이름을 붙이고 쉼표로 나눈다. 경로가 '/' 일 때 '/ / GET …'처럼 구분자와 겹쳐 읽히던 것(사용자 12/15) */}
-          <span className={s.help} id="targetApprovedLine">
-            {`인증 경로 ${(selected.path_prefixes ?? []).join(", ")}, 메서드 ${(selected.methods ?? []).join("/")}, 회차당 요청 상한 ${selected.requests}, 만료 ${dateTimeOf(selected.expires_at) || selected.expires_at}`}
-          </span>
           <button className={cx(s.btn, s.sm)} type="button" disabled={off} onClick={() => void change("revoke")}>
             승인 철회
           </button>
         </div>
-        <span className={s.help}>
-          {`서버가 확인한 연결 / IP ${(selected.addresses ?? []).join(", ") || "—"} / 포트 ${selected.port} / ${
-            selected.origin.startsWith("http://")
-              ? "TLS 없음(http)"
-              : `TLS 공개키 ${selected.tls_spki_sha256 ? `${selected.tls_spki_sha256.slice(0, 16)}…` : "—"}`
-          }`}
-        </span>
         {tail}
       </div>
     );
