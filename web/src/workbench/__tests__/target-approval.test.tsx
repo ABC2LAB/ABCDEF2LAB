@@ -94,8 +94,8 @@ it("등록 화면에 GET/HEAD · query 무해성을 서버가 검증하지 않�
   // 진술 체크 한 줄은 늘 보이고, 무해성 미검증 고지 등 원래 고지 문장은 (?) 메모를 열면 보인다(사용자 11/18 · 11/24)
   const note = document.getElementById("targetHarmlessNote") as HTMLElement;
   expect(note).toHaveTextContent(TARGET_READONLY_STATEMENT);
-  // [URL 인증] 상자라 진술도 '인증 경로'(사용자 12/14)
-  expect(note).toHaveTextContent("인증 경로는 조회해도 데이터가 바뀌지 않습니다");
+  // 아주 짧게(사용자 12/15)
+  expect(TARGET_READONLY_STATEMENT).toBe("점검 권한이 있고 조회는 안전합니다");
   // 체크 줄 글엔 괄호 덧말이 없다(사용자 12/14)
   expect(TARGET_READONLY_STATEMENT).not.toMatch(/[()]/);
   expect(TARGET_WRITE_STATEMENT).not.toMatch(/[()]/);
@@ -246,14 +246,14 @@ it("새 origin에는 이전 대상의 쓰기 동의가 넘어가지 않는다", 
   const view = render(<TargetApprovalPanel requestLimit={4} url={url} disabled={false} allowStateChanges />);
   await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(1));
   fireEvent.click(screen.getByRole("button", { name: "대상 등록하기" }));
-  const write = () => screen.getByRole("checkbox", { name: /복구 가능한 시험 환경이라 쓰기/ });
+  const write = () => screen.getByRole("checkbox", { name: /^시험 환경입니다/ });
   // 쓰기 동의는 한 줄(동의하는 뜻)만 보이고 실제 집행 설명은 (?) 메모에 둔다(사용자 12/11 '말 좀 줄이자')
   const label = write().closest("label") as HTMLElement;
   const note = within(label).getByRole("note", { hidden: true });
   expect(note).not.toBeVisible();
   // 쓰기 동의는 AI 자동 모드가 건마다 묻지 않고 보낸다는 뜻까지 담는다(C21, #525 이경준 리뷰). 이 체크가 실제로 허락하는
   // 핵심이라 (?)를 열지 않아도 보이는 한 줄에 둔다(#1314 민준 리뷰 P2) — 숨은 메모가 아니라 한 줄에서 나온 이름이어야 한다
-  expect(write()).toHaveAccessibleName(/AI 자동 승인은 건마다 묻지 않고 보냅니다/);
+  expect(write()).toHaveAccessibleName(/AI 자동 승인은 묻지 않음/);
   expect(note).not.toHaveTextContent(/AI 자동 승인/);
   fireEvent.click(within(label).getByRole("button", { name: "쓰기 승인 설명 보기" }));
   expect(note).toBeVisible();

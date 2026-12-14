@@ -265,7 +265,7 @@ def fill_new_scan(page: Page, plan: dict, scan: dict, st: Step) -> None:
     st.state_flags = {"external": external, "consented": consented}
     # 시작 확인 두 칸(#866: 제외 경로 검토·복사본/백업). 둘 다 체크해야 '승인 범위 확인'이 켜진다. 리허설 대상(VAmPI)은
     # 매번 새로 띄운 연습 대상이고 제외 경로를 넣었으므로 운영자 확인을 대신 체크한다.
-    for label in ("GET으로 상태가 바뀌는 주소를 확인해", "점검 대상이 복사본"):
+    for label in ("위험한 주소는 제외 경로에", "복사본이거나 백업이"):
         box = page.get_by_role("checkbox", name=re.compile(label))
         if box.count():
             box.first.check()

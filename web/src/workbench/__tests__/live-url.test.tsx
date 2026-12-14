@@ -192,8 +192,9 @@ const exclusionsBox = () =>
   screen.getByRole("checkbox", { name: (n: string) => n.startsWith(EXCLUSIONS_REVIEWED_STATEMENT) });
 const backupBox = () => screen.getByRole("checkbox", { name: BACKUP_CONFIRMED_STATEMENT });
 
-it("시작 확인 체크 줄 글엔 괄호 덧말이 없다(사용자 12/14)", () => {
-  expect(BACKUP_CONFIRMED_STATEMENT).toBe("점검 대상이 복사본이거나, 원본이면 백업이 있습니다.");
+it("시작 확인 체크 줄 글은 아주 짧고(사용자 12/15) 괄호 덧말이 없다(사용자 12/14)", () => {
+  expect(EXCLUSIONS_REVIEWED_STATEMENT).toBe("위험한 주소는 제외 경로에 넣었습니다");
+  expect(BACKUP_CONFIRMED_STATEMENT).toBe("복사본이거나 백업이 있습니다");
   for (const t of [EXCLUSIONS_REVIEWED_STATEMENT, BACKUP_CONFIRMED_STATEMENT]) expect(t).not.toMatch(/[()]/);
 });
 /** 오른쪽 요약 '약관 동의'에서 시작 확인 두 진술에 체크한다(사용자 11/24, 원래 2쪽 점검 설정). 둘 다 있어야 '승인 범위 확인'이 켜진다. 이미 체크한 칸은 그대로 둔다. */
@@ -4018,7 +4019,7 @@ it("선택적 승인 범위는 읽기 사전 승인과 쓰기 건별 확인을 �
   expect(note).toBeVisible();
   expect(note).toHaveTextContent("GET / HEAD 와 query 도 상태를 바꿀 수 있고, 서버는 그 무해성을 검증하지 않습니다");
   expect(note).toHaveTextContent("/delete?id=3");
-  // 제외 경로는 경로 단위: query 없이 넣으면 된다는 안내. 그런 주소가 없으면 그대로 체크한다
+  // 제외 경로는 경로 단위: query 없이 넣으면 된다는 안내. 그런 주소가 없으면 그대로 체크한다(짧아진 체크 줄 글이 뺀 뜻)
   expect(note).toHaveTextContent("/delete처럼 경로만 넣으면 query 와 상관없이 빠집니다");
   expect(note).toHaveTextContent("그런 주소가 없으면 그대로 체크하세요");
   // Esc 로 메모만 닫힌다: 바깥(상세 서랍을 닫는 전역 Esc)으로 퍼지지 않고, 포커스는 (?) 버튼으로

@@ -41,11 +41,12 @@ export const TARGET_APPROVAL_HOURS = 4;
  * 점검 근거(서버 readonly_basis): 계약상 운영자 진술이고 서버는 길이(20자 이상)만 본다. 글 칸 대신(사용자 11/24) 운영자가 이 문장에
  * 체크해야만 진술로 보낸다 — 체크 없이 프로그램이 대신 채우지 않는다.
  */
-// 체크 줄 글엔 괄호 덧말을 두지 않는다(사용자 12/14) — 메서드 이름은 (?) 메모에 있다
-export const TARGET_READONLY_STATEMENT = "이 대상의 점검 권한이 있고, 인증 경로는 조회해도 데이터가 바뀌지 않습니다";
+// 체크 줄 글엔 괄호 덧말을 두지 않는다(사용자 12/14) — 메서드 이름은 (?) 메모에 있다. 아주 짧게(사용자 12/15). 서버는 바이트
+// 길이 20 이상만 본다
+export const TARGET_READONLY_STATEMENT = "점검 권한이 있고 조회는 안전합니다";
 /** 쓰기 승인 동의 한 줄(대상 등록 때 POST · PUT · PATCH 까지 열 때). 실제 집행 설명은 (?) 메모에 둔다 */
-export const TARGET_WRITE_STATEMENT =
-  "복구 가능한 시험 환경이라 쓰기로 데이터가 바뀌어도 됩니다 / AI 자동 승인은 건마다 묻지 않고 보냅니다";
+// 아주 짧게(사용자 12/15). AI 자동 승인이 묻지 않는다는 말은 한 줄에 남긴다(#1314 민준 리뷰 P2)
+export const TARGET_WRITE_STATEMENT = "시험 환경입니다 / AI 자동 승인은 묻지 않음";
 // 대상 승인 조회(resolve)가 실패했을 때 글('대상 목록을 다시 조회해 주세요'는 뺐다, 사용자 12/14)
 const LOOKUP_FAILED = "대상 승인을 확인하지 못했습니다.";
 const reasons: Record<string, string> = {

@@ -130,11 +130,11 @@ async function eventually(read,predicate,code,ms=60000,intervalMs=150){const end
   await wait("document.querySelector('section[data-view=new]')?.innerText.includes('인증됨')",'approved_root_scope_not_reused');
   check(((await stats())['POST /api/Users']||0)===initialPOST,'state_change_before_start');await screenshot(mode+'-new');
   check(profileOptionState(await profileSnapshot(),expectedProfile)==='selected','installed_workflow_selection_changed');
-  for(const statement of ['GET으로 상태가 바뀌는 주소를 확인해','점검 대상이 복사본(시험 환경)이거나']){
+  for(const statement of ['위험한 주소는 제외 경로에','복사본이거나 백업이']){
    check(await evaluate(`(()=>{const e=Array.from(document.querySelectorAll('section[data-view=new] label')).find(l=>l.textContent.includes(${JSON.stringify(statement)}))?.querySelector('input[type=checkbox]');if(!e||e.disabled)return false;if(!e.checked)e.click();return e.checked})()`),'new_scan_confirmation_missing');
   }
   await click('승인 범위 확인');await wait("!!document.querySelector('section[data-view=scope]:not([hidden])')||Array.from(document.querySelectorAll('section[data-view=new]:not([hidden]) button')).some(b=>b.textContent.trim()==='점검 시작')",'prestart_scope_missing');check(draftInputObserved,'workflow_input_not_sent_from_browser');check(draftProfileObserved,'workflow_profile_not_sent_from_browser');
-  check(await evaluate("(()=>{const a=Array.from(document.querySelectorAll('section[data-view=new] label')).filter(l=>l.textContent.includes('GET으로 상태가 바뀌는 주소를 확인해')||l.textContent.includes('점검 대상이 복사본(시험 환경)이거나'));return a.length===2&&a.every(l=>l.querySelector('input[type=checkbox]')?.checked)})()"),'start_confirmation_unavailable');
+  check(await evaluate("(()=>{const a=Array.from(document.querySelectorAll('section[data-view=new] label')).filter(l=>l.textContent.includes('위험한 주소는 제외 경로에')||l.textContent.includes('복사본이거나 백업이'));return a.length===2&&a.every(l=>l.querySelector('input[type=checkbox]')?.checked)})()"),'start_confirmation_unavailable');
   if(await evaluate("!!document.querySelector('section[data-view=scope]:not([hidden])')")){
    await wait(`Array.from(document.querySelectorAll('${visible} input[type=checkbox]')).some(e=>!e.disabled)`,'start_confirmation_unavailable');await evaluate(`Array.from(document.querySelectorAll('${visible} input[type=checkbox]')).find(e=>!e.disabled).click()`);
   }else{
