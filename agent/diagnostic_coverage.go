@@ -433,8 +433,25 @@ type coverageToolScope struct {
 	methods  E2HTTPModelMethods
 }
 
+// coverageDuplicateRule은 유형 중복 거절 끝에 한 번 붙이는 규칙이다. coverageSignalNotTried는 tried와 signals에 같은 유형을
+// 함께 적었을 때만 더한다. 2026-12-15 qwen4 Juice Shop: 시험했고 이상 신호도 본 유형을 두 곳에 적어, 어느 칸끼리 겹쳤는지
+// 없는 "appears more than once"만 받고 같은 항목을 여섯 번 다시 보냈다(그중 셋은 이미 거절된 배치 그대로).
+const (
+	coverageDuplicateRule  = "list each kind in exactly one of tried, not_applicable, untested or signals"
+	coverageSignalNotTried = "a kind you tested whose response showed an anomaly without a concluded candidate or exclusion goes only in signals, not also in tried"
+)
+
+// coverageDuplicate는 겹친 유형 하나를 어느 칸끼리 겹쳤는지와 함께 적는다.
+func coverageDuplicate(kind, first, again string) string {
+	if first == again {
+		return fmt.Sprintf("kind %q appears more than once (twice in %s)", kind, first)
+	}
+	return fmt.Sprintf("kind %q appears more than once (in %s and %s)", kind, first, again)
+}
+
 // checkCoverageEntry는 적은 유형이 항목마다 한 번씩(tried·not_applicable·untested·signals 가운데 한 곳) 있는지, 자산이 작업
-// 범위의 endpoint인지 본다.
+// 범위의 endpoint인지 본다. 겹친 유형은 다시 보낼 때 한 번에 고치도록 그 항목에서 겹친 것을 모두 칸 이름과 함께 돌려준다.
+// 모르는 유형·빈 이유 같은 다른 문제는 지금처럼 처음 것만 바로 돌려준다.
 func checkCoverageEntry(e coverageEntry, known map[int64]bool) string {
 	if len(e.AssetIDs) == 0 || len(e.AssetIDs) > db.MaxTaskAssetMutationCount {
 		return fmt.Sprintf("asset_ids must have 1 to %d endpoint asset ids", db.MaxTaskAssetMutationCount)
@@ -444,19 +461,28 @@ func checkCoverageEntry(e coverageEntry, known map[int64]bool) string {
 			return fmt.Sprintf("asset %d is not an endpoint asset of this task (use list_assets with type endpoint)", id)
 		}
 	}
-	seen := make(map[string]bool, len(coverageKinds))
-	mark := func(kind string) string {
+	where := make(map[string]string, len(coverageKinds))
+	reported := make(map[string]bool)
+	var duplicates []string
+	signalTried := false
+	mark := func(kind, group string) string {
 		if !slices.Contains(coverageKinds, kind) {
 			return fmt.Sprintf("unknown kind %q (kinds: %s)", kind, strings.Join(coverageKinds, ", "))
 		}
-		if seen[kind] {
-			return fmt.Sprintf("kind %q appears more than once", kind)
+		first, seen := where[kind]
+		if !seen {
+			where[kind] = group
+			return ""
 		}
-		seen[kind] = true
+		if !reported[kind] {
+			reported[kind] = true
+			duplicates = append(duplicates, coverageDuplicate(kind, first, group))
+			signalTried = signalTried || (first == "tried" && group == "signals")
+		}
 		return ""
 	}
 	for _, kind := range e.Tried {
-		if problem := mark(kind); problem != "" {
+		if problem := mark(kind, "tried"); problem != "" {
 			return problem
 		}
 	}
@@ -473,7 +499,7 @@ func checkCoverageEntry(e coverageEntry, known map[int64]bool) string {
 				return "each " + group.name + " item needs kinds"
 			}
 			for _, kind := range n.Kinds {
-				if problem := mark(kind); problem != "" {
+				if problem := mark(kind, group.name); problem != "" {
 					return problem
 				}
 			}
@@ -487,12 +513,19 @@ func checkCoverageEntry(e coverageEntry, known map[int64]bool) string {
 			return "each signals item needs kinds"
 		}
 		for _, kind := range signal.Kinds {
-			if problem := mark(kind); problem != "" {
+			if problem := mark(kind, "signals"); problem != "" {
 				return problem
 			}
 		}
 	}
-	return ""
+	if len(duplicates) == 0 {
+		return ""
+	}
+	out := strings.Join(duplicates, "; ") + "; " + coverageDuplicateRule
+	if signalTried {
+		out += "; " + coverageSignalNotTried
+	}
+	return out
 }
 
 // 입력에서만 신호 자산 범위를 요구한다. 저장된 옛 다자산 기록은 asset_ids 없이도 읽는다.
