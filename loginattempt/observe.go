@@ -113,6 +113,30 @@ func requestCookies(h http.Header) map[string]string {
 	return out
 }
 
+// requestCookieValues는 요청이 실은 쿠키 이름마다 실린 값 전부다. 같은 이름이 여러 번 실릴 수 있다(경로가 다른 브라우저
+// 쿠키, curl -b 두 번).
+func requestCookieValues(h http.Header) map[string][]string {
+	out := map[string][]string{}
+	for _, c := range (&http.Request{Header: h}).Cookies() {
+		out[c.Name] = append(out[c.Name], c.Value)
+	}
+	return out
+}
+
+// soleCookie는 그 이름 쿠키가 한 값으로만 실렸으면 그 값이다. 다른 값이 함께 실렸으면 false다: 대상마다 첫 값·끝 값 가운데
+// 무엇을 쓰는지 몰라, 끝 값으로 귀속하면 대상이 처리한 계정과 다른 계정에 붙는다(Codex Blue P1, 12/15).
+func soleCookie(values []string) (string, bool) {
+	if len(values) == 0 {
+		return "", false
+	}
+	for _, v := range values[1:] {
+		if v != values[0] {
+			return "", false
+		}
+	}
+	return values[0], true
+}
+
 // tokenLike는 세션 토큰 후보 값인지 본다. 사람이 읽는 메시지(공백)·메일 주소(@)·경로는 뺀다. 계약 밖 해석이라
 // 길이 하한은 설정값으로 둔다.
 func tokenLike(v string, minBytes int) bool {

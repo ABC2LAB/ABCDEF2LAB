@@ -1058,71 +1058,100 @@ func (t *Tracker) anonymousLocked(h http.Header) bool {
 
 // carrierLocked는 요청이 실은 세션의 시도(가장 늦은 것)와 실어 보낸 방식을 찾는다.
 func (t *Tracker) carrierLocked(h http.Header) (*attempt, string, *token) {
-	sent := requestCookies(h)
+	sent := requestCookieValues(h)
 	for i := len(t.attempts) - 1; i >= 0; i-- {
 		a := t.attempts[i]
 		if !a.done || a.seeded || a.row.Transport != TransportSent {
 			continue
 		}
 		for name, value := range a.cookies {
-			if sent[name] == value {
+			if v, ok := soleCookie(sent[name]); ok && v == value {
 				return a, "cookie", nil
 			}
 		}
-		for k := range a.tokens {
-			tk := &a.tokens[k]
-			if sentAs, ok := tokenCarrier(h, sent, tk.value); ok {
-				return a, sentAs, tk
-			}
+		if sentAs, k, ok := tokenCarrier(h, sent, a.tokens); ok {
+			return a, sentAs, &a.tokens[k]
 		}
 	}
 	return nil, "", nil
 }
 
-// tokenCarrier는 토큰 값 value가 실린 자리를 정해진 순서로 찾아 전달 방식(session_sent_as)으로 준다. Cookie가 아닌 헤더를
-// 이름 순으로 먼저 본다(Authorization과 쿠키에 함께 실리면 Authorization). 다음은 값이 토큰과 정확히 같은 쿠키를 이름 순으로
-// 보고 `Cookie:<이름>=`으로 적는다. 헤더 맵을 그냥 돌면 같은 요청에서도 실행마다 다른 자리가 잡혔고, 쿠키에 실린 토큰은
-// Cookie 헤더 앞부분(다른 쿠키들)을 접두로 잘라 적어 뒤 요청과 맞지 않았다(qwen4 3차 탐색 B 세션 미귀속, 12/15). 쿠키 값
-// 안에 토큰이 섞여 있으면 전처럼 Cookie 헤더 접두로 적는다(그 요청을 세션 실은 요청으로 보는 데만 쓰인다).
-func tokenCarrier(h http.Header, cookies map[string]string, value string) (string, bool) {
+// tokenCarrier는 시도의 토큰들 가운데 요청에 실린 것과 그 자리를 정해진 순서로 찾아 전달 방식(session_sent_as)과 토큰 위치를
+// 준다. 모든 토큰에 대해 Cookie가 아닌 헤더를 이름 순으로 먼저 보고(Authorization과 쿠키에 함께 실리면 Authorization), 다음은
+// 한 값으로만 실린 쿠키 가운데 값이 토큰과 정확히 같은 것을 이름 순으로 보고 `Cookie:<이름>=`으로 적는다. 헤더 맵을 그냥 돌면
+// 같은 요청에서도 실행마다 다른 자리가 잡혔고, 쿠키에 실린 토큰은 Cookie 헤더 앞부분(다른 쿠키들)을 접두로 잘라 적어 뒤 요청과
+// 맞지 않았다(qwen4 3차 탐색 B 세션 미귀속, 12/15). 토큰마다 따로 찾으면 토큰 순서(JSON 응답 순회)에 따라 refresh 토큰
+// 쿠키가 access 토큰 헤더보다 먼저 잡힌다(Codex Blue P1). 쿠키 값 안에 토큰이 섞여 있으면 전처럼 Cookie 헤더 접두로 적는다
+// (그 요청을 세션 실은 요청으로 보는 데만 쓰인다). 그 접두가 `Cookie:<이름>=` 모양이면 그 이름 쿠키로 오인되므로 쓰지 않는다.
+func tokenCarrier(h http.Header, cookies map[string][]string, tokens []token) (string, int, bool) {
+	order := make([]int, len(tokens))
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(i, j int) bool {
+		x, y := tokens[order[i]], tokens[order[j]]
+		if x.source != y.source {
+			return x.source < y.source
+		}
+		if x.name != y.name {
+			return x.name < y.name
+		}
+		return x.value < y.value
+	})
 	names := make([]string, 0, len(h))
 	for name := range h {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	prefixIn := func(name string) (string, bool) {
+	prefixIn := func(name string) (string, int, bool) {
 		for _, v := range h[name] {
-			if idx := strings.Index(v, value); idx >= 0 {
-				prefix := v[:idx]
-				if len(prefix) > maxSentAsPrefix {
-					prefix = prefix[:maxSentAsPrefix]
+			for _, k := range order {
+				if idx := strings.Index(v, tokens[k].value); idx >= 0 {
+					prefix := v[:idx]
+					if len(prefix) > maxSentAsPrefix {
+						prefix = prefix[:maxSentAsPrefix]
+					}
+					return http.CanonicalHeaderKey(name) + ":" + prefix, k, true
 				}
-				return http.CanonicalHeaderKey(name) + ":" + prefix, true
 			}
 		}
-		return "", false
+		return "", 0, false
 	}
 	for _, name := range names {
 		if http.CanonicalHeaderKey(name) == "Cookie" {
 			continue
 		}
-		if sentAs, ok := prefixIn(name); ok {
-			return sentAs, true
+		if sentAs, k, ok := prefixIn(name); ok {
+			return sentAs, k, true
 		}
 	}
-	for _, name := range sortedKeys(cookies) {
-		if cookies[name] == value && len(name) <= maxSentAsCookieName {
-			return cookieTokenSentAs(name), true
-		}
+	cookieNames := make([]string, 0, len(cookies))
+	for name := range cookies {
+		cookieNames = append(cookieNames, name)
 	}
-	for _, name := range names {
-		if http.CanonicalHeaderKey(name) == "Cookie" {
-			if sentAs, ok := prefixIn(name); ok {
-				return sentAs, true
+	sort.Strings(cookieNames)
+	for _, name := range cookieNames {
+		value, ok := soleCookie(cookies[name])
+		if !ok || len(name) > maxSentAsCookieName {
+			continue
+		}
+		for _, k := range order {
+			if tokens[k].value == value {
+				return cookieTokenSentAs(name), k, true
 			}
 		}
 	}
-	return "", false
+	for _, name := range names {
+		if http.CanonicalHeaderKey(name) != "Cookie" {
+			continue
+		}
+		if sentAs, k, ok := prefixIn(name); ok {
+			if _, clean := tokenCookieOf(sentAs); !clean {
+				return sentAs, k, true
+			}
+		}
+	}
+	return "", 0, false
 }
 
 // Observe는 로그인 시도가 아닌 요청을 보내고 받은 응답마다 부른다(정적 크롤·모델 요청 모두).
@@ -1182,9 +1211,9 @@ func (t *Tracker) observeLocked(req Request, resp Response, probe bool) {
 	}
 	if req.Method == "GET" && len(a.opened) < maxOpenedPerAttempt {
 		if sentAs == "cookie" {
-			sent := requestCookies(req.Header)
+			sent := requestCookieValues(req.Header)
 			for _, name := range sortedKeys(a.cookies) {
-				if sent[name] == a.cookies[name] {
+				if v, ok := soleCookie(sent[name]); ok && v == a.cookies[name] {
 					o.cookies = append(o.cookies, name)
 				}
 			}

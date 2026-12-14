@@ -16,18 +16,19 @@ type sentView interface {
 	// otherHeaderHas는 Cookie가 아닌 헤더 값 가운데 value와 정확히 같은 것이 있는지다.
 	otherHeaderHas(value string) bool
 	// cookieIs는 실은 쿠키 name의 값이 value인지다. 그 이름 쿠키가 없으면 빈 값으로 본다(requestCookies 맵 조회와 같다).
+	// 같은 이름이 서로 다른 값으로 여러 번 실렸으면 어느 값과도 같지 않다고 본다(soleCookie).
 	cookieIs(name, value string) bool
-	// anyCookieIs는 실은 쿠키 값 가운데 value가 있는지다.
+	// anyCookieIs는 실은 쿠키 값(같은 이름이 여러 번이면 그 값 전부) 가운데 value가 있는지다.
 	anyCookieIs(value string) bool
 }
 
 // rawSent는 원문 헤더 그대로의 비교다(지금 요청을 바로 귀속할 때).
 type rawSent struct {
 	h       http.Header
-	cookies map[string]string
+	cookies map[string][]string
 }
 
-func newRawSent(h http.Header) rawSent { return rawSent{h: h, cookies: requestCookies(h)} }
+func newRawSent(h http.Header) rawSent { return rawSent{h: h, cookies: requestCookieValues(h)} }
 
 func (r rawSent) headerHas(name, value string) bool {
 	for _, v := range r.h.Values(name) {
@@ -66,12 +67,21 @@ func (r rawSent) otherHeaderHas(value string) bool {
 	return false
 }
 
-func (r rawSent) cookieIs(name, value string) bool { return r.cookies[name] == value }
+func (r rawSent) cookieIs(name, value string) bool {
+	values, ok := r.cookies[name]
+	if !ok {
+		return value == ""
+	}
+	v, ok := soleCookie(values)
+	return ok && v == value
+}
 
 func (r rawSent) anyCookieIs(value string) bool {
-	for _, v := range r.cookies {
-		if v == value {
-			return true
+	for _, values := range r.cookies {
+		for _, v := range values {
+			if v == value {
+				return true
+			}
 		}
 	}
 	return false
@@ -90,12 +100,14 @@ type SentDigest struct {
 	others       map[sentDigestKey]bool
 	cookies      map[string]sentDigestKey
 	cookieValues map[sentDigestKey]bool
+	// ambiguous는 서로 다른 값으로 여러 번 실린 쿠키 이름이다(cookieIs가 어느 값과도 같지 않다고 본다).
+	ambiguous map[string]bool
 }
 
 // DigestSent는 요청 헤더에서 SentDigest를 만든다.
 func DigestSent(h http.Header) SentDigest {
 	d := SentDigest{headers: map[string]map[sentDigestKey]bool{}, named: map[string]map[sentDigestKey]bool{}, others: map[sentDigestKey]bool{},
-		cookies: map[string]sentDigestKey{}, cookieValues: map[sentDigestKey]bool{}}
+		cookies: map[string]sentDigestKey{}, cookieValues: map[sentDigestKey]bool{}, ambiguous: map[string]bool{}}
 	for name, values := range h {
 		canonical := http.CanonicalHeaderKey(name)
 		set, named := d.headers[name], d.named[canonical]
@@ -115,10 +127,16 @@ func DigestSent(h http.Header) SentDigest {
 			}
 		}
 	}
-	for name, value := range requestCookies(h) {
-		key := sentValueDigest(value)
-		d.cookies[name] = key
-		d.cookieValues[key] = true
+	for name, values := range requestCookieValues(h) {
+		for _, value := range values {
+			d.cookieValues[sentValueDigest(value)] = true
+		}
+		value, ok := soleCookie(values)
+		if !ok {
+			d.ambiguous[name] = true
+			continue
+		}
+		d.cookies[name] = sentValueDigest(value)
 	}
 	return d
 }
@@ -134,6 +152,9 @@ func (d SentDigest) anyNamedHas(name, value string) bool {
 func (d SentDigest) otherHeaderHas(value string) bool { return d.others[sentValueDigest(value)] }
 
 func (d SentDigest) cookieIs(name, value string) bool {
+	if d.ambiguous[name] {
+		return false
+	}
 	key, ok := d.cookies[name]
 	if !ok {
 		return value == ""
