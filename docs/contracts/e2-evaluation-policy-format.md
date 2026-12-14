@@ -75,7 +75,7 @@
 | `proxy.max_connections` | 정수 1…128 | factory·proxy, 포함 |
 | `runtime.max_worker_turns`, `max_tool_calls` | 정수 각각 1…1000 | factory·지문. 독립 backend는 현재 `max_tool_calls`만 명령 단위 예약 |
 | `runtime.worker_timeout_ms` | 정수 1…3600000 **ms** | factory·지문 ns |
-| `runtime.max_planner_rounds` | `uint64` 1…100 | factory·지문 |
+| `runtime.max_planner_rounds` | `uint64` 1…1000(`e2export.MaxPlannerRoundsLimit`, 2026-12-14 100에서 올림) | factory·지문 |
 | `runtime.max_intent_runs` | `uint64` 1…10 | factory·지문 |
 | `runtime.drain_timeout_ms` | 정수 1…120000 **ms** | factory·지문 ns |
 | `runtime.output_limit` | 정수 1…4194304 **바이트** | factory·지문 |
