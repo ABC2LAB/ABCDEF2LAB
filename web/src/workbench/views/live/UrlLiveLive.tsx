@@ -2093,11 +2093,12 @@ export function UrlReportLive() {
     sorted[0];
   const detailEntry = detail ? (sorted.find((e) => e.entry_id === detail) ?? null) : null;
   const profile = cap.kind === "v2" ? cap.catalog.profiles.find((p) => p.id === job.input.profile_id) : undefined;
-  let covSub = "읽는 중";
+  let covSub: string | null = "읽는 중";
   if (covPct !== null) covSub = `미검사 ${100 - covPct}%`;
   else if (cov.data && !cov.data.enabled) covSub = "이 점검에서 꺼짐";
   else if (cov.data) covSub = "검사 대상 자산 없음";
-  else if (covOff.forbidden) covSub = "이 점검에선 제공 안 함";
+  // 이 점검에서 커버리지를 주지 않으면(403) '—'만 둔다(사용자 12/14 — '이 점검에선 제공 안 함' 글 뺌)
+  else if (covOff.forbidden) covSub = null;
   else if (cov.error) covSub = "읽지 못함";
 
   // 탭: 화살표로 옮기고 고른 탭만 Tab 순서에 둔다 (시안 selTab)

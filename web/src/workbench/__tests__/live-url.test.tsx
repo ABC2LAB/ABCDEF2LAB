@@ -2206,6 +2206,19 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(document.getElementById("cFound")).toBeNull();
   });
 
+  it("보고서 회차 요약: 이 점검이 커버리지를 주지 않으면(403) 자산 커버리지는 '—'만 두고 까닭 글은 없다(사용자 12/14)", async () => {
+    saveHandle();
+    u.readURLStatus.mockResolvedValue({ ...completed, started_at: STARTED_AT, finished_at: FINISHED_AT });
+    a.fetchRemediation.mockResolvedValue({ task_id: 42, entries: [] });
+    a.fetchCoverage.mockRejectedValue(new ApiError(403, "HTTP 403"));
+    mount("report");
+    const strip = await screen.findByRole("region", { name: "회차 요약" });
+    await waitFor(() => expect(a.fetchCoverage).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(within(strip).getByText("자산 커버리지").parentElement).toHaveTextContent(/^자산 커버리지—$/),
+    );
+  });
+
   it("보고서 머리 메타(모델 · 토큰) 밑, 단계 줄 오른쪽 끝에 [이 주소로 다시 점검] — 누르면 이전 점검 값을 넘기고 새 점검으로 간다(사용자 11/27)", async () => {
     saveHandle();
     u.readURLStatus.mockResolvedValue({ ...completed, started_at: STARTED_AT, finished_at: FINISHED_AT });
