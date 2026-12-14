@@ -784,10 +784,8 @@ export function UrlNewScanLive() {
           ) : null}
         </section>
       );
-    } else if (consentValue.required && consentValue.consented) {
-      // 이미 동의한 설치는 한마디만(사용자 12/09 — 동의 출처 '설치 때 · 관리자 화면'과 시각은 뺌)
-      transferConsentBox = <p className={s.help}>외부 전송 동의됨</p>;
     }
+    // 이미 동의한 설치는 아무 글도 두지 않는다('외부 전송 동의됨' 한마디도 뺐다, 사용자 12/15)
   }
 
   // 절대규칙 6 고지 (시안 v52): 할 일을 제목으로, 자세한 설명 · 원래 고지 문장은 (?) 메모에. 범위 확인 앞뒤 모두 보인다

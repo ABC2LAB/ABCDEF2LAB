@@ -4127,8 +4127,9 @@ describe("외부 전송 동의(설치 때 한 번, 2026-11-26)", () => {
     expect(save).toBeDisabled();
     fireEvent.click(box);
     fireEvent.click(save);
-    // 동의한 뒤엔 한마디만 — 출처 · 시각은 보이지 않는다(사용자 12/09)
-    expect(await screen.findByText("외부 전송 동의됨")).toBeInTheDocument();
+    // 동의한 뒤엔 동의 칸이 사라지고 아무 글도 남기지 않는다('외부 전송 동의됨'도 뺐다, 사용자 12/15)
+    await waitFor(() => expect(screen.queryByRole("checkbox", { name: TRANSFER_STATEMENT })).toBeNull());
+    expect(screen.queryByText(/외부 전송 동의됨/)).toBeNull();
     expect(screen.queryByText(/관리자 화면|2026-11-26/)).toBeNull();
     expect(consentPosts()).toHaveLength(1);
     expect(JSON.parse(String(consentPosts()[0][1]?.body))).toEqual({
@@ -4142,12 +4143,12 @@ describe("외부 전송 동의(설치 때 한 번, 2026-11-26)", () => {
     // 회차별 동의 칸은 초안 입력에 만들지 않는다
     expect(u.createURLDraft.mock.calls[0][0]).not.toHaveProperty("external_test_accounts");
   });
-  it("설치 때 동의한 설치는 다시 묻지 않고 '외부 전송 동의됨' 한마디만 보인다(사용자 12/09 — 출처 · 시각 뺌)", async () => {
+  it("설치 때 동의한 설치는 다시 묻지 않고 동의 글도 두지 않는다('외부 전송 동의됨'도 뺌, 사용자 12/15)", async () => {
     await externalTarget("install");
-    expect(await within(summary()).findByText("외부 전송 동의됨")).toBeInTheDocument();
+    await waitFor(() => expect(rangeButton()).toBeEnabled());
+    expect(within(summary()).queryByText(/외부 전송 동의/)).toBeNull();
     expect(within(summary()).queryByText(/설치 때|2026-11-26/)).toBeNull();
     expect(screen.queryByRole("button", { name: "동의 남기기" })).toBeNull();
-    await waitFor(() => expect(rangeButton()).toBeEnabled());
     // 시험 계정이 있으면 외부 모델도 시험 계정으로 로그인한다(설치 동의가 다룸)
     expect(within(summary()).getByText("로그인").nextElementSibling).toHaveTextContent("시험 계정 로그인");
   });
