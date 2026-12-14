@@ -244,6 +244,8 @@ export function UrlNewScanLive() {
   const [resetAgreedRef, setResetAgreedRef] = useState("");
   // 대상 등록 동의 체크 줄을 그릴 자리(오른쪽 약관 동의 맨 위, 사용자 12/15)
   const [urlAuthConsentHost, setUrlAuthConsentHost] = useState<HTMLDivElement | null>(null);
+  // [대상 등록]을 그릴 자리('사이트 주소' 이름 옆 인증됨 자리, 사용자 12/15)
+  const [urlAuthActionHost, setUrlAuthActionHost] = useState<HTMLSpanElement | null>(null);
   const [planUnknown, setPlanUnknown] = useState(false);
   // 승인된 대상만 선언을 읽는다(선언은 승인된 대상에만 저장된다). 못 읽으면 '확정 단계 없음'으로 추정하지 않는다(규칙 5)
   const approvedTargetId = productTarget?.state === "approved" ? productTarget.id : null;
@@ -899,12 +901,14 @@ export function UrlNewScanLive() {
                     </div>
                     <div className={s.field}>
                       {/* 칸 이름은 '사이트 주소'('점검할' 은 뺐다, 사용자 12/14) */}
-                      {/* 인증됨 / TXT 확인 대기 딱지는 칸 이름 옆(사용자 12/15). 칸 이름(label) 밖에 두어 이름은 '사이트 주소' 그대로 */}
+                      {/* 인증됨 / TXT 확인 대기 딱지와 인증 전 [대상 등록]은 칸 이름 옆(사용자 12/15). 칸 이름(label) 밖에 두어
+                          이름은 '사이트 주소' 그대로 */}
                       <div className={s.lblrow}>
                         <label className={cx(s.lbl, s.must)} htmlFor="luUrl">
                           사이트 주소
                         </label>
                         <UrlAuthTag status={urlAuth} />
+                        <span ref={setUrlAuthActionHost} className={s["consent-slot"]} />
                       </div>
                       <div className={s.urlrow}>
                         <input
@@ -942,6 +946,7 @@ export function UrlNewScanLive() {
                       inline
                       onStatus={setUrlAuth}
                       consentHost={urlAuthConsentHost}
+                      actionHost={urlAuthActionHost}
                       onChanged={() => {
                         setAccountRevision((value) => value + 1);
                         if (handle && !job?.preparation_started) void runUrlAction("validate");

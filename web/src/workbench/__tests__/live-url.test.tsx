@@ -4356,7 +4356,7 @@ describe("보고서 조회 실패는 0건이 아니다 — '불러오지 못함'
   });
 });
 
-it("주소 밑 인증 줄: [URL 인증] 없이 답이 오면 주소 바로 밑에 '아직 인증되지 않은 대상입니다'와 [대상 등록], 승인되면 '사이트 주소' 이름 옆 '인증됨' (사용자 12/15)", async () => {
+it("주소 밑 인증 줄: [URL 인증] 없이 답이 오면 주소 바로 밑에 '아직 인증되지 않은 대상입니다', [대상 등록]과 승인 뒤 '인증됨'은 '사이트 주소' 이름 옆 (사용자 12/15)", async () => {
   const approvedTarget = {
     id: `target-${"b".repeat(32)}`,
     origin: "https://target.example",
@@ -4405,8 +4405,12 @@ it("주소 밑 인증 줄: [URL 인증] 없이 답이 오면 주소 바로 밑�
   });
   expect(terms).toContainElement(basis);
   expect(basis.compareDocumentPosition(exclusionsBox()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  const register = within(box).getByRole("button", { name: "대상 등록" });
-  expect(register.parentElement).toBe(line.parentElement);
+  // [대상 등록]은 주소 밑 줄이 아니라 '사이트 주소' 이름 옆(인증됨 자리, 사용자 12/15). 칸 이름(label) 밖이라 이름은 그대로
+  const nameLabel = screen.getByText("사이트 주소", { selector: "label" });
+  const register = screen.getByRole("button", { name: "대상 등록" });
+  expect(nameLabel.parentElement).toContainElement(register);
+  expect(nameLabel).not.toContainElement(register);
+  expect(box).not.toContainElement(register);
   expect(register).toBeDisabled();
   expect(register).toHaveAttribute("title", "오른쪽 약관 동의에 체크하세요");
   // 체크하면 마우스 글은 사라진다(이 설치 시험 틀엔 회차당 요청 상한이 없어 등록 자체는 꺼진 채)

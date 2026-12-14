@@ -97,3 +97,11 @@ it("새 점검 제목은 두 단 폼의 단 폭으로 가운데 여백을 셈한
   const col = head?.[2].match(/- 56px - (\d+)px\) \/ 2/);
   expect(col?.[1]).toBe(two?.[1]);
 });
+
+it("'사이트 주소' 이름 옆 [대상 등록]은 인증됨 딱지와 같은 높이다 — 인증되어 딱지로 바뀌어도 줄 높이가 그대로(사용자 12/15)", () => {
+  const rule = (sel: string) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, s]) => s.trim() === sel)?.[2] ?? "";
+  const height = (body: string) => Number(/(?:^|;)\s*height:\s*(\d+)px/.exec(body)?.[1] ?? Number.NaN);
+  expect(height(rule(".pill"))).toBe(22);
+  expect(height(rule(".lblrow .btn"))).toBe(height(rule(".pill")));
+  expect(rule(".lblrow")).toMatch(/min-height:\s*22px/);
+});

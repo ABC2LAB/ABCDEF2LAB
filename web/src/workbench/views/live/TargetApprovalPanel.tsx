@@ -124,6 +124,7 @@ export function TargetApprovalPanel({
   inline = false,
   onStatus,
   consentHost,
+  actionHost,
 }: {
   url: string;
   disabled: boolean;
@@ -145,6 +146,11 @@ export function TargetApprovalPanel({
    * null 이면 자리가 아직 없어 그리지 않는다.
    */
   consentHost?: HTMLElement | null;
+  /**
+   * 주소 밑 인증 줄의 [대상 등록]을 그릴 곳(새 점검 '사이트 주소' 이름 옆 인증됨 자리, 사용자 12/15). 없으면(undefined)
+   * 인증 줄 안에 두고, null 이면 자리가 아직 없어 그리지 않는다.
+   */
+  actionHost?: HTMLElement | null;
 }) {
   const generation = useRef(0);
   const mutationLock = useRef(false);
@@ -440,13 +446,15 @@ export function TargetApprovalPanel({
           <Icon name="alert" />
           {/* 서버 답을 못 받았으면 '인증 안 됨'으로 단정하지 않는다(규칙 5) */}
           <b>{uncertain && !pending ? "인증 상태를 확인하지 못했습니다" : "아직 인증되지 않은 대상입니다"}</b>
+          {/* [대상 등록]은 '사이트 주소' 이름 옆(actionHost)에 그린다(사용자 12/15), 자리가 없으면 이 줄에 */}
           {pending ? null : (
             <>
-              {registerButton}
+              {actionHost === undefined ? registerButton : null}
               {retry}
             </>
           )}
         </div>
+        {!pending && actionHost ? createPortal(registerButton, actionHost) : null}
         {pending ? (
           <>
             <p className={s.help}>아래 TXT 레코드를 도메인 DNS에 추가한 뒤 확인을 누르세요.</p>

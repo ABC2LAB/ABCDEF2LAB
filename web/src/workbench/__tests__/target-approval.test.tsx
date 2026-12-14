@@ -396,6 +396,29 @@ describe("주소 밑 인증 줄 모드(inline / onStatus)", () => {
     expect(register).toBeEnabled();
   });
 
+  it("[대상 등록]을 그릴 곳(actionHost)을 주면 줄이 아니라 거기에 그리고, TXT 대기면 거기 아무것도 두지 않는다", async () => {
+    const host = document.createElement("span");
+    document.body.append(host);
+    onTestFinished(() => host.remove());
+    vi.mocked(apiFetch).mockResolvedValueOnce({});
+    const { rerender } = render(
+      <TargetApprovalPanel requestLimit={4} url={url} disabled={false} inline actionHost={host} />,
+    );
+    const line = await screen.findByText("아직 인증되지 않은 대상입니다");
+    const register = screen.getByRole("button", { name: "대상 등록" });
+    expect(host).toContainElement(register);
+    expect(line.parentElement).not.toContainElement(register);
+    // 자리가 아직 없으면(null) 어디에도 그리지 않는다
+    rerender(<TargetApprovalPanel requestLimit={4} url={url} disabled={false} inline actionHost={null} />);
+    expect(screen.queryByRole("button", { name: "대상 등록" })).toBeNull();
+    expect(screen.getByText("아직 인증되지 않은 대상입니다")).toBeInTheDocument();
+    cleanup();
+    vi.mocked(apiFetch).mockResolvedValueOnce({ target: pending });
+    render(<TargetApprovalPanel requestLimit={4} url={url} disabled={false} inline actionHost={host} />);
+    expect(await screen.findByRole("button", { name: "TXT 레코드 확인" })).toBeInTheDocument();
+    expect(host).toBeEmptyDOMElement();
+  });
+
   it("등록 뒤 TXT 대기 / 승인 상태를 알리고, TXT 레코드도 상자 없이 같은 자리에 둔다", async () => {
     vi.mocked(apiFetch).mockResolvedValueOnce({ target: pending });
     const onStatus = vi.fn();

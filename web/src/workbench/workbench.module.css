@@ -2583,6 +2583,12 @@ a.ph:hover {
   gap: 8px;
   min-height: 22px;
 }
+/* 칸 이름 옆 [대상 등록](사용자 12/15)도 딱지와 같은 높이로 — 인증됨으로 바뀌어도 줄 높이가 그대로 */
+.lblrow .btn {
+  height: 22px;
+  padding: 0 8px;
+  font-size: 12px;
+}
 /* 꼭 넣어야 하는 칸 이름 뒤 빨간 별(사용자 11/25). 화면 읽기에는 별을 읽히지 않고(대체 글 ""), 입력칸의 aria-required 가 알린다 */
 .must::after {
   content: "*" / "";
