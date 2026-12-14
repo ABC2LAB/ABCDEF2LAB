@@ -924,7 +924,7 @@ describe("보고서 승인 기록 탭 (끝난 점검 저장 승인 이력)", () 
     fireEvent.click(rows()[1]);
     expect(rows()[0]).not.toHaveAttribute("aria-current");
     expect(within(side).getByText(/보내지 않은 요청이라 경로 \/ 응답 기록이 없어요/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "승인하고 보내기" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "승인" })).toBeNull();
   });
 
   it("승인 요청이 없던 점검(빈 목록 · 404)은 탭을 두지 않고, 그 밖의 읽기 실패는 탭에 까닭을 적는다", async () => {
@@ -1983,7 +1983,7 @@ describe("점검 진행", () => {
     });
     fireEvent.click(allowedRow);
     expect(allowedRow).toHaveAttribute("aria-expanded", "true");
-    expect(within(side).queryByRole("button", { name: "승인하고 보내기" })).toBeNull();
+    expect(within(side).queryByRole("button", { name: "승인" })).toBeNull();
     // [← 진행 요약]으로 돌아온다
     fireEvent.click(within(side).getByRole("button", { name: "진행 요약으로 돌아가기" }));
     expect(screen.getByRole("complementary", { name: "진행 요약" })).toBeInTheDocument();
@@ -2070,7 +2070,7 @@ describe("점검 진행", () => {
     fireEvent.click(rows[1]);
     expect(rows[1]).toHaveAttribute("aria-expanded", "true");
     expect(within(side).getByText(/보내지 않은 요청이라 경로 \/ 응답 기록이 없어요/)).toBeInTheDocument();
-    expect(within(side).queryByRole("button", { name: "승인하고 보내기" })).toBeNull();
+    expect(within(side).queryByRole("button", { name: "승인" })).toBeNull();
   });
 
   it("가운데는 상태 카드 · 확인 필요 · 발견 후보(활동 기록 없음), 전송 통제와 탐색 현황은 오른쪽 진행 요약에", async () => {
@@ -2225,17 +2225,16 @@ describe("점검 진행", () => {
     expect(within(decide).queryByText("/api/users/2")).toBeNull();
     // 줄의 계획 제목은 그 요청의 계획(intent 1 = 공개 경로 탐색)
     expect(within(decide).getByText("공개 경로 탐색")).toBeInTheDocument();
-    // 줄 상태 딱지는 하나(펼친 카드의 상태 한 줄 '승인 대기'는 dd 라 빼고 센다, 사용자 12/15)
-    expect(within(decide).getAllByText("승인 대기", { selector: "span" })).toHaveLength(1);
-    expect(within(decide).getAllByRole("button", { name: "승인하고 보내기" })).toHaveLength(1);
+    expect(within(decide).getAllByText("승인 대기")).toHaveLength(1);
+    expect(within(decide).getAllByRole("button", { name: "승인" })).toHaveLength(1);
     expect(within(decide).getAllByRole("button", { name: "거부" })).toHaveLength(1);
     const row = within(decide).getByRole("button", { name: /\/api\/users\/1/ });
     expect(row).toHaveAttribute("aria-expanded", "true");
     fireEvent.click(row);
     expect(row).toHaveAttribute("aria-expanded", "false");
-    expect(within(decide).queryByRole("button", { name: "승인하고 보내기" })).toBeNull();
+    expect(within(decide).queryByRole("button", { name: "승인" })).toBeNull();
     fireEvent.click(row);
-    expect(within(decide).getAllByRole("button", { name: "승인하고 보내기" })).toHaveLength(1);
+    expect(within(decide).getAllByRole("button", { name: "승인" })).toHaveLength(1);
     // '확인 필요' 글은 숫자 칸 이름 한 군데
     expect(screen.getAllByText("확인 필요")).toHaveLength(1);
     // 발견 후보 목록: 최근 순, 줄마다 Worker 등급(없으면 미평가) · 번호 / 관측 시각 · 검토 필요, 첫 목록엔 '새로' 없음
@@ -2291,6 +2290,6 @@ describe("점검 진행", () => {
     // (사용자 2026-11-22, 1차 리허설 F16: 새로고침 한 번에 승인을 못 하면 승인 모드 통제가 무너진다)
     expect(screen.queryByText(/다시 연 점검/)).toBeNull();
     // 다시 연 점검에서도 지금 요청을 승인할 수 있다
-    expect(within(queue).getByRole("button", { name: "승인하고 보내기" })).toBeEnabled();
+    expect(within(queue).getByRole("button", { name: "승인" })).toBeEnabled();
   });
 });
