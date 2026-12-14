@@ -277,7 +277,7 @@ describe("TargetAccountsLive (실 API 읽기·쓰기)", () => {
     fireEvent.change(await screen.findByLabelText("계정을 관리할 대상"), { target: { value: "t1" } });
     const box = within(await screen.findByRole("region", { name: "시험 계정" }));
     await waitFor(() =>
-      expect(within(box.getByRole("group", { name: "계정 C" })).getByText("계정 C (선택)")).toHaveAttribute(
+      expect(within(box.getByRole("group", { name: "계정 C" })).getByText("계정 C")).toHaveAttribute(
         "title",
         "별칭 svc-admin",
       ),
@@ -550,7 +550,7 @@ describe("TargetAccountsLive (실 API 읽기·쓰기)", () => {
     fireEvent.click(box.getByRole("button", { name: "저장" }));
     await waitFor(() => expect(accounts.find((a) => a.label === "tester-c")?.role).toBe("admin"));
     await waitFor(() =>
-      expect(within(box.getByRole("group", { name: "계정 C" })).getByText("계정 C (선택)")).toHaveAttribute(
+      expect(within(box.getByRole("group", { name: "계정 C" })).getByText("계정 C")).toHaveAttribute(
         "title",
         "별칭 tester-c",
       ),

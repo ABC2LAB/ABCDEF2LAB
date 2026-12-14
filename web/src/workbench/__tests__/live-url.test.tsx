@@ -4629,7 +4629,8 @@ describe("새 점검의 E③ 확정 단계 안내 · 대상 리셋 확인", () =
     const row = (k: string) => within(box).getByRole("group", { name: `계정 ${k}` });
     expect(row("A")).toHaveTextContent(/^계정 A일반 회원$/);
     expect(row("B")).toHaveTextContent(/^계정 B일반 회원$/);
-    expect(row("C")).toHaveTextContent(/^계정 C관리자 \/ 선택$/);
+    // 관리자 칸에 '선택' 글자는 없다(사용자 12/14)
+    expect(row("C")).toHaveTextContent(/^계정 C관리자$/);
     // 별칭은 선언의 소유 · 교차 계정 이름(마우스 글)
     await waitFor(() => expect(within(row("A")).getByText("계정 A")).toHaveAttribute("title", "별칭 tester-a"));
     expect(within(row("B")).getByText("계정 B")).toHaveAttribute("title", "별칭 tester-b");

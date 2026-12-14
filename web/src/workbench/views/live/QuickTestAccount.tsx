@@ -170,7 +170,8 @@ export function QuickTestAccount({
     // 줄 이름은 '계정 A · 계정 B'만(사용자 11/24: 소유 · 교차 글자는 헷갈려서 뺌 — A 가 만들고 B 가 읽는 역할은 정책 선언이 정함)
     { key: "A", label: labelA, role: "member", title: "계정 A", user: userA, pass: passA },
     { key: "B", label: labelB, role: "member", title: "계정 B", user: userB, pass: passB },
-    { key: "C", label: labelC, role: "admin", title: "계정 C (선택)", user: userC, pass: passC },
+    // '선택' 글자는 뺐다(사용자 12/14) — 관리자 칸은 비워 둬도 점검은 시작된다(위 ※)
+    { key: "C", label: labelC, role: "admin", title: "계정 C", user: userC, pass: passC },
   ];
   const find = (label: string) => rows?.find((a) => a.ref === label);
   const adminAccount = find(labelC);
@@ -392,7 +393,7 @@ export function QuickTestAccount({
                 <span className={s.an} title={`별칭 ${x.label}`}>
                   {`계정 ${x.key}`}
                   <small className={x.role === "admin" ? s.adm : undefined}>
-                    {x.role === "admin" ? "관리자 / 선택" : ACCOUNT_ROLE_TEXT[x.role]}
+                    {x.role === "admin" ? "관리자" : ACCOUNT_ROLE_TEXT[x.role]}
                   </small>
                   {saved ? <small>저장됨</small> : null}
                 </span>
