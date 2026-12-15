@@ -1892,8 +1892,10 @@ a.ph:hover {
   flex-direction: column;
   gap: 6px;
 }
+/* 띄어쓰기 없는 긴 값(응답 JSON 조각, 긴 식별자)도 칸 안에서 줄을 바꾼다 — 오른쪽 패널 밖으로 튀어나왔다(사용자 12/15) */
 .isec .ai-sum p {
   line-height: 1.6;
+  overflow-wrap: anywhere;
 }
 .ai-sum code {
   font-family: var(--mono);

@@ -17,6 +17,10 @@ it("승인 요청 줄의 메서드 + 경로는 한 줄로 다 보이고, 남는 
   expect(ruleOf(".apq-plan")).toMatch(/flex:\s*1 1 0(?:px|%)?\s*;/);
   for (const sel of [".apq-row > .m", ".apq-row > .tag", ".apq-at"]) expect(ruleOf(sel)).toMatch(/flex:\s*none/);
 });
+it("취약점 상세 AI 분석 문장은 띄어쓰기 없는 긴 값도 칸 안에서 줄을 바꾼다(사용자 12/15 — 오른쪽 패널 밖으로 튀어나옴)", () => {
+  const rule = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, sel]) => sel.trim() === ".isec .ai-sum p");
+  expect(rule?.[2]).toMatch(/overflow-wrap:\s*anywhere/);
+});
 it("전송 통제 흐름 결과 딱지는 같은 폭, 글자 가운데(사용자 12/15 — 보냄과 자동 차단 크기 맞춤)", () => {
   const rule = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, sel]) => sel.trim() === ".ef-res > .tag");
   expect(rule?.[2]).toMatch(/width:\s*80px/);
