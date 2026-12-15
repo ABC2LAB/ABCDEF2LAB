@@ -104,6 +104,7 @@ import { AccessMapPanel } from "./UrlAccessMapLive";
 import {
   BackButton,
   HeadTimeLeft,
+  reasonLine,
   reasonText,
   runTimeTicking,
   UrlFacts,
@@ -973,7 +974,11 @@ export function UrlLiveLive() {
             active={visible && !ended}
             authTried={!!job.account_auth}
           />
-          {job.reason_code ? <p className={s.help}>{`서버 사유: ${reasonText(job.reason_code)}`}</p> : null}
+          {job.reason_code ? (
+            <p className={s.help} title={job.reason_code}>
+              {reasonLine(job.reason_code)}
+            </p>
+          ) : null}
           {job.diagnostic_log_incomplete ? (
             <p className={s.help}>{reasonText("diagnostic_logging_incomplete")}</p>
           ) : null}

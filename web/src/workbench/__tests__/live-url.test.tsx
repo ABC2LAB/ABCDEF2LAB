@@ -1450,6 +1450,15 @@ describe("새 점검 → 범위 확인 (URL 진단)", () => {
     ).toBeNull();
   });
 
+  it("점검 진행 '서버 사유' 줄은 문구만, 끝 괄호의 코드는 없고 마우스 글에 코드(사용자 12/15)", async () => {
+    saveHandle();
+    u.readURLStatus.mockResolvedValue({ ...running, reason_code: "stop_requested" });
+    mount("live");
+    const line = await screen.findByText("서버 사유: 운영자가 점검을 멈췄어요.");
+    expect(line).toHaveAttribute("title", "stop_requested");
+    expect(screen.queryByText(/\(stop_requested\)/)).toBeNull();
+  });
+
   it("이어 볼 진단이 없으면 새 점검으로 안내한다", async () => {
     mount("scope");
     expect(await screen.findByText(/이 브라우저에서 이어 보는 점검이 없습니다/)).toBeInTheDocument();

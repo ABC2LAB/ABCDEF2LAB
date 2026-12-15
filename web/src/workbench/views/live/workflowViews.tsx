@@ -40,7 +40,7 @@ import { Icon } from "../../ui/icons";
 import { CloseInspButton, CodeCard, InspOpenButton, Isec, Kv, PaneToggle } from "../../ui/parts";
 import s from "../../workbench.module.css";
 import { SentRequestsValue, useE2FlowFor } from "./sentRequests";
-import { reasonText, UrlHead, UrlNotices, UrlRefreshButton, useUrlHost } from "./urlParts";
+import { reasonLine, UrlHead, UrlNotices, UrlRefreshButton, useUrlHost } from "./urlParts";
 
 /**
  * 경로 규칙 묶음 전체 (group 이 돌려줄 수 있는 이름). 자산 탐색 묶음 카드 순서 (시안 GORD + JS 파일).
@@ -1371,7 +1371,11 @@ export function WorkflowCrawlLive() {
           {stop.box}
           <UrlNotices />
           <WorkflowNotice />
-          {job?.reason_code ? <p className={s.help}>{`서버 사유: ${reasonText(job.reason_code)}`}</p> : null}
+          {job?.reason_code ? (
+            <p className={s.help} title={job.reason_code}>
+              {reasonLine(job.reason_code)}
+            </p>
+          ) : null}
           {!job ? <p className={s.empty}>이 브라우저에서 이어 보는 점검이 없습니다.</p> : null}
           {job && !flow ? (
             <p className={s.empty}>
