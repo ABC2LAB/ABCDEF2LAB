@@ -429,9 +429,9 @@ describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당�
     render(<Harness entries={[candidate]} productEntries={[]} />);
     const table = await screen.findByRole("region", { name: "프로그램 재현 조치" });
     await waitFor(() => expect(within(table).getAllByRole("button")).toHaveLength(1));
-    expect(within(table).getByRole("button")).toHaveTextContent("E③ 확정");
+    expect(within(table).getByRole("button")).toHaveTextContent("확정");
     // 판정은 위 담당자 표와 같은 판정 딱지, 줄 끝 ›(사용자 12/15, OFFen 이행점검처럼)
-    expect(within(table).getByText("E③ 확정")).toHaveClass(s.vd);
+    expect(within(table).getByText("확정")).toHaveClass(s.vd);
     expect(within(table).getByRole("button").querySelector(`.${s["fu-go"]}`)).not.toBeNull();
     expect(screen.queryByText(/프로그램 재현 대상이 아닌 조치/)).toBeNull();
     // 표 머리는 '원래 판정' 대신 '판정'(사용자 12/15)
@@ -453,7 +453,7 @@ describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당�
     const table = await screen.findByRole("region", { name: "프로그램 재현 조치" });
     await waitFor(() => expect(screen.getByText(/프로그램 재현 대상이 아닌 조치 2건/)).toBeInTheDocument());
     expect(within(table).queryByRole("button")).toBeNull();
-    expect(within(table).queryByText("E③ 확정")).toBeNull();
+    expect(within(table).queryByText("확정")).toBeNull();
   });
 
   it("조치 자료를 읽기 전에는 대상 여부를 정하지 않는다", async () => {
@@ -517,7 +517,7 @@ describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당�
     expect(row).toHaveTextContent(/제품 확정 원본 제목.*GET \/api\/orders\/\{id\}.*요청 전/);
     // 유형 줄은 뺐다(12/15) — 위 담당자 표처럼 제목과 요청 두 줄, 유형은 오른쪽 패널에
     expect(row).not.toHaveTextContent("bola");
-    expect(row).toHaveTextContent("E③ 확정");
+    expect(row).toHaveTextContent("확정");
     expect(within(row).getAllByText("—")).toHaveLength(2); // 제품 위험도와 아직 없는 사유
     // 두 표 칸 맞춤(사용자 12/15): 처리 상태도 위 표 결과 칸처럼 칸 가운데, 위험도 '—'도 칸 가운데
     expect(within(row).getByText("요청 전").parentElement).toHaveClass(s["fu-cc"]);
@@ -741,7 +741,7 @@ describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당�
     expect(within(review).getAllByRole("button")[0]).not.toHaveAttribute("aria-current");
   });
 
-  it("담당자 표에서도 제품 E③ 확정 조치의 판정은 'E③ 확정' 딱지(사용자 12/15 — '—'로 비우지 않음)", async () => {
+  it("담당자 표에서도 제품 E③ 확정 조치의 판정은 다른 확정 줄과 같은 '확정' 딱지(사용자 12/15 — '—'로 비우지 않고, 'E③' 이름은 안 보임)", async () => {
     useUrlRuns.setState({
       owner: "o",
       page: { snapshot: D("c"), limit: 25, more: false, runs: [summary("50")] },
@@ -750,12 +750,18 @@ describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당�
     render(<Harness />);
     const review = await screen.findByRole("region", { name: "조치별 이행점검 결과" });
     const row = within(review).getByRole("button", { name: /다른 계정 주문 조회/ });
-    expect(within(row).getByText("E③ 확정")).toHaveClass(s.vd);
+    expect(within(row).getByText("확정")).toHaveClass(s.vd);
     // 원래 보고서에 없는 일반 조치는 그대로 '—'
-    expect(within(review).getByRole("button", { name: /검색어 반사/ })).not.toHaveTextContent("E③ 확정");
+    expect(within(review).getByRole("button", { name: /검색어 반사/ })).not.toHaveTextContent("확정");
+    // 이행점검 탭 어디에도 'E③'이라는 이름은 안 보인다: 두 표 판정 칸, 프로그램 재현 표 밑 글(사용자 12/15)
+    const program = await screen.findByRole("region", { name: "프로그램 재현 조치" });
+    expect(within(program).getByText("확정")).toHaveClass(s.vd);
+    expect(review).not.toHaveTextContent("E③");
+    expect(program).not.toHaveTextContent("E③");
+    expect(document.body).not.toHaveTextContent(/E③ 확정 조치만/);
   });
 
-  it("확정을 확인하지 못한 제품 행은 담당자 표에서도 'E③ 확정'으로 올리지 않는다", async () => {
+  it("확정을 확인하지 못한 제품 행은 담당자 표에서도 '확정'으로 올리지 않는다", async () => {
     useUrlRuns.setState({
       owner: "o",
       page: { snapshot: D("c"), limit: 25, more: false, runs: [summary("50")] },
@@ -763,7 +769,7 @@ describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당�
     serve({ list: () => [] });
     render(<Harness productEntries={[{ ...PRODUCT_ENTRIES[0], outcome: "unknown" } as ProductRemediationEntry]} />);
     const review = await screen.findByRole("region", { name: "조치별 이행점검 결과" });
-    expect(within(review).getByRole("button", { name: /다른 계정 주문 조회/ })).not.toHaveTextContent("E③ 확정");
+    expect(within(review).getByRole("button", { name: /다른 계정 주문 조회/ })).not.toHaveTextContent("확정");
   });
 
   it("접수 응답을 못 받고 다시 누르면 같은 키로, 그 접수가 목록에 끝난 요청으로 보이면 새 키로 보낸다", async () => {

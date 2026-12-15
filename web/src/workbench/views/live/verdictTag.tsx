@@ -23,9 +23,9 @@ export function StateIcon({ st }: { st: FollowupState }) {
 
 /**
  * 판정 딱지: 보고서 취약점 목록(UrlLiveLive Outcome)과 같은 모양. 이행점검 탭의 두 표(담당자 판정 표, 프로그램 재현 표)가 같이 쓴다.
- * UrlLiveLive 가 이 표들을 불러 쓰므로 순환 import 를 피해 따로 둔다. text 는 같은 모양에 다른 이름을 붙일 때(E③ 확정)만 쓴다
+ * UrlLiveLive 가 이 표들을 불러 쓰므로 순환 import 를 피해 따로 둔다. 제품 E③ 확정도 이름은 다른 확정과 같은 '확정'(사용자 12/15)
  */
-export function VerdictTag({ o, text }: { o: DiagnosticOutcome; text?: string }) {
+export function VerdictTag({ o }: { o: DiagnosticOutcome }) {
   return (
     <span
       className={cx(
@@ -35,7 +35,7 @@ export function VerdictTag({ o, text }: { o: DiagnosticOutcome; text?: string })
         (o === "not_executed" || o === "unknown") && s.und,
       )}
     >
-      {text ?? diagnosticOutcomeLabels[o]}
+      {diagnosticOutcomeLabels[o]}
     </span>
   );
 }

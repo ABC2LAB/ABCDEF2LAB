@@ -62,12 +62,13 @@ const SEV_ORDER = ["crit", "hi", "mid", "lo"];
 type Later = { row: URLRunSummary; page: FollowupPage | null; error: unknown };
 
 /**
- * 표 '판정' 칸: 원래 보고서의 판정 딱지. 제품 E③ 확정 조치는 취약점 목록 줄이 없어 '—'로 비던 것을 확정 모양에 'E③ 확정'으로
- * 보인다(프로그램 재현 표와 같게, 사용자 12/15). 확정을 확인하지 못한 제품 행(outcome unknown)은 올리지 않는다(규칙 5)
+ * 표 '판정' 칸: 원래 보고서의 판정 딱지. 제품 E③ 확정 조치는 취약점 목록 줄이 없어 '—'로 비던 것을 다른 확정 줄과 같은 '확정'으로
+ * 보인다(프로그램 재현 표와 같게, 사용자 12/15 — 'E③ 확정'이라는 이름은 화면에 안 보인다). 확정을 확인하지 못한 제품 행(outcome
+ * unknown)은 올리지 않는다(규칙 5)
  */
 function VerdictCell({ e, product }: { e?: RemediationEntry; product?: ProductRemediationEntry }) {
   if (e) return <VerdictTag o={diagnosticOutcome(e)} />;
-  if (product?.outcome === "confirmed") return <VerdictTag o="confirmed" text="E③ 확정" />;
+  if (product?.outcome === "confirmed") return <VerdictTag o="confirmed" />;
   return <span className={s.help}>—</span>;
 }
 
