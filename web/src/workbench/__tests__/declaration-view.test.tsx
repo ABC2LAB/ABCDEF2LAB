@@ -1,8 +1,11 @@
 import "@testing-library/jest-dom/vitest";
 import { useContext } from "react";
 
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 vi.mock("@/lib/diagnosis/api", async (importOriginal) => {
   const real = await importOriginal<typeof import("@/lib/diagnosis/api")>();
@@ -14,6 +17,9 @@ import { ApiError, apiFetch } from "@/lib/diagnosis/api";
 import { ShellContext, type View } from "../shell";
 import { useWb } from "../store";
 import { PolicyDeclarationLive } from "../views/live/PolicyDeclarationLive";
+import s from "../workbench.module.css";
+
+const css = readFileSync(join(__dirname, "../workbench.module.css"), "utf8");
 
 const api = vi.mocked(apiFetch);
 afterEach(() => {
@@ -145,7 +151,7 @@ describe("PolicyDeclarationLive (대상 · 조회 상태)", () => {
     useWb.setState({ focusTarget: { id: "t1", seq: 7 } });
     const goTo = vi.fn();
     mount("declaration", goTo);
-    expect(await screen.findByText(/선언자/)).toHaveTextContent("operator-1");
+    expect((await screen.findByText("선언자")).parentElement).toHaveTextContent("operator-1");
     expect(screen.getByLabelText("선언할 대상")).toHaveValue("t1");
     fireEvent.click(screen.getByRole("button", { name: "새 점검으로 돌아가기" }));
     expect(goTo).toHaveBeenCalledWith("new");
@@ -158,10 +164,37 @@ describe("PolicyDeclarationLive (대상 · 조회 상태)", () => {
     const select = await screen.findByLabelText("선언할 대상");
     expect(select.querySelectorAll("option")).toHaveLength(3); // 선택… + 승인 2개
     await pick("t1");
-    expect(await screen.findByText(/선언자/)).toHaveTextContent("operator-1");
+    expect((await screen.findByText("선언자")).parentElement).toHaveTextContent("operator-1");
     expect(screen.getByText(/시험 대상 1개/)).toBeInTheDocument();
     expect(screen.getByLabelText("자원 종류 1 이름")).toHaveValue("note");
     expect(screen.getByText("확정 단계 시험 대상")).toBeInTheDocument();
+  });
+
+  it("현재 선언과 승인 범위는 이름 / 값 칸, 선언 시간은 로컬 시간, 입력은 두 칸 격자와 자원 종류 카드로 묶는다(사용자 12/15 가독성)", async () => {
+    serve({ [GET_T]: [TARGETS], [GET_ONE("t1")]: [ONE("t1")], [GET_D("t1")]: [active(stored())] });
+    mount();
+    await pick("t1");
+    const summary = await screen.findByRole("region", { name: "현재 선언" });
+    const when = await within(summary).findByText("선언 시간");
+    expect(when.closest("dl")).toHaveClass(s["decl-facts"]);
+    // 서버 값(UTC ISO)을 그대로 늘어놓지 않는다
+    expect(when.nextElementSibling).toHaveTextContent(/^2026-11-1[78] \d\d:\d\d:\d\d$/);
+    expect(summary.textContent).not.toContain("T00:00:00");
+    const scope = screen.getByRole("region", { name: "대상 선택" });
+    expect((await within(scope).findByText("승인 메서드")).closest("dl")).toHaveClass(s["decl-facts"]);
+    // 이어진 칸끼리 한 격자: 신원 확인 두 칸, 조회 경로 틀과 ID 위치
+    const grid = (label: string) => screen.getByLabelText(label).closest(`.${s["decl-grid"]}`);
+    expect(grid("신원 확인 경로")).not.toBeNull();
+    expect(grid("신원 확인 경로")).toBe(grid("사용자 식별자 위치"));
+    expect(grid("자원 종류 1 조회 경로 틀")).toBe(grid("자원 종류 1 조회 ID 위치"));
+    expect(screen.getByRole("group", { name: "자원 종류 1" })).toHaveClass(s["decl-type"]);
+    // 본문 틀처럼 긴 칸은 한 줄을 다 쓴다
+    expect(screen.getByLabelText("자원 종류 1 본문 틀").closest(`.${s.field}`)).toHaveClass(s["decl-wide"]);
+    // jsdom 은 배치를 재지 않아 규칙으로 본다
+    const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
+    const rule = (sel: string) => [...plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, x]) => x.trim() === sel)?.[2];
+    expect(rule(".decl-grid")).toMatch(/grid-template-columns:\s*repeat\(2,/);
+    expect(rule(".decl-wide")).toMatch(/grid-column:\s*1 \/ -1/);
   });
 
   it("선언 없음은 빈 입력, 저장 라우트가 없으면 '저장 기능 없음'으로 선언 없음과 다르게 보인다", async () => {
@@ -262,7 +295,7 @@ describe("PolicyDeclarationLive (입력 · 저장)", () => {
     expect(body.declaration).not.toHaveProperty("declared_by");
     expect(body.declaration).not.toHaveProperty("version");
     expect(body.declaration.types[0]).toMatchObject({ type: "note", owner_only_fields: ["body"] });
-    expect(await screen.findByText(/선언자/)).toHaveTextContent("operator-1");
+    expect((await screen.findByText("선언자")).parentElement).toHaveTextContent("operator-1");
     expect(screen.getByRole("status")).toHaveTextContent("저장했습니다");
   });
 
@@ -571,7 +604,8 @@ describe("PolicyDeclarationLive (확정 단계 계정 역할, 계약 §4)", () =
     // 요약: 서버 값 그대로, 등급 확인이 없으니 확정 단계 꺼짐
     await screen.findByText(/선언자/);
     const summary = screen.getByRole("region", { name: "현재 선언" });
-    expect(summary).toHaveTextContent("소유 / 생성 계정 tester-a / 교차 조회 계정 tester-b");
+    expect(within(summary).getByText("소유 / 생성 계정").parentElement).toHaveTextContent("tester-a");
+    expect(within(summary).getByText("교차 조회 계정").parentElement).toHaveTextContent("tester-b");
     expect(summary).toHaveTextContent("같은 권한 등급이라는 확인이 없습니다");
     expect(screen.getByLabelText("소유 / 생성 계정")).toHaveValue("tester-a");
     expect(screen.getByLabelText("교차 조회 계정")).toHaveValue("tester-b");

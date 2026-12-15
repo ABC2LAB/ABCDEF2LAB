@@ -8939,3 +8939,108 @@ select.dash-pick {
   margin: 0;
   padding-left: 18px;
 }
+
+/*
+ * 정책 선언 화면(사용자 12/15 가독성): 칸을 한 줄씩 길게 늘어놓지 않고 폭 상한 안 두 칸 격자로, 묶음 제목(신원 확인, 시험 계정,
+ * 시험 객체 생성, 객체 조회)은 칸 이름보다 눈에 띄게, 자원 종류는 테두리 카드로, 요약은 이름 위 값 아래 칸으로
+ */
+.vm.decl-vm > * {
+  width: 100%;
+  max-width: 1100px;
+}
+.decl-grp {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--rule);
+}
+/* 섹션 제목 바로 밑 첫 묶음은 섹션 구분 줄과 겹치지 않게 줄 없이 */
+.isec > h2 + .decl-grp {
+  padding-top: 0;
+  border-top: 0;
+}
+.decl-grp h3,
+.isec .decl-grp h3 {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink);
+  letter-spacing: 0;
+}
+.decl-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 20px;
+}
+.decl-wide {
+  grid-column: 1 / -1;
+}
+@container (max-width: 640px) {
+  .decl-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* 격자 안 입력은 칸 폭을 다 쓴다(w-sel, w-path, w-url 의 값 길이 상한 대신) */
+.decl-grid .field .inp {
+  width: 100%;
+  max-width: none;
+}
+/* 고르기 + 입력 한 쌍(객체 ID 출처, 조회 ID 위치, 배열 / 원소, 상태 / 정상 값): 한 줄에 반씩 */
+.decl-grid .field .now {
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: 8px;
+}
+.decl-grid .field .now > .inp {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.decl-type {
+  min-width: 0;
+  margin: 4px 0 0;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--rule-2);
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.decl-type-h {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+.decl-type-h > .btn {
+  margin-left: auto;
+}
+/* 값 길이만큼 칸을 잡아 옆으로 잇는다(GET/HEAD/PATCH/POST/PUT 같은 값이 좁은 칸에서 글자 중간에 꺾이지 않게) */
+.decl-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 36px;
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: var(--well);
+  font-size: 13px;
+}
+.decl-facts dt {
+  margin-bottom: 2px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.decl-facts > div {
+  min-width: 96px;
+}
+.decl-facts dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.decl-acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}

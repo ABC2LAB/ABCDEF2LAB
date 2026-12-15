@@ -45,6 +45,7 @@ import {
   type TypeDraft,
   validateDraft,
 } from "../../live/declaration";
+import { dateTimeOf } from "../../live/map";
 import { useShell } from "../../shell";
 import { useWb } from "../../store";
 import { Icon } from "../../ui/icons";
@@ -60,16 +61,19 @@ function Field({
   issues,
   warnings,
   help,
+  wide,
   children,
 }: {
   label: string;
   issues: string[];
   warnings?: string[];
   help?: string;
+  /** 두 칸 격자에서 한 줄을 다 쓰는 칸(긴 입력, 긴 도움말) */
+  wide?: boolean;
   children: ReactNode;
 }) {
   return (
-    <div className={s.field}>
+    <div className={cx(s.field, wide && s["decl-wide"])}>
       <span className={s.lbl}>{label}</span>
       {children}
       {help ? <span className={s.help}>{help}</span> : null}
@@ -83,6 +87,16 @@ function Field({
           ⚠ {m}
         </span>
       ))}
+    </div>
+  );
+}
+
+/** 이름 위, 값 아래 한 칸(현재 선언 요약, 대상 승인 범위). */
+function Fact({ k, children }: { k: string; children: ReactNode }) {
+  return (
+    <div>
+      <dt>{k}</dt>
+      <dd>{children}</dd>
     </div>
   );
 }
@@ -182,39 +196,40 @@ function TypeEditor({
     setCreate(next === "path" ? { idPath: name, idField: "" } : { idPath: "", idField: name });
   };
   return (
-    <fieldset className={s.isec} aria-label={`자원 종류 ${index + 1}`} data-type-index={index}>
-      <div className={s.now}>
+    <fieldset className={s["decl-type"]} aria-label={`자원 종류 ${index + 1}`} data-type-index={index}>
+      <div className={s["decl-type-h"]}>
         <b>자원 종류 {index + 1}</b>
         <TypeBadge t={t} />
         <button className={cx(s.btn, s.sm)} type="button" onClick={onRemove}>
           종류 빼기
         </button>
       </div>
-      <Field label="자원 종류 이름" issues={f("type")} help="예: note, order (resource_ref 접두가 됩니다)">
-        <input
-          className={cx(s.inp, s.mono, s["w-sel"])}
-          aria-label={`자원 종류 ${index + 1} 이름`}
-          value={t.type}
-          onChange={(e) => onChange({ ...t, type: e.target.value })}
-        />
-      </Field>
-      <Field label="공유 방식" issues={f("sharing")}>
-        <select
-          className={cx(s.inp, s["w-sel"])}
-          aria-label={`자원 종류 ${index + 1} 공유 방식`}
-          value={t.sharing}
-          onChange={(e) => onChange({ ...t, sharing: e.target.value as Sharing })}
-        >
-          {(Object.keys(SHARING_LABEL) as Sharing[]).map((k) => (
-            <option key={k} value={k}>
-              {SHARING_LABEL[k]}
-            </option>
-          ))}
-        </select>
-      </Field>
-      {owner ? (
-        <>
+      <div className={s["decl-grid"]}>
+        <Field label="자원 종류 이름" issues={f("type")} help="예: note, order (resource_ref 접두가 됩니다)">
+          <input
+            className={cx(s.inp, s.mono, s["w-sel"])}
+            aria-label={`자원 종류 ${index + 1} 이름`}
+            value={t.type}
+            onChange={(e) => onChange({ ...t, type: e.target.value })}
+          />
+        </Field>
+        <Field label="공유 방식" issues={f("sharing")}>
+          <select
+            className={cx(s.inp, s["w-sel"])}
+            aria-label={`자원 종류 ${index + 1} 공유 방식`}
+            value={t.sharing}
+            onChange={(e) => onChange({ ...t, sharing: e.target.value as Sharing })}
+          >
+            {(Object.keys(SHARING_LABEL) as Sharing[]).map((k) => (
+              <option key={k} value={k}>
+                {SHARING_LABEL[k]}
+              </option>
+            ))}
+          </select>
+        </Field>
+        {owner ? (
           <Field
+            wide
             label="소유자 전용 필드"
             issues={f("ownerOnlyFields")}
             help="소유자만 읽어야 하는 응답 JSON 경로. 쉼표로 나눕니다(예: body, detail.memo)."
@@ -226,206 +241,220 @@ function TypeEditor({
               onChange={(e) => onChange({ ...t, ownerOnlyFields: splitFields(e.target.value) })}
             />
           </Field>
+        ) : null}
+      </div>
+      {owner ? (
+        <>
           {/* 소유자 칸을 적으면 생성 칸을 비워 읽기 비교만 할 수 있다(#1077 경준 리뷰: 생성 칸이 그대로 보여 헷갈림) */}
-          <h3>시험 객체 생성{t.read.ownerPath ? " (읽기 비교만이면 비워 두세요)" : ""}</h3>
-          <Field label="생성 경로" issues={f("create.path")} warnings={w("create.path")}>
-            <input
-              className={cx(s.inp, s.mono, s["w-path"])}
-              aria-label={`자원 종류 ${index + 1} 생성 경로`}
-              value={t.create.path}
-              onChange={(e) => setCreate({ path: e.target.value })}
-              placeholder="/api/things"
-            />
-          </Field>
-          <Field label="생성 메서드" issues={f("create.method")} warnings={w("create.method")}>
-            <select
-              className={cx(s.inp, s["w-sel"])}
-              aria-label={`자원 종류 ${index + 1} 생성 메서드`}
-              value={t.create.method}
-              onChange={(e) => setCreate({ method: e.target.value as CreateMethod })}
-            >
-              {CREATE_METHODS.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="본문 모양" issues={f("create.bodyKind")}>
-            <select
-              className={cx(s.inp, s["w-sel"])}
-              aria-label={`자원 종류 ${index + 1} 본문 모양`}
-              value={t.create.bodyKind}
-              onChange={(e) => setCreate({ bodyKind: e.target.value as BodyKind })}
-            >
-              {(Object.keys(BODY_KIND_LABEL) as BodyKind[]).map((k) => (
-                <option key={k} value={k}>
-                  {BODY_KIND_LABEL[k]}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field
-            label="본문 틀"
-            issues={f("create.bodyTemplate")}
-            help="표식 칸 / 요청 본문 ID 칸은 비워 두세요(프로그램이 넣습니다). 비밀번호 / 토큰 / 쿠키 / 세션 값은 넣지 않습니다."
-          >
-            <textarea
-              className={cx(s.inp, s.mono)}
-              style={{ height: "auto", minHeight: 72, padding: "8px 12px" }}
-              aria-label={`자원 종류 ${index + 1} 본문 틀`}
-              value={t.create.bodyTemplate}
-              onChange={(e) => setCreate({ bodyTemplate: e.target.value })}
-            />
-          </Field>
-          <Field label="표식 칸" issues={f("create.markerField")} help="소유자 전용 필드 중 하나">
-            <select
-              className={cx(s.inp, s.mono, s["w-sel"])}
-              aria-label={`자원 종류 ${index + 1} 표식 칸`}
-              value={t.create.markerField}
-              onChange={(e) => setCreate({ markerField: e.target.value })}
-            >
-              <option value="">표식 칸 선택…</option>
-              {t.ownerOnlyFields.map((x) => (
-                <option key={x} value={x}>
-                  {x}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field
-            label={idSource === "path" ? "객체 ID — 생성 응답 경로" : "객체 ID — 요청 본문 칸"}
-            issues={[...f("create.idPath"), ...f("create.idField")]}
-            help={ID_SOURCE_HELP[idSource]}
-          >
-            <div className={s.now}>
-              <select
-                className={cx(s.inp, s["w-sel"])}
-                aria-label={`자원 종류 ${index + 1} 객체 ID 출처`}
-                value={idSource}
-                onChange={(e) => pickIdSource(e.target.value as IdSource)}
+          <div className={s["decl-grp"]}>
+            <h3>시험 객체 생성{t.read.ownerPath ? " (읽기 비교만이면 비워 두세요)" : ""}</h3>
+            <div className={s["decl-grid"]}>
+              <Field label="생성 경로" issues={f("create.path")} warnings={w("create.path")}>
+                <input
+                  className={cx(s.inp, s.mono, s["w-path"])}
+                  aria-label={`자원 종류 ${index + 1} 생성 경로`}
+                  value={t.create.path}
+                  onChange={(e) => setCreate({ path: e.target.value })}
+                  placeholder="/api/things"
+                />
+              </Field>
+              <Field label="생성 메서드" issues={f("create.method")} warnings={w("create.method")}>
+                <select
+                  className={cx(s.inp, s["w-sel"])}
+                  aria-label={`자원 종류 ${index + 1} 생성 메서드`}
+                  value={t.create.method}
+                  onChange={(e) => setCreate({ method: e.target.value as CreateMethod })}
+                >
+                  {CREATE_METHODS.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="본문 모양" issues={f("create.bodyKind")}>
+                <select
+                  className={cx(s.inp, s["w-sel"])}
+                  aria-label={`자원 종류 ${index + 1} 본문 모양`}
+                  value={t.create.bodyKind}
+                  onChange={(e) => setCreate({ bodyKind: e.target.value as BodyKind })}
+                >
+                  {(Object.keys(BODY_KIND_LABEL) as BodyKind[]).map((k) => (
+                    <option key={k} value={k}>
+                      {BODY_KIND_LABEL[k]}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="표식 칸" issues={f("create.markerField")} help="소유자 전용 필드 중 하나">
+                <select
+                  className={cx(s.inp, s.mono, s["w-sel"])}
+                  aria-label={`자원 종류 ${index + 1} 표식 칸`}
+                  value={t.create.markerField}
+                  onChange={(e) => setCreate({ markerField: e.target.value })}
+                >
+                  <option value="">표식 칸 선택…</option>
+                  {t.ownerOnlyFields.map((x) => (
+                    <option key={x} value={x}>
+                      {x}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field
+                wide
+                label="본문 틀"
+                issues={f("create.bodyTemplate")}
+                help="표식 칸 / 요청 본문 ID 칸은 비워 두세요(프로그램이 넣습니다). 비밀번호 / 토큰 / 쿠키 / 세션 값은 넣지 않습니다."
               >
-                {(Object.keys(ID_SOURCE_LABEL) as IdSource[]).map((k) => (
-                  <option key={k} value={k}>
-                    {ID_SOURCE_LABEL[k]}
-                  </option>
-                ))}
-              </select>
-              <input
-                className={cx(s.inp, s.mono, s["w-sel"])}
-                aria-label={`자원 종류 ${index + 1} 객체 ID 위치`}
-                value={idSource === "path" ? t.create.idPath : t.create.idField}
-                onChange={(e) =>
-                  setCreate(idSource === "path" ? { idPath: e.target.value } : { idField: e.target.value })
-                }
-                placeholder={idSource === "path" ? "id" : "title"}
-              />
+                <textarea
+                  className={cx(s.inp, s.mono)}
+                  style={{ height: "auto", minHeight: 72, padding: "8px 12px" }}
+                  aria-label={`자원 종류 ${index + 1} 본문 틀`}
+                  value={t.create.bodyTemplate}
+                  onChange={(e) => setCreate({ bodyTemplate: e.target.value })}
+                />
+              </Field>
+              <Field
+                wide
+                label={idSource === "path" ? "객체 ID — 생성 응답 경로" : "객체 ID — 요청 본문 칸"}
+                issues={[...f("create.idPath"), ...f("create.idField")]}
+                help={ID_SOURCE_HELP[idSource]}
+              >
+                <div className={s.now}>
+                  <select
+                    className={cx(s.inp, s["w-sel"])}
+                    aria-label={`자원 종류 ${index + 1} 객체 ID 출처`}
+                    value={idSource}
+                    onChange={(e) => pickIdSource(e.target.value as IdSource)}
+                  >
+                    {(Object.keys(ID_SOURCE_LABEL) as IdSource[]).map((k) => (
+                      <option key={k} value={k}>
+                        {ID_SOURCE_LABEL[k]}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    className={cx(s.inp, s.mono, s["w-sel"])}
+                    aria-label={`자원 종류 ${index + 1} 객체 ID 위치`}
+                    value={idSource === "path" ? t.create.idPath : t.create.idField}
+                    onChange={(e) =>
+                      setCreate(idSource === "path" ? { idPath: e.target.value } : { idField: e.target.value })
+                    }
+                    placeholder={idSource === "path" ? "id" : "title"}
+                  />
+                </div>
+              </Field>
             </div>
-          </Field>
-          <h3>객체 조회</h3>
-          <Field label="객체 ID 위치" issues={f("read.idQuery")} help={ID_PLACE_HELP[idPlace]}>
-            <div className={s.now}>
-              <select
-                className={cx(s.inp, s["w-sel"])}
-                aria-label={`자원 종류 ${index + 1} 조회 ID 위치`}
-                value={idPlace}
-                onChange={(e) => pickIdPlace(e.target.value as IdPlace)}
+          </div>
+          <div className={s["decl-grp"]}>
+            <h3>객체 조회</h3>
+            <div className={s["decl-grid"]}>
+              <Field label="객체 ID 위치" issues={f("read.idQuery")} help={ID_PLACE_HELP[idPlace]}>
+                <div className={s.now}>
+                  <select
+                    className={cx(s.inp, s["w-sel"])}
+                    aria-label={`자원 종류 ${index + 1} 조회 ID 위치`}
+                    value={idPlace}
+                    onChange={(e) => pickIdPlace(e.target.value as IdPlace)}
+                  >
+                    {(Object.keys(ID_PLACE_LABEL) as IdPlace[]).map((k) => (
+                      <option key={k} value={k}>
+                        {ID_PLACE_LABEL[k]}
+                      </option>
+                    ))}
+                  </select>
+                  {idPlace === "query" ? (
+                    <input
+                      className={cx(s.inp, s.mono, s["w-sel"])}
+                      aria-label={`자원 종류 ${index + 1} 쿼리 ID 키`}
+                      value={t.read.idQuery ?? ""}
+                      onChange={(e) => setRead({ idQuery: e.target.value })}
+                      placeholder="report_id"
+                    />
+                  ) : null}
+                </div>
+              </Field>
+              <Field
+                label={idPlace === "query" ? "조회 경로(고정)" : "조회 경로 틀"}
+                issues={f("read.pathTemplate")}
+                warnings={w("read.pathTemplate")}
               >
-                {(Object.keys(ID_PLACE_LABEL) as IdPlace[]).map((k) => (
-                  <option key={k} value={k}>
-                    {ID_PLACE_LABEL[k]}
-                  </option>
-                ))}
-              </select>
-              {idPlace === "query" ? (
+                <input
+                  className={cx(s.inp, s.mono, s["w-path"])}
+                  aria-label={`자원 종류 ${index + 1} 조회 경로 틀`}
+                  value={t.read.pathTemplate}
+                  onChange={(e) => setRead({ pathTemplate: e.target.value })}
+                  placeholder={idPlace === "query" ? "/api/things" : "/api/things/{id}"}
+                />
+              </Field>
+              <Field label="응답 속 데이터 위치" issues={f("read.dataPath")} help="본문 전체면 .">
                 <input
                   className={cx(s.inp, s.mono, s["w-sel"])}
-                  aria-label={`자원 종류 ${index + 1} 쿼리 ID 키`}
-                  value={t.read.idQuery ?? ""}
-                  onChange={(e) => setRead({ idQuery: e.target.value })}
-                  placeholder="report_id"
+                  aria-label={`자원 종류 ${index + 1} 데이터 위치`}
+                  value={t.read.dataPath}
+                  onChange={(e) => setRead({ dataPath: e.target.value })}
                 />
-              ) : null}
+              </Field>
+              <Field
+                label="응답 속 소유자 ID 칸 (선택)"
+                issues={f("read.ownerPath")}
+                help="조회 응답에서 그 객체 소유자의 사용자 식별자가 있는 칸(신원 확인 응답과 같은 값). 적으면 생성 칸을 비우고 기존 객체를 조회만 해서 비교할 수 있어요."
+              >
+                <input
+                  className={cx(s.inp, s.mono, s["w-sel"])}
+                  aria-label={`자원 종류 ${index + 1} 소유자 ID 칸`}
+                  value={t.read.ownerPath ?? ""}
+                  onChange={(e) => setRead({ ownerPath: e.target.value })}
+                  placeholder="UserId"
+                />
+              </Field>
+              <Field
+                label="배열 위치 / 원소 ID 칸 (선택)"
+                issues={[...f("read.itemPath"), ...f("read.itemIdField")]}
+                help="응답이 목록이면 그 배열 위치와 각 원소의 ID 칸을 적어요. 요청 ID와 같은 원소가 정확히 하나일 때만 그 원소로 비교해요."
+              >
+                <div className={s.now}>
+                  <input
+                    className={cx(s.inp, s.mono, s["w-sel"])}
+                    aria-label={`자원 종류 ${index + 1} 배열 위치`}
+                    value={t.read.itemPath ?? ""}
+                    onChange={(e) => setRead({ itemPath: e.target.value })}
+                    placeholder="items"
+                  />
+                  <input
+                    className={cx(s.inp, s.mono, s["w-sel"])}
+                    aria-label={`자원 종류 ${index + 1} 원소 ID 칸`}
+                    value={t.read.itemIdField ?? ""}
+                    onChange={(e) => setRead({ itemIdField: e.target.value })}
+                    placeholder="id"
+                  />
+                </div>
+              </Field>
+              <Field
+                label="상태 칸 / 정상 값 (선택)"
+                issues={f("read.statusPath")}
+                help="둘 다 비우면 정상 응답은 전송 통제의 HTTP 상태 판정을 따릅니다. 확정은 어느 쪽이든 표식 일치가 필요합니다."
+              >
+                <div className={s.now}>
+                  <input
+                    className={cx(s.inp, s.mono, s["w-sel"])}
+                    aria-label={`자원 종류 ${index + 1} 상태 칸`}
+                    value={t.read.statusPath}
+                    onChange={(e) => setRead({ statusPath: e.target.value })}
+                    placeholder="status"
+                  />
+                  <input
+                    className={cx(s.inp, s.mono, s["w-sel"])}
+                    aria-label={`자원 종류 ${index + 1} 정상 값`}
+                    value={t.read.normalValue}
+                    onChange={(e) => setRead({ normalValue: e.target.value })}
+                    placeholder="success"
+                  />
+                </div>
+              </Field>
             </div>
-          </Field>
-          <Field
-            label={idPlace === "query" ? "조회 경로(고정)" : "조회 경로 틀"}
-            issues={f("read.pathTemplate")}
-            warnings={w("read.pathTemplate")}
-          >
-            <input
-              className={cx(s.inp, s.mono, s["w-path"])}
-              aria-label={`자원 종류 ${index + 1} 조회 경로 틀`}
-              value={t.read.pathTemplate}
-              onChange={(e) => setRead({ pathTemplate: e.target.value })}
-              placeholder={idPlace === "query" ? "/api/things" : "/api/things/{id}"}
-            />
-          </Field>
-          <Field label="응답 속 데이터 위치" issues={f("read.dataPath")} help="본문 전체면 .">
-            <input
-              className={cx(s.inp, s.mono, s["w-sel"])}
-              aria-label={`자원 종류 ${index + 1} 데이터 위치`}
-              value={t.read.dataPath}
-              onChange={(e) => setRead({ dataPath: e.target.value })}
-            />
-          </Field>
-          <Field
-            label="응답 속 소유자 ID 칸 (선택)"
-            issues={f("read.ownerPath")}
-            help="조회 응답에서 그 객체 소유자의 사용자 식별자가 있는 칸(신원 확인 응답과 같은 값). 적으면 생성 칸을 비우고 기존 객체를 조회만 해서 비교할 수 있어요."
-          >
-            <input
-              className={cx(s.inp, s.mono, s["w-sel"])}
-              aria-label={`자원 종류 ${index + 1} 소유자 ID 칸`}
-              value={t.read.ownerPath ?? ""}
-              onChange={(e) => setRead({ ownerPath: e.target.value })}
-              placeholder="UserId"
-            />
-          </Field>
-          <Field
-            label="배열 위치 / 원소 ID 칸 (선택)"
-            issues={[...f("read.itemPath"), ...f("read.itemIdField")]}
-            help="응답이 목록이면 그 배열 위치와 각 원소의 ID 칸을 적어요. 요청 ID와 같은 원소가 정확히 하나일 때만 그 원소로 비교해요."
-          >
-            <div className={s.now}>
-              <input
-                className={cx(s.inp, s.mono, s["w-sel"])}
-                aria-label={`자원 종류 ${index + 1} 배열 위치`}
-                value={t.read.itemPath ?? ""}
-                onChange={(e) => setRead({ itemPath: e.target.value })}
-                placeholder="items"
-              />
-              <input
-                className={cx(s.inp, s.mono, s["w-sel"])}
-                aria-label={`자원 종류 ${index + 1} 원소 ID 칸`}
-                value={t.read.itemIdField ?? ""}
-                onChange={(e) => setRead({ itemIdField: e.target.value })}
-                placeholder="id"
-              />
-            </div>
-          </Field>
-          <Field
-            label="상태 칸 / 정상 값 (선택)"
-            issues={f("read.statusPath")}
-            help="둘 다 비우면 정상 응답은 전송 통제의 HTTP 상태 판정을 따릅니다. 확정은 어느 쪽이든 표식 일치가 필요합니다."
-          >
-            <div className={s.now}>
-              <input
-                className={cx(s.inp, s.mono, s["w-sel"])}
-                aria-label={`자원 종류 ${index + 1} 상태 칸`}
-                value={t.read.statusPath}
-                onChange={(e) => setRead({ statusPath: e.target.value })}
-                placeholder="status"
-              />
-              <input
-                className={cx(s.inp, s.mono, s["w-sel"])}
-                aria-label={`자원 종류 ${index + 1} 정상 값`}
-                value={t.read.normalValue}
-                onChange={(e) => setRead({ normalValue: e.target.value })}
-                placeholder="success"
-              />
-            </div>
-          </Field>
+          </div>
         </>
       ) : (
         <p className={s.help}>
@@ -447,20 +476,28 @@ const ROLE_READINESS_TEXT: Record<RoleReadiness, string> = {
 function StoredSummary({ d }: { d: StoredDeclaration }) {
   return (
     <>
-      <p className={s.help}>
-        선언자 <span className={s.mono}>{d.declaredBy}</span> / 선언 시간 <span className={s.mono}>{d.declaredAt}</span>{" "}
-        / 대상 승인 판 <span className={s.mono}>{d.targetApprovalRevision}</span> / 자원 종류 {d.types.length}개(시험
-        대상 {d.types.filter((t) => confirmable(t) || readComparable(t)).length}개)
-      </p>
-      <p className={s.help}>
+      <dl className={s["decl-facts"]}>
+        <Fact k="선언자">
+          <span className={s.mono}>{d.declaredBy}</span>
+        </Fact>
+        {/* 서버 값(UTC ISO)을 로컬 시간으로. 못 읽으면 서버 값 그대로 */}
+        <Fact k="선언 시간">{dateTimeOf(d.declaredAt) || d.declaredAt}</Fact>
+        <Fact k="대상 승인 판">{d.targetApprovalRevision}</Fact>
+        <Fact k="자원 종류">
+          {d.types.length}개(시험 대상 {d.types.filter((t) => confirmable(t) || readComparable(t)).length}개)
+        </Fact>
         {d.roles ? (
           <>
-            소유 / 생성 계정 <span className={s.mono}>{d.roles.ownerAccountLabel}</span> / 교차 조회 계정{" "}
-            <span className={s.mono}>{d.roles.crossAccountLabel}</span> /{" "}
+            <Fact k="소유 / 생성 계정">
+              <span className={s.mono}>{d.roles.ownerAccountLabel}</span>
+            </Fact>
+            <Fact k="교차 조회 계정">
+              <span className={s.mono}>{d.roles.crossAccountLabel}</span>
+            </Fact>
           </>
         ) : null}
-        {ROLE_READINESS_TEXT[roleReadiness(d.roles)]}
-      </p>
+      </dl>
+      <p className={s.help}>{ROLE_READINESS_TEXT[roleReadiness(d.roles)]}</p>
     </>
   );
 }
@@ -482,51 +519,53 @@ function RolesEditor({
 }) {
   const r = roles ?? NO_ROLES;
   return (
-    <>
+    <div className={s["decl-grp"]}>
       <h3>확정 단계 시험 계정 (선택)</h3>
       <p className={s.help}>
         객체를 만드는 계정(A)과 그 객체를 교차 조회하는 계정(B)을 정하고, 두 계정이 같은 권한 등급임을 확인해야 확정
         단계가 돕니다. 관리자처럼 남의 객체를 정상 권한으로 읽는 계정을 B로 두면 결함이 없어도 확정이 날 수 있습니다.
       </p>
-      <Field
-        label="소유 / 생성 계정 (A)"
-        issues={at(issues, "ownerAccountLabel")}
-        help="등록된 시험 계정 이름(예: tester-a)"
-      >
-        <input
-          className={cx(s.inp, s.mono, s["w-sel"])}
-          aria-label="소유 / 생성 계정"
-          value={r.ownerAccountLabel}
-          onChange={(e) => onChange({ ...r, ownerAccountLabel: e.target.value })}
-        />
-      </Field>
-      <Field
-        label="교차 조회 계정 (B)"
-        issues={at(issues, "crossAccountLabel")}
-        help="A 와 다른 시험 계정, 같은 권한 등급"
-      >
-        <input
-          className={cx(s.inp, s.mono, s["w-sel"])}
-          aria-label="교차 조회 계정"
-          value={r.crossAccountLabel}
-          onChange={(e) => onChange({ ...r, crossAccountLabel: e.target.value })}
-        />
-      </Field>
-      <Field label="권한 등급 확인" issues={at(issues, "accountsSamePrivilege")}>
-        <label className={s.ckline}>
+      <div className={s["decl-grid"]}>
+        <Field
+          label="소유 / 생성 계정 (A)"
+          issues={at(issues, "ownerAccountLabel")}
+          help="등록된 시험 계정 이름(예: tester-a)"
+        >
           <input
-            type="checkbox"
-            aria-label="두 계정이 같은 권한 등급"
-            checked={r.accountsSamePrivilege}
-            onChange={(e) => onChange({ ...r, accountsSamePrivilege: e.target.checked })}
+            className={cx(s.inp, s.mono, s["w-sel"])}
+            aria-label="소유 / 생성 계정"
+            value={r.ownerAccountLabel}
+            onChange={(e) => onChange({ ...r, ownerAccountLabel: e.target.value })}
           />
-          <span>두 계정은 같은 권한 등급입니다(예: 둘 다 일반 회원, 관리자 아님)</span>
-        </label>
-      </Field>
+        </Field>
+        <Field
+          label="교차 조회 계정 (B)"
+          issues={at(issues, "crossAccountLabel")}
+          help="A 와 다른 시험 계정, 같은 권한 등급"
+        >
+          <input
+            className={cx(s.inp, s.mono, s["w-sel"])}
+            aria-label="교차 조회 계정"
+            value={r.crossAccountLabel}
+            onChange={(e) => onChange({ ...r, crossAccountLabel: e.target.value })}
+          />
+        </Field>
+        <Field wide label="권한 등급 확인" issues={at(issues, "accountsSamePrivilege")}>
+          <label className={s.ckline}>
+            <input
+              type="checkbox"
+              aria-label="두 계정이 같은 권한 등급"
+              checked={r.accountsSamePrivilege}
+              onChange={(e) => onChange({ ...r, accountsSamePrivilege: e.target.checked })}
+            />
+            <span>두 계정은 같은 권한 등급입니다(예: 둘 다 일반 회원, 관리자 아님)</span>
+          </label>
+        </Field>
+      </div>
       <p className={s.help} data-role-readiness={roleReadiness(roles)}>
         {ROLE_READINESS_TEXT[roleReadiness(roles)]}
       </p>
-    </>
+    </div>
   );
 }
 
@@ -712,8 +751,9 @@ export function PolicyDeclarationLive() {
   return (
     <>
       <UrlHead title="정책 선언" crumb="정책 선언" acts={<BackButton to="새 점검" onClick={() => goTo("new")} />} />
-      <div className={s.vb}>
-        <div className={s.vm}>
+      {/* 오른쪽 패널 칸 없이 본문만(눌러 여는 상세가 없다), 입력은 폭 상한 안 두 칸 격자로(사용자 12/15 가독성) */}
+      <div className={cx(s.vb, s.solo)}>
+        <div className={cx(s.vm, s["decl-vm"])}>
           <div className={s.note} role="note">
             <Icon name="info" />
             <span>
@@ -746,11 +786,15 @@ export function PolicyDeclarationLive() {
               </select>
             ) : null}
             {target?.scopeKnown ? (
-              <p className={s.help}>
-                승인 경로 <span className={s.mono}>{target.pathPrefixes.join(", ") || "—"}</span> / 승인 메서드{" "}
-                <span className={s.mono}>{target.methods.join("/") || "—"}</span> / 승인 판{" "}
-                <span className={s.mono}>{target.revision}</span>
-              </p>
+              <dl className={s["decl-facts"]}>
+                <Fact k="승인 경로">
+                  <span className={s.mono}>{target.pathPrefixes.join(", ") || "—"}</span>
+                </Fact>
+                <Fact k="승인 메서드">
+                  <span className={s.mono}>{target.methods.join("/") || "—"}</span>
+                </Fact>
+                <Fact k="승인 판">{target.revision}</Fact>
+              </dl>
             ) : null}
             {target && !target.scopeKnown ? (
               <p className={s.help}>
@@ -815,33 +859,39 @@ export function PolicyDeclarationLive() {
           {canEdit ? (
             <section className={s.isec} aria-label="선언 입력">
               <h2>선언 입력</h2>
-              <h3>신원 확인 (대상마다 하나)</h3>
-              <Field
-                label="신원 확인 경로 (GET)"
-                issues={at(issues, "identity.path")}
-                warnings={at(warnings, "identity.path")}
-                help="로그인한 계정의 내 정보 조회 등"
-              >
-                <input
-                  className={cx(s.inp, s.mono, s["w-path"])}
-                  aria-label="신원 확인 경로"
-                  value={draft.identity.path}
-                  onChange={(e) => update({ ...draft, identity: { ...draft.identity, path: e.target.value } })}
-                  placeholder="/api/me"
-                />
-              </Field>
-              <Field
-                label="응답 속 사용자 식별자 위치"
-                issues={at(issues, "identity.subjectIdPath")}
-                help="응답 JSON 경로(예: id, data.user.id)"
-              >
-                <input
-                  className={cx(s.inp, s.mono, s["w-sel"])}
-                  aria-label="사용자 식별자 위치"
-                  value={draft.identity.subjectIdPath}
-                  onChange={(e) => update({ ...draft, identity: { ...draft.identity, subjectIdPath: e.target.value } })}
-                />
-              </Field>
+              <div className={s["decl-grp"]}>
+                <h3>신원 확인 (대상마다 하나)</h3>
+                <div className={s["decl-grid"]}>
+                  <Field
+                    label="신원 확인 경로 (GET)"
+                    issues={at(issues, "identity.path")}
+                    warnings={at(warnings, "identity.path")}
+                    help="로그인한 계정의 내 정보 조회 등"
+                  >
+                    <input
+                      className={cx(s.inp, s.mono, s["w-path"])}
+                      aria-label="신원 확인 경로"
+                      value={draft.identity.path}
+                      onChange={(e) => update({ ...draft, identity: { ...draft.identity, path: e.target.value } })}
+                      placeholder="/api/me"
+                    />
+                  </Field>
+                  <Field
+                    label="응답 속 사용자 식별자 위치"
+                    issues={at(issues, "identity.subjectIdPath")}
+                    help="응답 JSON 경로(예: id, data.user.id)"
+                  >
+                    <input
+                      className={cx(s.inp, s.mono, s["w-sel"])}
+                      aria-label="사용자 식별자 위치"
+                      value={draft.identity.subjectIdPath}
+                      onChange={(e) =>
+                        update({ ...draft, identity: { ...draft.identity, subjectIdPath: e.target.value } })
+                      }
+                    />
+                  </Field>
+                </div>
+              </div>
               <RolesEditor roles={draft.roles} issues={issues} onChange={(roles) => update({ ...draft, roles })} />
               {at(issues, "types").map((m) => (
                 <p key={m} className={s.err} role="alert">
@@ -860,7 +910,7 @@ export function PolicyDeclarationLive() {
                   onRemove={() => update({ ...draft, types: draft.types.filter((_, j) => j !== i) })}
                 />
               ))}
-              <div className={s.now}>
+              <div className={s["decl-acts"]}>
                 <button
                   className={cx(s.btn, s.sm)}
                   type="button"
