@@ -1017,9 +1017,12 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 	// 진단 Planner 멈춤(planner_stall.go): 의도 0개 라운드 뒤 바로 다시 보고, '멈춤' 라운드도 0개면 열린 목표를 미결로 닫는다.
 	var stall plannerStall
 	recheckSoon := false
+	// 이번 깨움을 라운드 없이 미뤘는지(planner_round_defer.go). 미룬 깨움은 계획 깨움이 아니라 정기 깨움 타이머를 다시 걸지 않는다.
+	roundDeferred := false
 
 	// runRound 跑一轮规划(含 debounce 合并 + 各 guard)。src 仅用于日志区分触发来源。
 	runRound := func(src string) {
+		roundDeferred = false
 		recheckSoon = false
 		// debounce: coalesce a burst of changes into one planning round
 		timer := time.NewTimer(e.debounce)
@@ -1072,6 +1075,12 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 				}
 			}
 			return // goalless 分支永不进入 planner.Plan
+		}
+		// 진단 회차: Worker 결과로만 깨었고 쉬는 Worker가 가져가도 열린 의도가 남으면 이 라운드는 열지 않고 깨운 까닭을
+		// 다음 라운드에 모은다(planner_round_defer.go).
+		if e.deferPlannerRound(t, src) {
+			roundDeferred = true
+			return
 		}
 		if !e.beginTaskOperation(t.ID) {
 			return
@@ -1184,6 +1193,11 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 		case <-heartbeat.C:
 			// 周期兜底:死锁兜底 + 唤醒去监督飞行中的 worker(steer/kill) + 周期复查。
 			runRound("heartbeat")
+		}
+		// 미룬 깨움은 계획하지 않았으니 앞서 건 정기 깨움(멈춤 재확인 포함)을 그대로 둔다. Worker가 자주 끝나도 정기 깨움이
+		// 마지막 실제 라운드부터 재는 안전망으로 남는다.
+		if roundDeferred {
+			continue
 		}
 		// 每次唤醒(边沿或心跳)后重臂心跳:任意规划触发都重算这段静置计时。진단 Planner가 의도 0개로 멈췄으면 정기 깨움을
 		// 기다리지 않고 바로 다시 본다(planner_stall.go).
