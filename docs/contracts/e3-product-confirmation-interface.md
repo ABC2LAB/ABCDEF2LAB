@@ -2,6 +2,9 @@
 
 상태: **계약 초안**(2026-11-18, 최민준 작성, 리뷰 이동찬·이경준). [개발 계획 v4.2](../development-plan.md) "E③ 인터페이스 PR 완료 기준"의 공통 계약이다. 무엇을 왜 하는지는 [E③ 확정 경로 결정](../e3-confirm-path-decision.md)(#596)이 정본이고, 이 문서는 세 갈래(판정·E② 연동·화면)가 만나는 모양만 고정한다. 코드는 `e3contract` 패키지, 가짜 구현은 `e3contract/e3fake`다.
 
+> 2026-12-15: 정책 선언 입력 화면(#declaration)을 없앴다. 선언 저장·조회 API와 선언 경로는 화면 없음·이전 호환으로 남는다. 고른 후보의
+> 읽기 비교는 선언 없이 후보별 검토 명세로 합성한 선언을 동결해 같은 `Run`·판정 규칙을 지난다([selected-access-review](selected-access-review.md) §4-3).
+
 이 계약이 바꾸지 않는 것: 오라클 판정 규칙(`oracle.Evaluate`)과 사유 목록, 평가 경로(등록 GET `transmit`·`evidencebind`·`e3record`), 모델 단계의 E② 동작. 선언·시험 계정이 없는 회차에서는 확정 단계가 아무 요청도 보내지 않는다(§7 `disabled`).
 
 ## 1. 갈래와 담당

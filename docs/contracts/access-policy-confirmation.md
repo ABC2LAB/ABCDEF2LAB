@@ -4,6 +4,10 @@
 답을 대상 단위 정책으로 저장·재사용하는 경계를 정한다. E②(전송 통제)·E③(판정) 규칙, 선택 후보 검증(`selected/llm-v1`)의 업무 답변,
 정책 선언(`e3-product-declaration/v1`)은 바꾸지 않는다. **정책 답변은 송신 승인이 아니고 취약점 확정도 아니다.**
 
+> **2026-12-15**: 선언 화면을 없앴다. 후속 검토의 기술 정보는 선언 대신 후보별 **검토 명세**([selected-access-review](selected-access-review.md) §4-3)가
+> 정한다 — 모델이 원래 회차 저장 응답을 보고 제안하고 프로그램이 같은 저장 응답과 대조해 받으며, 못 정한 칸은 같은 상자에서 운영자에게 묻는다.
+> 이 계약의 정책 질문(§3)은 그대로다. 선언은 화면 없음·이전 호환(API만)이다.
+
 ## 1. 왜 따로 두나
 
 - 선택 후보 검증의 `business_answers`는 그 후보의 모델 분석 판본(`analysis_digest`)에 묶인 업무 진술이다. 분석은 운영자가 후보를 고르고
@@ -12,6 +16,8 @@
   저장소를 둔다. 기존 `business_answers`는 그대로 두고 정책으로 승격하지 않는다(§8.1 "일반 업무 답변을 검증 없이 E③ 정책 정본으로 승격하지 않음").
 - E③ 정책 선언은 수평 확정의 기술 정보(신원 경로·생성 경로·표식 칸·조회 틀)까지 담은 실행 계약이다. 운영자의 "소유자만 볼 수 있다"는
   답은 그중 **정책 부분**만 채운다. 이 계약은 정책 부분만 저장하고, E③ 실행 준비 여부는 따로 표시한다(§6).
+  - 정책 답만으로 소유자 칸·조회 기능·소유자 전용 데이터를 추측하지 않는다(지시서 §18 — 원문은 레포에 없다). 선언이 없으면 그 칸들은 검토 명세가
+    정하고, 모델 제안은 저장 응답 대조(소유자 칸 값 = 어떤 일반 회원의 저장 신원 값 등)를 통과할 때만 받는다. 대조로 못 정한 칸은 운영자 진술이다.
 
 ## 2. 대상 후보와 질문 종류 (결정적)
 
@@ -87,16 +93,17 @@
       경로의 다른 객체 포함)은 어느 객체인지 몰라 묶지 않는다.
   - 짝이 없을 때(`evidence_pick: claimed_request`, 2026-12-09): 주장과 같은 B 쪽 짝 요청이 하나도 없고 **주장 경로가 대상의
     유효 선언에 있는 경로 ID 조회 틀(`read.path_template`, `read.id_query` 없음) 가운데 하나에 맞아 객체 ID가 뽑히면**
-    (`e3contract.ObjectIDFromPath`, 최민준 리뷰 2026-12-09), 그 호출에서 주장과 메서드·실제 경로가 글자 그대로 같고 시험
+    (`e3contract.ObjectIDFromPath`, 최민준 리뷰 2026-12-09) — 선언 경로 ID 조회 틀이 하나도 없는 대상은(2026-12-15 선언 화면 제거) 주장 경로의
+    관찰 틀(§2 식별자 모양 규칙)에 `{id}`가 정확히 하나일 때 — 그 호출에서 주장과 메서드·실제 경로가 글자 그대로 같고 시험
     계정으로 귀속돼 2xx를 받은 요청(로그인 아님, 전송·응답 완료)을 고른다. 그런 요청이
     여럿이면 모두 같은 URL(메서드·경로·질의, `request_url_digest`)일 때만 가장 앞 시도를 고른다(어느 요청이든 같은 객체). URL이
     둘 이상이거나 귀속 2xx 요청이 없으면 고르지 않는다. 서로 다른 짝 요청이 둘 이상이어서 못 고른 경우도 이리로 오지 않는다.
     - 이 관찰은 소유 근거가 아니다. 후속 검토의 읽기 기반 확정(R1, [selected-access-review](selected-access-review.md) §4-1)이 선언한
       소유자 칸으로 A 응답의 소유자가 A 신원인지 따로 보고, 아니면 판단 불가(`object_ownership_unverified`)로 남긴다. 값 주인 기록이
       없는 관찰은 역할 방향도 선언 그대로다. 그래서 주장이 가리키는 그 요청 자체를 고르는 일은 다른 자원의 결과를 붙이는 일이 아니다.
-    - 선언 틀은 회차 시작 때 그 대상의 유효 선언에서 받아 감독자에만 둔다(모델 입력 아님). 선언이 없는 대상·회차는 주장 요청을
-      고르지 않는다. 선언한 객체 경로가 아닌 곳을 주장한 객체 수준 후보(위조 토큰으로 자기 정보를 읽은 crAPI 후보 49 모양)는
-      고르지 않아 아래 `cross_account_reference_absent` 수동 검토로 남는다.
+    - 선언 틀은 회차 시작 때 그 대상의 유효 선언에서 받아 감독자에만 둔다(모델 입력 아님). 선언 틀이 없는 대상·회차는 관찰 틀에
+      식별자 모양 조각이 정확히 하나인 주장 경로만 고른다(낱말 ID·고정 경로는 고르지 않음). 객체 경로가 아닌 곳을 주장한 객체 수준
+      후보(위조 토큰으로 자기 정보를 읽은 crAPI 후보 49 모양, 고정 경로)는 고르지 않아 아래 `cross_account_reference_absent` 수동 검토로 남는다.
     - #1209와 함께 적용할 때(2026-12-09 결정): 위 규칙으로 귀속 2xx 주장 요청을 원본으로 골랐다면 다른 계정 URL 값 기록이
       없어도 `cross_account_reference_absent`를 붙이지 않는다(후속 검토 R1이 응답 소유자를 따로 확인). 이 수동 검토 사유는
       원본을 고르지 못한 객체 수준 후보의 호출에만 평가한다.
@@ -215,10 +222,19 @@
 함께: `observation{method, path, template, account_label, account_role, role_reconfirm_required, status_code}`, `observation_gap`(관찰 없음일 때 못 고른 까닭, 위 그 밖 까닭 참고, 모르면 없음), `question`(policy_needed·unknown일 때),
 `verification_ready` + `missing[]`. 객체 수준 후보의 `missing`은 정책 사유(`policy_unresolved`)·요청 계정 역할(`account_role_unconfirmed`, 표시만)과
 사용자 선택형 후속 검토의 대기 사유([selected-access-review](selected-access-review.md) §2: `policy_not_owner_only`·`policy_conflict`·
-`declaration_missing`·`declaration_type_unmatched`·`accounts_unconfirmed`·`write_consent_missing`·`target_not_approved`·
+`review_spec_needed`·`declaration_type_unmatched`·`accounts_unconfirmed`·`write_consent_missing`·`target_not_approved`·
 `anonymous_open_policy_needed`)이고, 정책·대기 사유가
 없으면 `verification_ready: true`다(송신 승인 아님). 기능 수준(BFLA) 후보의 대기 사유는 `function_not_read_only`·`policy_not_admin_only`·
-`admin_account_missing`·`function_path_unsupported`·`function_data_path_unobserved`·`declaration_missing`·`accounts_unconfirmed`·`target_not_approved`이다([selected-access-review](selected-access-review.md) §5).
+`admin_account_missing`·`function_path_unsupported`·`function_data_path_unobserved`·`review_spec_needed`·`accounts_unconfirmed`·`target_not_approved`이다([selected-access-review](selected-access-review.md) §5).
+`declaration_missing`은 2026-12-15부터 내지 않는다(선언이 없으면 검토 명세 경로).
+조회 응답은 객체·기능 수준 후보에 `review_spec`(검토 명세, [selected-access-review](selected-access-review.md) §4-3)을 함께 낸다:
+`status`(`declaration` 선언 경로 · `proposing` 모델 제안 중 · `needs_answer` 운영자 답 필요 · `ready` 다 참), `identity{path, subject_id_path, origin}`·
+`object{read_path_template, id_query, owner_path, owner_only_fields, origin}`(지금 고른 칸, `origin` = `model_checked`·`operator`·`operator_reused`),
+`proposal{state, identity, object, rejected[]}`(모델 제안과 대조 결과 코드), `questions[{field, text}]`(`field` = `identity`·`object`),
+`choices{identity_paths[], fields[]}`(원래 회차 신원 후보 경로·원본 응답 칸 경로, 값 없음). 운영자 답은
+`POST /api/tasks/{task}/candidates/{candidate}/access-review-spec` `{"evidence_digest","identity"?:{path,subject_id_path},"object"?:{read_path_template?,id_query?,owner_path,owner_only_fields}}`
+→ 저장 후 정책 조회와 같은 모양(근거 digest가 다르면 `409 candidate_evidence_changed`, 선언 경로·접근통제 아님·관찰 없음이면 `409 access_review_spec_not_applicable`,
+모양·범위·원본 응답에 없는 칸이면 `400 invalid_access_review_spec`). 조회·답변은 대상 송신이 없고, 답변은 송신 승인이 아니다.
 기능 수준 후보는 `data_paths[]`(원본 응답 구조에서 프로그램이 고른 관리자 전용 데이터 위치 후보, 값 없음)를 함께 내고, 정책 판에 위치가 있으면 `policy.data_path`로 보인다.
 `followup_review_not_available`은 원본 관찰을 찾지 못한 후보에만 남는다. `followup_read_only`는 `outside_read_scope` 후보에만 남는다.
 정책 저널에 답이 없어도 지금 선언의 맞는 종류가 `owner_only`면 그 확인을 재사용해 `policy_available`(정책 ID `decl-…`, `reused: true`)로 보인다.
@@ -230,6 +246,8 @@
 
 - 정책 저널·판·충돌·재사용: `cmd/first-controlled-diagnosis/product_access_policies.go`(`putAccessPolicy`·`currentAccessPolicy`·`replayAccessPolicy`,
   경로 틀 `accessPolicyTemplate`, 종류 `accessPolicyKindOf`).
+- 검토 명세(2026-12-15): 저널·현재 명세·합성 선언 `product_access_review_specs.go`, 저장 응답 대조 `product_access_review_spec_check.go`, 모델 제안
+  `product_access_review_spec_model.go`(모델 호출 `server.SelectedCandidateModel.AccessReviewSpec`), API는 같은 파일 `product_candidate_access_policy.go`.
 - 후보·원본 관찰 읽기: `server.ReadCandidateAccessObservation`(한 읽기 전용 snapshot, 끝난 selected 회차 저장 관찰만).
 - API: `cmd/first-controlled-diagnosis/product_candidate_access_policy.go`, 관리 중계 `server/diagnosis_management_bridge.go`.
 - 화면: `web/src/workbench/live/accessPolicy.ts`(방어 파서), `AccessPolicyBox`(업무 규칙 검토 상자와 같은 모양). 2026-12-01 사용자 확정 UX에 따라
