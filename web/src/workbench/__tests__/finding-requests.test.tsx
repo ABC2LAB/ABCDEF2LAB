@@ -410,11 +410,13 @@ it("↓ 로 다음 요청 — 고른 보기(원문 등)는 요청을 옮겨도 �
   expect(textLines(req).slice(-1)).toEqual(['{"book_title":"x","secret":"s"}']);
   // 막은 시도는 대상이 답하지 않아 상태 줄을 지어내지 않는다
   expect(textLines(res)).toEqual(["{", '  "status": "fail"', "}"]);
-  // 잘림 같은 이 요청 몫의 한계는 칸 머리가 아니라 (?) 첫 줄에 — [전체 출력]도 같다
-  expect(headText(res)).toBe("응답PrettyRaw전체 출력?복사");
+  // 잘림 같은 이 요청 몫의 한계는 칸 머리가 아니라 (?) 첫 줄에
+  // 이 명령은 이 요청 하나만 찍어 전체 출력이 Raw 와 같다 — [전체 출력] 탭은 없다(사용자 12/15)
+  expect(headText(res)).toBe("응답PrettyRaw?복사");
+  expect(within(res).queryByRole("button", { name: "전체 출력" })).toBeNull();
   expect(tipHead(res, "응답")).toBe("이 응답: 잘림");
-  tab(res, "전체 출력");
-  expect(headText(res)).toBe("응답PrettyRaw전체 출력?복사");
+  tab(res, "Raw");
+  expect(textLines(res)).toEqual(['{"status":"fail"}']);
   expect(tipHead(res, "응답")).toBe("이 응답: 잘림");
   expect(within(dialog).getByRole("complementary", { name: "자세히" })).toHaveTextContent(/전송 통제거부/);
 });

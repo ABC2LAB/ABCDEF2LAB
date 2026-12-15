@@ -612,11 +612,13 @@ function RequestViewer({
     if (!cut) return [whole];
     const json = cut.body !== null && prettyOutput(cut.body).json;
     const base = { note: cutNote(cut, call.truncated), tip: RESPONSE_TIP };
-    return [
+    const tabs: PaneTab[] = [
       { ...base, key: "pretty", label: TAB_PRETTY, lines: responseLines(cut, status, true), json },
       { ...base, key: "raw", label: TAB_RAW, lines: plainLines(cut.raw), json: false },
-      whole,
     ];
+    // 명령이 이 요청 하나만 찍었으면(이 요청 몫 밖은 빈 줄뿐) 전체 출력이 Raw 와 같아 탭을 두지 않는다(사용자 12/15)
+    const onlyThis = outLines.every((l, i) => (i >= cut.start && i < cut.end) || !l.trim());
+    return onlyThis ? tabs : [...tabs, whole];
   }, [call, r, read, pair, curl, path, siblings, status]);
   // 창 안에서만 Tab 이 돈다(창 뒤 화면으로 초점이 빠지지 않게)
   function onKey(e: KeyboardEvent<HTMLDivElement>) {
