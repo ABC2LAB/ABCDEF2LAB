@@ -697,7 +697,7 @@ describe("자산 탐색", () => {
     expect(now()).toHaveTextContent(/^POST \/api\/orders 찾음 \(외 1개\)$/);
   });
 
-  it("탐색이 끝나면 '탐색을 마쳤습니다', AI 자동 모드에서 심화 진단 중이면 그것도 같이 적는다", () => {
+  it("탐색이 끝나면 '탐색을 마쳤습니다', AI 자동 모드에서 진단 중이면 그것도 같이 적는다", () => {
     const auto = { ...job, input: { ...job.input, workflow_mode: "ai_auto_v1" as const } };
     const view = (f: WorkflowSnapshot) => {
       useUrl.setState({ handle, job: auto, verified: true, flow: f, flowVerified: true });
@@ -711,7 +711,7 @@ describe("자산 탐색", () => {
     const done = { exploration_status: "COMPLETED" } as Partial<WorkflowSnapshot>;
     const { unmount } = view({ ...flow, ...done, mode: "ai_auto_v1", stage: "diagnosing", initial_completed: true });
     expect(document.getElementById("cNow")).toHaveTextContent(
-      /^탐색을 마쳤습니다 \/ 지금은 심화 진단 중 \(아래 기록에 심화 진단 요청이 이어서 쌓입니다\)$/,
+      /^탐색을 마쳤습니다 \/ 지금은 진단 중 \(아래 기록에 진단 요청이 이어서 쌓입니다\)$/,
     );
     unmount();
     // 사용자 승인 모드의 범위 확인 대기는 '탐색을 마쳤습니다'만
@@ -1660,11 +1660,11 @@ describe("시안 짜임 (자산 탐색 · 범위 확인 기록 · 묶음)", () =
       </ShellContext.Provider>,
     );
     const log = document.getElementById("cLog") as HTMLElement;
-    // 경로 없는 줄은 처음(점검 시작)과 끝(점검 완료)만 — 탐색 시작 · 심화 점검 시작/끝은 숨긴다
+    // 경로 없는 줄은 처음(점검 시작)과 끝(점검 완료)만 — 탐색 시작, 진단 시작/끝은 숨긴다
     expect(await within(log).findByText("점검 시작")).toBeInTheDocument();
     expect(within(log).getByText("점검 완료")).toBeInTheDocument();
     expect(within(log).queryByText("탐색 시작")).toBeNull();
-    expect(within(log).queryByText(/심화 점검/)).toBeNull();
+    expect(within(log).queryByText(/^진단 (시작|끝)$/)).toBeNull();
     // 같은 경로의 서버 값(출처 칸)을 줄마다, 결과는 맨 끝(사용자 11/25). 요청 · 응답 원문 · 근거 · 찾은 곳 ·
     // 데이터 변경 칸은 없다(서버 원문이 한 줄뿐 · 값 없음 · 모두 '/' · 범위 확인 딱지와 같은 분류)
     expect(log.firstElementChild).toHaveTextContent(/^시간메서드경로기록출처결과$/);

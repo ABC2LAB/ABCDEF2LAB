@@ -279,7 +279,7 @@ const hms = (at: string) => clockOf(at) || "—";
  */
 const EVENT_TEXT: Readonly<Record<string, readonly [string, "in" | "ex" | "out" | ""]>> = {
   created: ["점검 시작", ""],
-  // 심화 점검 단계의 진단 요청(E② 를 지난 요청). 보낸 줄에만 요청 식별자가 붙는다
+  // 진단 단계의 진단 요청(E② 를 지난 요청). 보낸 줄에만 요청 식별자가 붙는다
   request: ["진단 요청", ""],
   crawl_started: ["탐색 시작", ""],
   crawl_finished: ["탐색을 마쳤습니다", ""],
@@ -305,8 +305,8 @@ const EVENT_TEXT: Readonly<Record<string, readonly [string, "in" | "ex" | "out" 
   selection: ["점검할 범위를 고름", ""],
   pause: ["일시정지", ""],
   resume: ["다시 시작", ""],
-  deep_worker_started: ["심화 점검 시작", ""],
-  deep_worker_finished: ["심화 점검 끝", ""],
+  deep_worker_started: ["진단 시작", ""],
+  deep_worker_finished: ["진단 끝", ""],
   failed: ["실패", ""],
 };
 /** 기록 종류 → 글. */
@@ -379,7 +379,7 @@ const PAUSE_COMMAND_LIMIT = 31;
 export const PAUSE_HINT = "잠시 멈추려면 일시정지를 쓰세요(일시정지 중에도 점검 시간 상한은 흐릅니다).";
 
 /**
- * 일시정지 · 다시 시작 버튼 (탐색 · 심화 진단 중에만). 흐름 API(POST /api/product/workflows/{id}/pause · resume)만 쓴다 —
+ * 일시정지 / 다시 시작 버튼 (탐색, 진단 중에만). 흐름 API(POST /api/product/workflows/{id}/pause, resume)만 쓴다 —
  * 점검 제어 API(/api/tasks/{id}/control)의 일시정지는 회차를 끝내는 중지라 부르지 않는다(개발 계획 2026-11-24 사용자 결정,
  * 11/24 화면 VAmPI 회차 2: 일시정지 30초 동안 대상 송신 0, 재개 뒤 바로 다시 송신). 결과는 서버 흐름 스냅숏(paused)으로만 그린다.
  */
@@ -393,7 +393,7 @@ type PauseState = {
   uncertain: boolean;
 };
 
-/** 버튼을 둘 단계인가: 실행 중인 점검의 탐색 · 심화 진단(서버 pause 단계 조건). 일시정지 중이면 [다시 시작]으로 둔다. */
+/** 버튼을 둘 단계인가: 실행 중인 점검의 탐색, 진단(서버 pause 단계 조건). 일시정지 중이면 [다시 시작]으로 둔다. */
 function pauseShown(st: PauseState): st is PauseState & { flow: WorkflowSnapshot } {
   return (
     !!st.job && ["preparing", "running"].includes(st.job.state) && !!st.flow && PAUSABLE_STAGES.includes(st.flow.stage)
@@ -608,7 +608,7 @@ function EndpointDetail({
 type FlowEvent = WorkflowSnapshot["events"][number];
 
 /**
- * 탐색 기록에 남기는 경로 없는 줄: 처음(점검 시작)과 끝(점검 완료 · 중지됨 · 실행 실패)만(사용자 11/25). 탐색 시작 · 심화 점검
+ * 탐색 기록에 남기는 경로 없는 줄: 처음(점검 시작)과 끝(점검 완료, 중지됨, 실행 실패)만(사용자 11/25). 탐색 시작, 진단
  * 시작/끝 · 범위 확인 대기 같은 중간 줄은 숨긴다. 중지 · 실패도 끝 줄로 남겨 끝난 까닭을 감추지 않는다(규칙 5)
  */
 const LOG_SYSTEM_KINDS: ReadonlySet<string> = new Set(["created", "completed", "stopped", "failed"]);
@@ -1322,7 +1322,7 @@ export function WorkflowCrawlLive() {
   // 막대는 아래 flow 가 있을 때만 그린다(없을 때 값은 쓰이지 않음)
   const bar = flow ? crawlBar(flow) : { fill: 0, pct: 0, tone: "run" as const, text: "" };
   // 탐색 줄: 탐색 중이면 새로 찾은 경로('… 찾음', 같은 조회에서 여럿이면 '외 N개'), 끝났으면 '탐색을 마쳤습니다'
-  // (다 돌지 못했으면 같은 줄에 그 사실까지, crawlEndText). AI 자동 모드는 끝나자마자 심화 진단으로 넘어가고(서버
+  // (다 돌지 못했으면 같은 줄에 그 사실까지, crawlEndText). AI 자동 모드는 끝나자마자 진단으로 넘어가고(서버
   // diagnosisflow crawl.go) 그 요청도 아래 기록에 이어서 쌓여, 끝 글만 두면 탐색이 계속되는 것처럼 보여 지금 하는 일을 같이 적는다
   const ended =
     !crawling &&
@@ -1341,7 +1341,7 @@ export function WorkflowCrawlLive() {
   else if (flow && ended)
     nowLine =
       flow.stage === "diagnosing"
-        ? `${crawlEndText(explore)} / 지금은 심화 진단 중 (아래 기록에 심화 진단 요청이 이어서 쌓입니다)`
+        ? `${crawlEndText(explore)} / 지금은 진단 중 (아래 기록에 진단 요청이 이어서 쌓입니다)`
         : crawlEndText(explore);
   return (
     <>
@@ -1577,7 +1577,7 @@ export function WorkflowCrawlLive() {
 }
 
 /**
- * 범위 확인 (시안 data-view="scope"): 찾은 경로 중 심화 점검할 경로를 고른다. 선택은 개별 HTTP 송신 승인을 대신하지 않는다.
+ * 범위 확인 (시안 data-view="scope"): 찾은 경로 중 진단할 경로를 고른다. 선택은 개별 HTTP 송신 승인을 대신하지 않는다.
  * 가운데는 찾은 경로 묶음 카드(자산 탐색 오른쪽 패널에서 옮김)이고, 알약을 누르면 오른쪽 경로 상세에서 점검에 넣을지 고른다.
  * 오른쪽 패널은 경로를 고르기 전에는 접어 둔다.
  */
