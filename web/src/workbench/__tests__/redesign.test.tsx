@@ -204,7 +204,9 @@ describe("레일 현재 표시", () => {
 
 describe("점검 진행 단계 게이지", () => {
   // 사용자 11/23: 다 끝나면 '모든 단계를 마쳤습니다 · 결과 저장' 대신 '점검 완료'
-  it("모든 단계가 끝나고 결과가 저장되면 '점검 완료'", () => {
+  // 단계는 자산 탐색 → 진단 → 재현·검증 → 결과(사용자 12/15): 결과가 저장되고 재현·검증할 후보가 없으면 결과까지 끝
+  it("모든 단계가 끝나고 결과가 저장되면 '점검 완료'", async () => {
+    const rem = vi.spyOn(api, "fetchRemediation").mockResolvedValue({ task_id: 42, entries: [] } as never);
     useUrl.setState({
       handle,
       job: { ...job, state: "completed", started: true, drain_complete: true, result_ready: true },
@@ -218,11 +220,12 @@ describe("점검 진행 단계 게이지", () => {
       </ShellContext.Provider>,
     );
     const gauge = document.getElementById("lGauge") as HTMLElement;
-    expect(gauge).toHaveAttribute("aria-label", "점검 단계 진행: 점검 완료");
+    await waitFor(() => expect(gauge).toHaveAttribute("aria-label", "점검 단계 진행: 점검 완료"));
     expect(gauge).toHaveTextContent("점검 완료");
     expect(gauge).not.toHaveTextContent("모든 단계를 마쳤습니다");
     // 다 끝나면 초록(사용자 11/23)
     expect(gauge.querySelector('[class*="lghead"]')?.className).toMatch(/done/);
+    rem.mockRestore();
   });
 });
 
@@ -250,8 +253,9 @@ describe("점검 단계 줄", () => {
   });
 
   // 사용자 11/23: 자산 탐색이 도는 중이면 '1' 테두리가 돈다(찾은 게 없어도 도는 중임을 보인다)
-  it("점검 진행 중이면 '3'이 돌고, 결과가 저장되면 멈춘다", () => {
-    const ring = () => screen.getByRole("link", { name: /점검 진행/ }).querySelector("span") as HTMLElement;
+  // 단계 줄은 점검 흐름대로 자산 탐색 → 진단 → 재현·검증 → 결과 보기(사용자 12/15)
+  it("진단 중이면 '2'가 돌고, 결과가 저장되면 멈춘다", () => {
+    const ring = () => screen.getByRole("link", { name: /진단/ }).querySelector("span") as HTMLElement;
     useUrl.setState({
       handle,
       job: { ...job, started: true, result_ready: false },
@@ -259,7 +263,7 @@ describe("점검 단계 줄", () => {
     });
     const first = render(<Phases phase="report" />);
     expect(ring().className).toMatch(/running/);
-    expect(ring()).toHaveAttribute("title", "점검 중");
+    expect(ring()).toHaveAttribute("title", "진단 중");
     expect(screen.getByRole("link", { name: /자산 탐색/ }).querySelector("span")?.className).not.toMatch(/running/);
     first.unmount();
     useUrl.setState({ job: { ...job, started: true, result_ready: true }, flow: { ...flow, stage: "completed" } });
@@ -277,7 +281,7 @@ describe("점검 단계 줄", () => {
     const first = render(<Phases phase="live" />);
     expect(ring().className).toMatch(/running/);
     expect(ring()).toHaveAttribute("title", "탐색 중");
-    expect(screen.getByRole("link", { name: /범위 확인/ }).querySelector("span")?.className).not.toMatch(/running/);
+    expect(screen.getByRole("link", { name: /진단/ }).querySelector("span")?.className).not.toMatch(/running/);
     first.unmount();
     useUrl.setState({ flow: { ...flow, stage: "crawling", paused: true } });
     const second = render(<Phases phase="crawl" />);
@@ -1898,37 +1902,45 @@ describe("점검 진행", () => {
       return g.map((x) => `${x.label}|${x.tone}|${x.pct}|${x.sub}`);
     };
     // 자산 탐색 중: 방문 1 / 페이지 상한 4 = 25%, 뒤 단계는 아직
+    // 단계는 점검 흐름대로 자산 탐색 → 진단 → 재현·검증 → 결과(사용자 12/15)
     expect(seg({ ...flow, stage: "crawling", initial_completed: false })).toEqual([
       "자산 탐색|run|25|방문 1/4",
-      "범위 확인|wait|0|",
       "진단|wait|0|",
-      "정리 / 저장|wait|0|",
+      "재현·검증|wait|0|",
+      "결과|wait|0|",
     ]);
-    // 범위 확인 대기: 사람을 기다리는 단계는 빗금(hold)
+    // 범위 확인 대기: 진단 칸의 작은 글, 사람을 기다리는 단계는 빗금(hold)
     expect(seg({ ...flow, stage: "awaiting_selection" }).slice(0, 2)).toEqual([
       "자산 탐색|done|100|탐색 완료",
-      "범위 확인|hold|0|선택 대기",
+      "진단|hold|0|범위 선택 대기",
     ]);
     // 진단: 계획 완료 / 계획
     const plan = [
       { id: 1, state: "done", title: "a" },
       { id: 2, state: "running", title: "b" },
     ];
-    expect(seg({ ...flow, stage: "diagnosing", plan, deep_runs: 1 })[2]).toBe("진단|run|50|계획 1/2");
+    expect(seg({ ...flow, stage: "diagnosing", plan, deep_runs: 1 })[1]).toBe("진단|run|50|계획 1/2");
     // 계획이 없으면 마감 / 시작
-    expect(seg({ ...flow, stage: "diagnosing", deep_runs: 4, deep_closed: 1 })[2]).toBe("진단|run|25|1/4 마감");
-    // 끝났지만 결과 저장 미확인이면 마지막 칸은 빗금, 저장되면 전부 끝
-    expect(seg({ ...flow, stage: "completed" })[3]).toBe("정리 / 저장|hold|0|결과 저장 확인 중");
-    expect(seg({ ...flow, stage: "completed" }, true).every((x) => x.includes("|done|100|"))).toBe(true);
-    // 진단 중 멈추면 그 자리에서 멈춘 모양, AI 자동 모드는 범위 칸 이름이 다르다
+    expect(seg({ ...flow, stage: "diagnosing", deep_runs: 4, deep_closed: 1 })[1]).toBe("진단|run|25|1/4 마감");
+    // AI 자동 모드의 범위 선택도 진단 칸의 작은 글
+    expect(seg({ ...flow, mode: "ai_auto_v1", stage: "awaiting_selection" })[1]).toBe("진단|hold|0|AI 범위 선택");
+    // 끝났지만 결과 저장 미확인이면 진단 칸이 빗금
+    expect(seg({ ...flow, stage: "completed" })[1]).toBe("진단|hold|100|결과 저장 확인 중");
+    // 결과가 저장되면 재현·검증 차례: 후보 상태를 아직 못 읽었으면 숫자 없이 기다림
+    expect(seg({ ...flow, stage: "completed" }, true).slice(1)).toEqual([
+      "진단|done|100|결과 저장",
+      "재현·검증|hold|0|보고서에서 후보 고르기",
+      "결과|wait|0|",
+    ]);
+    // 진단 중 멈추면 그 자리에서 멈춘 모양(재현·검증은 정상 종료된 점검만)
     expect(seg({ ...flow, mode: "ai_auto_v1", stage: "stopped", deep_runs: 2, deep_closed: 1 }).slice(1, 4)).toEqual([
-      "범위 선택 (AI)|done|100|AI 선택",
       "진단|stop|50|중지됨",
-      "정리 / 저장|wait|0|",
+      "재현·검증|wait|0|",
+      "결과|wait|0|",
     ]);
     // 서버가 계획을 상한(20개)만큼 꽉 채워 주면 앞부분만 받은 것일 수 있어 계획 수 대신 진단 마감 수로
     const twenty = Array.from({ length: 20 }, (_, i) => ({ id: i + 1, state: "done", title: `계획 ${i + 1}` }));
-    expect(seg({ ...flow, stage: "diagnosing", plan: twenty, deep_runs: 4, deep_closed: 1 })[2]).toBe(
+    expect(seg({ ...flow, stage: "diagnosing", plan: twenty, deep_runs: 4, deep_closed: 1 })[1]).toBe(
       "진단|run|25|1/4 마감",
     );
     // 상태를 모르면 게이지를 두지 않는다
@@ -1971,7 +1983,7 @@ describe("점검 진행", () => {
     );
     const stats = document.getElementById("lMeta") as HTMLElement;
     expect(within(stats).getByText("계획").parentElement).toHaveTextContent(/^계획20\+목록 일부만 받음$/);
-    expect(document.getElementById("lGauge")).toHaveAttribute("aria-label", "점검 단계 진행: 단계 3/4 진단 / 1/3 마감");
+    expect(document.getElementById("lGauge")).toHaveAttribute("aria-label", "점검 단계 진행: 단계 2/4 진단 / 1/3 마감");
   });
 
   // 승인 요청이 계속 쌓여 대기 요청이 묻혔다(사용자 11/25): 가운데엔 대기만, 처리된 요청은 [처리된 요청 n]으로 오른쪽 패널에
@@ -2267,20 +2279,20 @@ describe("점검 진행", () => {
         <UrlLiveLive />
       </ShellContext.Provider>,
     );
-    // 맨 위 단계 게이지: 자산 탐색 · 범위 확인 끝, 진단 계획 1/2
+    // 맨 위 단계 게이지: 자산 탐색 끝, 진단 계획 1/2(단계는 자산 탐색 → 진단 → 재현·검증 → 결과, 사용자 12/15)
     const gauge = document.getElementById("lGauge") as HTMLElement;
-    expect(gauge).toHaveAttribute("aria-label", "점검 단계 진행: 단계 3/4 진단 / 계획 1/2");
-    // 모양(사용자 11/18 '지금 단계 크게 + 작은 점'): 단계 점 넷(끝남 둘 · 지금 · 아직) · '단계 3/4' · 지금 단계 글 · 막대 하나
+    expect(gauge).toHaveAttribute("aria-label", "점검 단계 진행: 단계 2/4 진단 / 계획 1/2");
+    // 모양(사용자 11/18 '지금 단계 크게 + 작은 점'): 단계 점 넷(끝남 · 지금 · 아직 둘) · '단계 2/4' · 지금 단계 글 · 막대 하나
     const dots = [...gauge.querySelectorAll("li")];
     expect(dots.map((d) => d.getAttribute("title"))).toEqual([
       "자산 탐색 / 탐색 완료",
-      "범위 확인 / 범위 고름",
       "진단 / 계획 1/2",
-      "정리 / 저장",
+      "재현·검증",
+      "결과",
     ]);
-    expect(dots.map((d) => /done/.test(d.className))).toEqual([true, true, false, false]);
-    expect(dots[2].className).toMatch(/run/);
-    expect(gauge).toHaveTextContent(/^단계 3\/4진단 중 \/ 계획 1\/2$/);
+    expect(dots.map((d) => /done/.test(d.className))).toEqual([true, false, false, false]);
+    expect(dots[1].className).toMatch(/run/);
+    expect(gauge).toHaveTextContent(/^단계 2\/4진단 중 \/ 계획 1\/2$/);
     expect((gauge.querySelector("i") as HTMLElement).style.width).toBe("50%");
     // 상태 카드 한 장: 지금(진행 중 계획 제목) · 계획 완료 수 · 진단 마감 수
     const card = screen.getByRole("region", { name: "지금 상태" });

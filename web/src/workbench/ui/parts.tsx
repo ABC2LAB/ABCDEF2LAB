@@ -7,6 +7,7 @@ import { Fragment, type ReactNode, useEffect, useId, useRef, useState } from "re
 
 import { cx } from "../lib/cx";
 import { maskForCopy } from "../live/copyMask";
+import { type ReportTab, showReportTab } from "../live/reportTab";
 import { useUrl } from "../live/urlDiagnosis";
 import { useShell } from "../shell";
 import { useWb } from "../store";
@@ -144,38 +145,48 @@ export function PaneToggle() {
   );
 }
 
-/** 단계: 자산 탐색 → 범위 확인 → 점검 진행 → 결과 보기(사용자 12/14 — 화면 제목 · 안쪽 [보고서] 탭은 '보고서' 그대로) */
+/**
+ * 단계: 자산 탐색 → 진단 → 재현·검증 → 결과 보기(사용자 12/15 — 점검 흐름 '탐색 → 진단 → 재현·검증 → 결과'에 맞춤. 전에는
+ * 자산 탐색 → 범위 확인 → 점검 진행 → 결과 보기). 범위 확인 화면(#scope)은 진단 단계 안의 화면이라 따로 칸을 두지 않고,
+ * 재현·검증 · 결과 보기는 같은 보고서 화면(#report)의 [재현·검증] · [취약점 목록] 탭을 연다.
+ */
 export const PH = [
   ["crawl", "자산 탐색"],
-  ["scope", "범위 확인"],
-  ["live", "점검 진행"],
+  ["live", "진단"],
+  ["verify", "재현·검증"],
   ["report", "결과 보기"],
 ] as const;
-export type PhaseKey = (typeof PH)[number][0];
+/** 화면이 넘기는 단계: 단계 칸 넷 + 범위 확인 화면(진단 칸에 표시) */
+export type PhaseKey = (typeof PH)[number][0] | "scope";
+type PhaseSlot = (typeof PH)[number][0];
 
 /** 도는 중인 단계 번호에 마우스를 올렸을 때 */
-const RUN_TEXT: Readonly<Record<PhaseKey, string>> = {
+const RUN_TEXT: Readonly<Record<PhaseSlot, string>> = {
   crawl: "탐색 중",
-  scope: "",
-  live: "점검 중",
+  live: "진단 중",
+  verify: "",
   report: "",
 };
 
-/** 탐색 단계 → 이 점검이 다다른 단계 위치 (0 자산 탐색 · 1 범위 확인 · 2 점검 진행 · 3 보고서). */
+/** 탐색 단계 → 이 점검이 다다른 단계 위치 (0 자산 탐색 · 1 진단 · 2 재현·검증). 결과 저장을 확인하면 2 */
 const STAGE_AT = {
   crawling: 0,
   awaiting_selection: 1,
-  diagnosing: 2,
-  completed: 2,
-  stopped: 2,
-  failed: 2,
+  diagnosing: 1,
+  completed: 1,
+  stopped: 1,
+  failed: 1,
   unknown: 0,
 } as const;
+
+/** 보고서 탭을 여는 단계 칸 */
+const REPORT_TAB: Partial<Record<PhaseSlot, ReportTab>> = { verify: "verify", report: "list" };
 
 /**
  * 단계 표시 `nav.phases`. 지금 보는 화면은 aria-current="step", 이 점검이 이미 지난 단계는 체크(done). 지금 보는 단계도
  * 이미 지났으면 번호 대신 체크다(사용자 11/23: 점검이 끝난 뒤 자산 탐색을 누르면 '1'이 아니라 초록 체크).
- * 보고서는 서버가 결과 저장을 확인하기 전에는 링크가 아닌 span.later.
+ * 재현·검증 · 결과 보기는 서버가 결과 저장을 확인하기 전에는 링크가 아닌 span.later. 재현·검증은 운영자가 고르는 단계라
+ * 체크하지 않는다.
  * onCurrent: 지금 단계를 눌렀을 때 — 주소가 같아 화면이 안 바뀌므로, 안쪽 페이지(보고서의 발견 상세 등)를 닫을 때 쓴다.
  */
 export function Phases({ phase, onCurrent }: { phase: PhaseKey; onCurrent?: () => void }) {
@@ -186,14 +197,15 @@ export function Phases({ phase, onCurrent }: { phase: PhaseKey; onCurrent?: () =
   const jobState = useUrl((st) => st.job?.state ?? null);
   let reached = 0;
   if (stage) reached = STAGE_AT[stage];
-  else if (started) reached = 2;
-  if (rep) reached = 3;
-  const at = PH.findIndex((p) => p[0] === phase);
+  else if (started) reached = 1;
+  if (rep) reached = 2;
+  const slot: PhaseSlot = phase === "scope" ? "live" : phase;
+  const at = PH.findIndex((p) => p[0] === slot);
   return (
     <nav className={s.phases} aria-label="점검 단계" data-phase={phase}>
       {PH.map(([k, label], i) => {
         const done = i < reached;
-        // 도는 중인 단계 번호의 테두리가 돈다(사용자 11/23): 자산 탐색 중이면 '1', 점검 진행 중이면 '3'. 일시정지 · 결과
+        // 도는 중인 단계 번호의 테두리가 돈다(사용자 11/23): 자산 탐색 중이면 '1', 진단 중이면 '2'. 일시정지 · 결과
         // 저장 뒤에는 멈춘다. 탐색 흐름이 없는 점검은 서버 상태가 실행 · 정지 중일 때만
         const diagnosing =
           stage === "diagnosing" || (stage === null && started && (jobState === "running" || jobState === "stopping"));
@@ -206,21 +218,32 @@ export function Phases({ phase, onCurrent }: { phase: PhaseKey; onCurrent?: () =
             {label}
           </>
         );
-        if (k === "report" && !rep) {
+        const tab = REPORT_TAB[k];
+        if (tab && !rep) {
           return (
             <span key={k} className={cx(s.ph, s.later)} title="점검이 끝나면 만들어집니다">
               {inner}
             </span>
           );
         }
+        // 진단 칸: 사람이 범위를 고를 차례면 범위 확인 화면으로(그 밖에는 점검 진행 화면)
+        let href = `#${k}`;
+        if (k === "live" && stage === "awaiting_selection") href = "#scope";
+        else if (tab) href = "#report";
+        const current = i === at;
+        // 보고서 화면에서 다른 보고서 탭 칸을 눌러도 안쪽 페이지(발견 상세)를 닫는다 — 주소가 같아 화면이 안 바뀐다
+        const sameScreen = current || (!!tab && REPORT_TAB[slot] !== undefined);
         return (
           <a
             key={k}
             className={cx(s.ph, done && s.done)}
-            href={`#${k}`}
-            aria-current={i === at ? "step" : undefined}
+            href={href}
+            aria-current={current ? "step" : undefined}
             title={done ? "이 점검에서 끝난 단계" : undefined}
-            onClick={i === at && onCurrent ? onCurrent : undefined}
+            onClick={() => {
+              if (tab) showReportTab(tab);
+              if (sameScreen) onCurrent?.();
+            }}
           >
             {inner}
           </a>
