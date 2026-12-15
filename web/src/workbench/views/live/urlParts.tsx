@@ -140,6 +140,13 @@ export function reasonText(code: string): string {
   return `${urlReasonLabel(code) ?? code} (${code})`;
 }
 
+/**
+ * '서버 사유:' 줄의 글: 문구만, 끝 괄호의 코드는 빼고 마우스 글(title)로 둔다(사용자 12/15). 모르는 코드는 원문 그대로
+ */
+export function reasonLine(code: string): string {
+  return `서버 사유: ${urlReasonLabel(code) ?? code}`;
+}
+
 /** 점검 방식 글 (탐색 흐름이 없는 점검은 설치 범위로 바로 진단). */
 const MODE_TEXT: Readonly<Record<NonNullable<URLDiagnosisJob["input"]["workflow_mode"]> | "none", string>> = {
   ai_auto_v1: "AI 자동 승인",

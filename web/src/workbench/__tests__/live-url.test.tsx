@@ -1450,6 +1450,15 @@ describe("새 점검 → 범위 확인 (URL 진단)", () => {
     ).toBeNull();
   });
 
+  it("점검 진행 '서버 사유' 줄은 문구만, 끝 괄호의 코드는 없고 마우스 글에 코드(사용자 12/15)", async () => {
+    saveHandle();
+    u.readURLStatus.mockResolvedValue({ ...running, reason_code: "stop_requested" });
+    mount("live");
+    const line = await screen.findByText("서버 사유: 운영자가 점검을 멈췄어요.");
+    expect(line).toHaveAttribute("title", "stop_requested");
+    expect(screen.queryByText(/\(stop_requested\)/)).toBeNull();
+  });
+
   it("이어 볼 진단이 없으면 새 점검으로 안내한다", async () => {
     mount("scope");
     expect(await screen.findByText(/이 브라우저에서 이어 보는 점검이 없습니다/)).toBeInTheDocument();
@@ -1513,11 +1522,14 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(within(insp).getByRole("heading", { level: 2, name: "진행 요약" })).toBeInTheDocument();
     // 모델 사용량: 이 진단의 예산 기록(model_usage) 입 · 출 칩 한 줄 (캐시는 없음), 가운데 상태 카드 안 (오른쪽에는 없다).
     // 제품 서버가 열지 않는 원본 토큰 집계(/api/exploration/tokens)는 부르지 않는다
-    expect(screen.getByText(/^작업 합계/).parentElement).toHaveTextContent(/^작업 합계 \/ 입력 51M 출력 868k$/);
+    // 앞 '작업 합계 /' 글 없이 입력, 출력 칩만(사용자 12/15)
+    const toks = () => document.querySelector("p[class*='toks']") as HTMLElement | null;
+    expect(toks()).toHaveTextContent(/^입력 51M 출력 868k$/);
+    expect(screen.queryByText(/작업 합계/)).toBeNull();
     expect(vi.mocked(teamApi.apiFetch).mock.calls.some(([path]) => String(path).includes("/exploration/tokens"))).toBe(
       false,
     );
-    const line = screen.getByText(/^작업 합계/).parentElement as HTMLElement;
+    const line = toks() as HTMLElement;
     expect(insp).not.toContainElement(line);
     expect(within(insp).queryByText("모델 사용량")).toBeNull();
     // 지금 하는 일과 같은 상태 카드 한 장에
@@ -1585,10 +1597,10 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
       },
     });
     mount("live");
-    const line = (await screen.findByText(/^작업 합계/)).parentElement as HTMLElement;
+    const line = (await screen.findByText(/^입력/)).closest("p") as HTMLElement;
     // 예약량으로 센 호출이 있어도 점검 진행 칩 옆엔 '(최대)'(사용자 11/18) · (?) 설명(사용자 11/19)을 두지 않고,
     // 마우스를 올린 정확한 값에 최대치를 남긴다
-    expect(line).toHaveTextContent(/^작업 합계 \/ 입력 1.2k 출력 300$/);
+    expect(line).toHaveTextContent(/^입력 1.2k 출력 300$/);
     expect(within(line).queryByRole("button")).toBeNull();
     expect(line).toHaveAttribute("title", "입력 1,200 토큰 (최대치)\n출력 300 토큰 (최대치)");
     cleanup();
@@ -1596,7 +1608,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     u.readURLStatus.mockResolvedValue(running);
     mount("live");
     expect(await screen.findByText("진행 중", { selector: "h1 + span" })).toBeInTheDocument();
-    expect(screen.queryByText(/^작업 합계/)).toBeNull();
+    expect(document.querySelector("p[class*='toks']")).toBeNull();
   });
 
   it("점검 진행 발견 후보: 진행 중엔 5초 쉬고 다시 읽고, 화면을 연 뒤 새로 들어온 후보에만 '새로'", async () => {
@@ -2231,7 +2243,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     const rows = [...(document.getElementById("lSaved") as HTMLElement).children] as HTMLElement[];
     expect(rows).toHaveLength(2);
     expect(rows[0].tagName).toBe("BUTTON");
-    expect(rows[0]).toHaveTextContent(/^위험도 미평가다른 계정 책 조회 1\/api\/items\/\{id\}idor검토 필요$/);
+    expect(rows[0]).toHaveTextContent(/^위험도 미평가다른 계정 책 조회 1\/api\/items\/\{id\}IDOR검토 필요$/);
     expect(a.fetchRemediation).toHaveBeenCalledWith("42");
     // 끝난 점검은 제품 서버가 점검 중 후보 조회를 닫으므로(409) 부르지 않는다. '점검이 끝나 진행 중 후보 목록을 …' 안내
     // 문장은 뺐다(사용자 11/23)
@@ -2272,7 +2284,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(await screen.findByText("중지/마감 중")).toBeInTheDocument();
   });
 
-  it("보고서 회차 요약은 한 줄 아홉 칸(시작 · 종료 · 소요 · 판정 확정 · 검토 필요 · 판단 불가 · 발견한 API · 보낸 요청 · 자산 커버리지), 옛 요약 칸 · 자산 탐색 칸은 없다(사용자 11/30)", async () => {
+  it("보고서 회차 요약은 한 줄 여섯 칸(소요, 판정 확정, 취약점, 판단 불가, 발견한 API, 보낸 요청), 시작은 머리로, 종료, 검토 필요, 자산 커버리지는 없다(사용자 11/30, 12/15)", async () => {
     saveHandle();
     u.readURLStatus.mockResolvedValue({ ...completed, started_at: STARTED_AT, finished_at: FINISHED_AT });
     // 두 번째 후보는 근거 지문이 깨져 결과 불명 — 판단 불가 = 미실행 + 결과 불명
@@ -2282,36 +2294,34 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     });
     mount("report");
     const strip = await screen.findByRole("region", { name: "회차 요약" });
-    await waitFor(() => expect(within(strip).getByText("검토 필요").parentElement).toHaveTextContent(/^검토 필요1$/));
+    // 취약점 = [취약점 목록] 탭 수(검토 필요 1 + 결과 불명 1)
+    await waitFor(() => expect(within(strip).getByText("취약점").parentElement).toHaveTextContent(/^취약점2$/));
+    expect(screen.getByRole("tab", { name: /취약점 목록/ })).toHaveTextContent(/2$/);
     expect(within(strip).getByText("판단 불가").parentElement).toHaveTextContent(/^판단 불가1$/);
     expect([...strip.children].map((c) => c.firstElementChild?.textContent)).toEqual([
-      "시작",
-      "종료",
       "소요",
       "판정 확정",
-      "검토 필요",
+      "취약점",
       "판단 불가",
       "발견한 API",
       "보낸 요청",
-      "자산 커버리지",
     ]);
+    expect(strip).not.toHaveTextContent(/시작|종료|검토 필요|자산 커버리지/);
     // 탐색 흐름이 없는 점검은 발견한 API · 보낸 요청이 '—'(0 으로 지어내지 않음)
     expect(within(strip).getByText("발견한 API").parentElement).toHaveTextContent(/^발견한 API—$/);
     expect(screen.queryByRole("region", { name: "판정 집계" })).toBeNull();
     expect(document.getElementById("cFound")).toBeNull();
   });
 
-  it("보고서 회차 요약: 이 점검이 커버리지를 주지 않으면(403) 자산 커버리지는 '—'만 두고 까닭 글은 없다(사용자 12/14)", async () => {
+  it("보고서는 자산 커버리지 칸을 두지 않고 커버리지를 읽지 않는다(사용자 12/15)", async () => {
     saveHandle();
     u.readURLStatus.mockResolvedValue({ ...completed, started_at: STARTED_AT, finished_at: FINISHED_AT });
     a.fetchRemediation.mockResolvedValue({ task_id: 42, entries: [] });
-    a.fetchCoverage.mockRejectedValue(new ApiError(403, "HTTP 403"));
     mount("report");
     const strip = await screen.findByRole("region", { name: "회차 요약" });
-    await waitFor(() => expect(a.fetchCoverage).toHaveBeenCalled());
-    await waitFor(() =>
-      expect(within(strip).getByText("자산 커버리지").parentElement).toHaveTextContent(/^자산 커버리지—$/),
-    );
+    await waitFor(() => expect(within(strip).getByText("소요").parentElement).toHaveTextContent(/^소요5분$/));
+    expect(screen.queryByText("자산 커버리지")).toBeNull();
+    expect(a.fetchCoverage).not.toHaveBeenCalled();
   });
 
   it("보고서 머리 메타(모델 · 토큰) 밑, 단계 줄 오른쪽 끝에 [이 주소로 다시 점검] — 누르면 이전 점검 값을 넘기고 새 점검으로 간다(사용자 11/27)", async () => {
@@ -2336,7 +2346,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     });
   });
 
-  it("보고서 회차 요약 줄: 서버 시작 · 마감 시각이 둘 다 있으면 시작 · 종료(월/일 시:분)와 소요(finished − started)를 보인다(사용자 11/30)", async () => {
+  it("보고서: 시작(월/일 시:분)은 머리 모델 줄 앞, 소요(finished − started)는 회차 요약 줄, 종료는 어디에도 없다(사용자 11/30, 12/15)", async () => {
     saveHandle();
     u.readURLStatus.mockResolvedValue({ ...completed, started_at: STARTED_AT, finished_at: FINISHED_AT });
     a.fetchRemediation.mockResolvedValue({ task_id: 42, entries: [] });
@@ -2344,15 +2354,16 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     const strip = await screen.findByRole("region", { name: "회차 요약" });
     const cell = (k: string) => within(strip).getByText(k).parentElement as HTMLElement;
     await waitFor(() => expect(cell("소요")).toHaveTextContent(/^소요5분$/));
-    expect(cell("시작")).toHaveTextContent(`시작${dateTimeOf(STARTED_AT).slice(5, 16).replace("-", "/")}`);
-    expect(cell("종료")).toHaveTextContent(`종료${dateTimeOf(FINISHED_AT).slice(5, 16).replace("-", "/")}`);
-    expect(strip).not.toHaveTextContent("연결 전");
-    // 머리 메타는 모델 · 토큰 한 줄 — 시작 · 소요는 요약 줄에만(겹쳐 보이지 않게)
+    expect(strip).not.toHaveTextContent(/시작|종료|연결 전/);
+    // 머리 메타 첫 줄: 시작 값, 그 뒤 모델(마우스를 올리면 초까지)
     const header = screen
       .getByRole("heading", { level: 1, name: "target.example 보고서" })
       .closest("header") as HTMLElement;
-    expect(within(header).queryByText(/^시작/)).toBeNull();
-    expect(within(header).queryByText(/^소요/)).toBeNull();
+    const start = within(header).getByText(dateTimeOf(STARTED_AT).slice(5, 16).replace("-", "/"));
+    expect(start).toHaveAttribute("title", dateTimeOf(STARTED_AT));
+    expect(start.parentElement).toHaveTextContent(/^시작 /);
+    expect(start.closest(`.${s["vh-meta-ln"]}`)).toHaveTextContent(/^시작 \S+ \S+모델 /);
+    expect(header).not.toHaveTextContent(/종료|소요/);
   });
 
   it.each([
@@ -2464,7 +2475,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
       capture: { status: "not_captured" as const },
     };
     const summary =
-      "GET /users/v1/_debug 는 모든 계정 비밀번호를 돌려준다. 정상적인 설명: 디버깅용 엔드포인트이지만 현재는 모든 클라이언트에게 개방되어 있다.";
+      "GET /users/v1/_debug 는 모든 계정 비밀번호를 돌려준다. 응답은 200 이다. 확인하지 못한 점: 다른 계정도 같은지. 남용 가능성이 있다. 개발 용도로 남겨둔 것으로 보인다. 정상적인 설명: 디버깅용 엔드포인트이지만 현재는 모든 클라이언트에게 개방되어 있다. 공격자는 계정을 가로챌 수 있다.";
     const md = buildPocMarkdown([{ ...candidate(1), summary, steps: [step], steps_truncated: true }], {
       targetUrl: "https://target.example/",
       mode: null,
@@ -2477,7 +2488,11 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     // 실행 관측이 잘려도 잘림 안내 문장은 두지 않는다
     expect(md).not.toContain("실행 관측이 잘렸습니다");
     // 모델 요약 끝 '정상적인 설명: …' 문장과 '사전 조건: 미확인: …' 줄은 뺀다(사용자 12/15), 요약 앞 문장은 그대로
-    expect(md).toContain("GET /users/v1/_debug 는 모든 계정 비밀번호를 돌려준다.\n");
+    // 보고서엔 사실만: 추측, 가능성, 공격자 영향 문장도 뺀다(사용자 12/15)
+    // 문장마다 따로 문단(사용자 12/15 '. 다음은 줄 바꿈'), 못 본 것 문장('확인하지 못한 점: …')은 뺀다(사용자 12/15)
+    expect(md).toContain("GET /users/v1/_debug 는 모든 계정 비밀번호를 돌려준다.\n\n응답은 200 이다.\n");
+    expect(md).not.toMatch(/확인하지 못한 점|다른 계정도 같은지/);
+    expect(md).not.toMatch(/가능성|것으로 보인다|공격자/);
     expect(md).not.toMatch(/정상적인 설명|모든 클라이언트에게 개방|사전 조건/);
     expect(md).toContain(
       "  - 관찰: 실제 통제 요청 GET /users/v1/name1: 전송 시도=true, HTTP 상태=200, 응답 완료=true, 승인 판단=allowed, 결과=complete.\n",
@@ -2582,11 +2597,11 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     // 커버리지는 서버 값 그대로
     const strip = await screen.findByRole("region", { name: "회차 요약" });
     const cell = (label: string) => within(strip).getByText(label).parentElement as HTMLElement;
-    await waitFor(() => expect(cell("검토 필요")).toHaveTextContent(/^검토 필요1$/));
+    await waitFor(() => expect(cell("취약점")).toHaveTextContent(/^취약점1$/));
     expect(cell("판단 불가")).toHaveTextContent(/^판단 불가0$/);
     expect(cell("판정 확정")).toHaveTextContent(/^판정 확정0$/);
-    // 자산 커버리지(방문 · 검사한 자산 비율)라고 이름 붙인다 — 판정 커버리지로 읽히지 않게 (리뷰 #479)
-    await waitFor(() => expect(cell("자산 커버리지")).toHaveTextContent(/^자산 커버리지40%$/));
+    // 자산 커버리지 칸은 뺐다(사용자 12/15)
+    expect(strip).not.toHaveTextContent("자산 커버리지");
     // 머리 줄: 시작 · 소요 · 모델 · 토큰(모델 사용량, 사용자 11/19 짧게). 서버가 주지 않는 시작 · 소요는 '연결 전'(값을
     // 만들지 않음). 자산 커버리지는 요약 칸에만 두고 머리에서 뺐다(사용자 11/17). 모델 사용량 기록이 없으면 '—'
     const header = screen
@@ -2603,10 +2618,9 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(within(steps).getByRole("link", { name: /자산 탐색/ })).toHaveAttribute("href", "#crawl");
     expect(within(steps).getByRole("link", { name: /범위 확인/ })).toHaveAttribute("href", "#scope");
     expect(within(steps).getByRole("link", { name: /점검 진행/ })).toHaveAttribute("href", "#live");
-    // 서버가 주지 않는 시작 · 소요는 요약 줄에서 '연결 전'(값을 만들지 않음), 머리엔 없다
-    expect(cell("시작")).toHaveTextContent("연결 전");
+    // 서버가 주지 않는 시작은 머리에서, 소요는 요약 줄에서 '연결 전'(값을 만들지 않음)
+    expect(within(header).getByText("연결 전").parentElement).toHaveTextContent(/^시작 연결 전/);
     expect(cell("소요")).toHaveTextContent("연결 전");
-    expect(within(header).queryByText(/^시작/)).toBeNull();
     expect(header).not.toHaveTextContent(/task #|모델 요청/);
     // 시안 머리 버튼은 '발견 상세'(좁은 화면) 하나
     expect(within(header).queryByRole("button", { name: /새로고침/ })).toBeNull();
@@ -2617,17 +2631,18 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(row.firstElementChild).toHaveTextContent("위험도 미평가");
     // 위험도 미평가는 회색 딱지(사용자 11/23)
     expect(row.firstElementChild?.className).toMatch(/sev-none/);
-    expect(row).toHaveTextContent("GET /api/items/{id}idor");
+    // 유형은 짧은 이름만(괄호 덧말 없이, 사용자 12/15)
+    expect(row).toHaveTextContent("GET /api/items/{id}IDOR");
     expect(within(row).getByText("{id}").tagName).toBe("I");
     // 상세 머리: 유형 · 주소, 엔드포인트 (시안 findingHtml)
     const insp = screen.getByRole("complementary", { name: "취약점 상세" });
-    expect(within(insp).getByText(/^idor \//)).toBeInTheDocument();
+    expect(within(insp).getByText(/^IDOR \//)).toBeInTheDocument();
     expect(within(insp).getByText("GET")).toBeInTheDocument();
     // 대표 경로는 취약점 확정이 아닌 관련 경로로 표시한다. 위험도 · 판정을 바꾸는 손잡이는 없다(끝 줄의 [조치 저장]은
     // 이행점검 대상으로 남기는 것뿐 — 사용자 12/02)
     const state = within(insp).getByRole("heading", { name: "상태" }).parentElement as HTMLElement;
     expect(state).toHaveTextContent(
-      /^상태IDcandidate-1위험도위험도 미평가판정검토 필요유형idor관련 경로GET \/api\/items\/\{id\}발견 시간\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}이행점검점검$/,
+      /^상태IDcandidate-1위험도위험도 미평가판정검토 필요취약점 유형IDOR관련 경로GET \/api\/items\/\{id\}발견 시간\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}이행점검점검$/,
     );
     expect(within(state).queryByRole("combobox")).toBeNull();
     // 상세는 정리했다(사용자 11/17): '연결 전' 자리(계정별 응답 비교 · 다음 단계)와 머리와 겹치는 분류는 두지 않는다
@@ -2749,7 +2764,8 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     // 상세 보고서 칸도 뺐다(사용자 12/15 '밑에 PoC 만 남겨')
     const side = within(page).getByRole("complementary", { name: "취약점 상태" });
     expect(side).toHaveTextContent(/IDcandidate-2/);
-    expect(side).toHaveTextContent(/유형idor/);
+    // 상태 카드는 모델이 적은 유형을 짧은 이름으로(사용자 12/15)
+    expect(side).toHaveTextContent(/취약점 유형IDOR/);
     expect(side).toHaveTextContent(/점검 대상target\.example/);
     expect(
       within(page)
@@ -3182,7 +3198,9 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(doc).toHaveTextContent("요청 / 응답:");
     expect(doc).not.toHaveTextContent(/요청 시도|응답 관찰|실행 관측이 잘렸습니다/);
     expect(doc).not.toHaveTextContent(/PoC \/ 증거|ID candidate-/);
-    expect(doc).toHaveTextContent("구조화된 실제 재현 단계 미확보");
+    // 재현 단계가 없으면 사실만 한 줄(덧붙이던 안내 문장은 뺐다, 사용자 12/15)
+    expect(doc).toHaveTextContent("재현 단계 기록 없음");
+    expect(doc).not.toHaveTextContent(/구조화된 실제 재현 단계 미확보|실행하지 않은 절차/);
     expect(doc).toHaveTextContent("요청 1 / 계정 B로 계정 A 주문 조회 — GET /api/orders/2");
     expect(doc).toHaveTextContent("사전 조건: 시험 계정 A / B");
     // 요청·응답은 코드 상자. 화면은 가리지 않고(DLP 폐기), 복사는 가린다(#975 이동찬 P2 — 엔티티로 숨긴 값도)
@@ -3365,6 +3383,19 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     page.unmount();
   });
 
+  it("취약점 유형: 약어가 아닌 이름은 영어 딱지 밑에 한국어 이름이 따로 보인다(사용자 12/15 — 한 줄이면 좁은 패널에서 한국어가 잘렸다)", () => {
+    const e = { ...candidate(1), vuln_class: "Security Misconfiguration - Wildcard CORS" } as unknown as Parameters<
+      typeof entryEp
+    >[0];
+    const view = render(<FindingDetail e={e} host="crapi.test:9443" taskId="42" onReload={noop} />);
+    const dl = view.container.querySelector("dl[class*='frows-1']") as HTMLElement;
+    const dd = within(dl).getByText("취약점 유형").nextElementSibling as HTMLElement;
+    expect(dd).toHaveAttribute("title", "Security Misconfiguration - Wildcard CORS");
+    expect(within(dd).getByText("Security Misconfiguration").className).toMatch(/chip/);
+    expect(within(dd).getByText("보안 설정 오류").className).toMatch(/vt-ko/);
+    view.unmount();
+  });
+
   it("취약점 상세 상태 카드는 값을 한 줄로 — 넘치면 … 로 자르고 전체는 마우스 글, 요청 경로는 경로만 줄이고 '외 n개'는 남긴다(사용자 12/09)", () => {
     const long = "CSRF (Cross-Site Request Forgery) + Misconfigured CORS";
     const e = {
@@ -3382,8 +3413,10 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     const dl = view.container.querySelector("dl[class*='frows-1']") as HTMLElement;
     expect(dl).not.toBeNull();
     const dd = (name: string) => within(dl).getByText(name).nextElementSibling as HTMLElement;
-    // 마우스 글에 전체 값
-    expect(dd("유형")).toHaveAttribute("title", long);
+    // 칸 이름은 '취약점 유형', 값은 짧은 이름, 마우스 글에 모델이 적은 전체 값(사용자 12/15)
+    expect(within(dl).queryByText("유형")).toBeNull();
+    expect(dd("취약점 유형")).toHaveAttribute("title", long);
+    expect(dd("취약점 유형")).toHaveTextContent(/^CSRF$/);
     const path = dd("요청 경로");
     expect(path).toHaveAttribute("title", "POST /{segment}/{resource} 외 1개");
     expect(path.className).toMatch(/ep1/);

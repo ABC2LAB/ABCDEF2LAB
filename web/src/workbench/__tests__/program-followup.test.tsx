@@ -537,7 +537,8 @@ describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당�
     const panel = screen.getByRole("complementary", { name: "이행점검 상세" });
     expect(within(panel).getByText("프로그램 재현 / 담당자 판정과 별도")).toBeInTheDocument();
     expect(within(panel).getByRole("heading", { name: "제품 확정 원본 제목" })).toBeInTheDocument();
-    expect(within(panel).getByText("bola")).toBeInTheDocument();
+    // 취약점 유형은 짧은 이름(bola → IDOR, 사용자 12/15)
+    expect(within(panel).getByText("IDOR")).toBeInTheDocument();
     fireEvent.click(within(panel).getByRole("button", { name: "프로그램으로 다시 확인" }));
     expect(await within(panel).findByRole("status")).toHaveTextContent("계획을 세웠어요");
     const create = posts(BASE)[0];

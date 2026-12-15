@@ -245,6 +245,25 @@ const SUMMARY_EXPLAIN =
  * 뺀다(사용자 12/15 시연 영상). 문장 첫머리에서만 보고, 판본 표기(3.11.15)의 점에서는 끊지 않는다 */
 const NORMAL_NOTE =
   /(?<=^|[.。!?]|\n)\s*(?:정상(?:적인)?\s*(?:설명|동작(?:\s*가정)?)\s*[:：]|정상적인 동작|일반적인 )[^\n]*?(?:\.(?=\s|$)|(?=\n)|$)/g;
+/** 추측, 가능성 문장: 보고서엔 관찰한 사실만 둔다(사용자 12/15 '정상 가능성 이런 거 적으면 안 돼') */
+const GUESS_SENTENCE = /가능성|것으로 보|추정|일 수 있|수도 있|우려|의도된 동작/;
+/**
+ * 보고서 요약: 정상 동작 설명 문장을 빼고, AI 분석 패널처럼 해석, 영향 문장부터 뒤를 뺀 뒤(observedSentences), 남은 문장 중
+ * 추측, 가능성 문장도 뺀다. 첫 문장은 늘 둔다(사용자 12/15)
+ */
+export function factSentences(text: string): string[] {
+  return observedSentences(shownSentences(text)).filter((p, i) => i === 0 || !GUESS_SENTENCE.test(p));
+}
+/**
+ * 모델이 요약에 붙이는 '관찰되지 않은 점: …', '확인하지 못한 점: …', '미확인 사항: …' 문장(본 것이 아니라 못 본 것의 목록).
+ * 보이는 글에서는 다 뺀다(사용자 12/15 '이 문장 다 없애') — 내려받는 보고서, 서버 글은 그대로
+ */
+const UNOBSERVED_NOTE = /^(?:관찰|확인)(?:되지 않은|하지 못한|하지 않은) (?:점|것|부분)|^미(?:관찰|확인) 사항/;
+const observedOnly = (parts: readonly string[]) => parts.filter((p) => !UNOBSERVED_NOTE.test(p));
+/** 화면에 보일 요약 문장: 정상 동작 설명 문장과 못 본 것 문장을 뺀다(상세 보기 페이지, 보고서 탭이 같이 쓴다) */
+export function shownSentences(text: string): string[] {
+  return observedOnly(summarySentences(withoutNormalNote(text)));
+}
 /** 요약 글에서 정상 동작 설명 문장만 뺀다(나머지 글과 줄바꿈은 그대로) */
 export const withoutNormalNote = (text: string) => text.replace(NORMAL_NOTE, "").trim();
 
@@ -301,7 +320,7 @@ export function ModelSentences({ parts }: { parts: readonly string[] }) {
 
 /** ② AI 분석 요약: 관찰 문장만(사용자 12/09) */
 function AiSummary({ text }: { text: string }) {
-  return <ModelSentences parts={observedSentences(summarySentences(text))} />;
+  return <ModelSentences parts={observedSentences(observedOnly(summarySentences(text)))} />;
 }
 
 export function DiagnosticEntrySections({
@@ -365,8 +384,13 @@ export function DiagnosticEntrySections({
       <>
         <Isec>
           <h3>요약</h3>
-          {/* 모델이 붙인 정상 동작 설명 문장은 뺀다(사용자 12/15) */}
-          <p>{withoutNormalNote(entry.summary)}</p>
+          {/* 모델이 붙인 정상 동작 설명 문장, 못 본 것 문장은 빼고 문장마다 줄을 바꾼다(사용자 12/15) */}
+          <div className={s["ai-sum"]}>
+            {shownSentences(entry.summary).map((p, i) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: 고정 글을 문장으로 나눈 것이라 순서가 곧 정체성
+              <p key={i}>{p}</p>
+            ))}
+          </div>
           {truncNote}
         </Isec>
         <Isec>

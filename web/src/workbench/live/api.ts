@@ -937,8 +937,28 @@ export type Remediation = RemediationData;
 export function fetchRemediation(taskId: string): Promise<Remediation> {
   return call(async () => {
     const r = await readRemediation(taskId);
-    return { task_id: num(r?.task_id), entries: arr(r?.entries), product_entries: arr(r?.product_entries) };
+    return {
+      task_id: num(r?.task_id),
+      entries: arr(r?.entries).map(withoutMiddleDot),
+      product_entries: arr(r?.product_entries),
+    };
   });
+}
+
+/** 가운뎃점(U+00B7)은 화면 어디에도 두지 않는다(사용자 12/14, 12/15 '금지'): 모델이 쓴 글의 가운뎃점은 쉼표로 */
+export const noMiddleDot = (v: string) => v.replace(/\s*\u00b7\s*/g, ", ");
+/** 모델이 쓴 글 칸(제목, 요약, 심각도 근거, 조치, 상세 보고)과 단계 관찰 글. 근거 원문(evidence)은 그대로 */
+const MODEL_TEXT = ["title", "summary", "severity_rationale", "remediation", "report"] as const;
+function withoutMiddleDot<T extends object>(e: T): T {
+  const out = { ...e } as Record<string, unknown>;
+  for (const k of MODEL_TEXT) if (typeof out[k] === "string") out[k] = noMiddleDot(out[k] as string);
+  if (Array.isArray(out.steps))
+    out.steps = out.steps.map((st: unknown) =>
+      st && typeof st === "object" && typeof (st as { observation?: unknown }).observation === "string"
+        ? { ...st, observation: noMiddleDot((st as { observation: string }).observation) }
+        : st,
+    );
+  return out as T;
 }
 
 /**

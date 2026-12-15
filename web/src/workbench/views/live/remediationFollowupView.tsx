@@ -38,6 +38,7 @@ import {
 import { urlHost } from "../../live/urlMap";
 import { useUrlRuns } from "../../live/urlRunList";
 import { type Poll, usePoll } from "../../live/usePoll";
+import { vulnLabel } from "../../live/vulnName";
 import { Icon } from "../../ui/icons";
 import { CloseInspButton, Isec, Kv } from "../../ui/parts";
 import s from "../../workbench.module.css";
@@ -184,7 +185,10 @@ function FollowupPanel({
   onSaved: (p: FollowupPage) => void;
 }) {
   const evidence = evidenceFor(item, page.current);
-  const kinds = [...new Set(item.original_requests.map((r) => r.vuln_class).filter(Boolean))].join(", ");
+  // 취약점 유형은 짧은 이름만(괄호 덧말 없이, 사용자 12/15)
+  const kinds = [
+    ...new Set(item.original_requests.flatMap((r) => (r.vuln_class ? vulnLabel(r.vuln_class).split(", ") : []))),
+  ].join(", ");
   // 지금 결과는 표와 같은 상태로: 판정 전 조치를 서버 값(inconclusive) 그대로 '판단보류'로 보이지 않는다(절대규칙 5)
   const state = followupState(item);
   // 담당자가 직접 고르게 미리 고르지 않는다 — 저장된 판정이 아직 유효하면 그 판정, 근거가 하나뿐이면 그 근거만 채운다

@@ -29,4 +29,20 @@ describe("보고서 조치 자료 읽기(fetchRemediation)", () => {
     // 취약점 목록 줄(entries)에는 제품 행을 섞지 않는다
     expect(data.entries.map((e) => e.entry_id)).not.toContain(product[0]);
   });
+
+  it("모델이 쓴 글(제목, 요약, 조치)의 가운뎃점은 쉼표로, 근거 원문은 그대로 (사용자 12/15)", async () => {
+    const DOT = "\u00b7";
+    const entry = {
+      ...SERVER.entries[0],
+      title: `비밀번호${DOT}이메일 ${DOT} admin 노출`,
+      summary: `요청${DOT}응답`,
+      remediation: `c${DOT}d`,
+      evidence: `raw${DOT}body`,
+    };
+    vi.mocked(apiFetch).mockResolvedValue({ ...SERVER, entries: [entry] });
+    const [got] = (await fetchRemediation(String(SERVER.task_id))).entries;
+    expect(got.title).toBe("비밀번호, 이메일, admin 노출");
+    expect([got.summary, got.remediation]).toEqual(["요청, 응답", "c, d"]);
+    expect(got.evidence).toBe(`raw${DOT}body`);
+  });
 });
