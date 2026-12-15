@@ -36,7 +36,30 @@ export type ReverifyRow = {
   latest: ProcessState | null;
   /** 접근통제 분류(접근통제 후보가 아니면 null) — 지도에 그려지는지 가를 때 쓴다 */
   access: AccessClass["class"] | null;
+  /** 마지막 이력 id(요청 전이면 null) — 같은 후보를 다시 검증해 끝난 것도 가른다 */
+  latestId: string | null;
+  /** 마지막 이력이 접근통제 재현 검증(e3/v1)인지 — 지도 판정을 바꾸는 것은 이 검증뿐이다 */
+  accessReview: boolean;
 };
+
+/**
+ * 접근통제 지도 탭에 그리는 후보: 객체 수준(IDOR) 후보와, 객체 수준 비교 끝에 인증 없이 열림으로 분류가 바뀐 후보(서버 표시
+ * 분류가 bola → anonymous_open 으로 바뀌어도 줄이 사라지지 않게, Codex 리뷰 P2). 기능 수준(BFLA)은 미완이라 두지 않는다.
+ */
+export function onAccessMap(r: ReverifyRow): boolean {
+  return r.access === "bola" || r.access === "anonymous_open";
+}
+
+/**
+ * 접근통제 지도를 다시 읽을 열쇠: 접근통제 재현 검증이 끝난 후보와 그 마지막 이력 id. 새 판정(같은 후보의 재검증 포함)이
+ * 나면 바뀌고, 실패 / 취소 · 진행 중 · 모델 검증(llm/v1)은 지도 판정을 바꾸지 않아 넣지 않는다.
+ */
+export function accessMapRefreshKey(rows: readonly ReverifyRow[]): string {
+  return rows
+    .filter((r) => r.state === "ended" && r.accessReview)
+    .map((r) => `${r.entryId}:${r.latestId}`)
+    .join(",");
+}
 export type ReverifyRead = {
   rows: ReverifyRow[];
   /** 이력을 읽지 못한 후보(상태를 짓지 않는다) */
@@ -69,7 +92,14 @@ export function reverifyRow(entryId: string, page: VerificationPage): ReverifyRo
   else if (at && ACTIVE_STATES.includes(at)) state = "active";
   else if (at && STOPPED_STATES.includes(at)) state = "stopped";
   else if (at) state = "ended";
-  return { entryId, state, latest: at, access: page.access_class ? page.access_class.class : null };
+  return {
+    entryId,
+    state,
+    latest: at,
+    access: page.access_class ? page.access_class.class : null,
+    latestId: latest ? latest.id : null,
+    accessReview: latest?.method === ACCESS_REVIEW_METHOD,
+  };
 }
 
 /** 후보 항목('candidate-<id>')만 골라 이력을 읽는다. 404(대상 아님) · 409 diagnosis_not_completed 는 줄로 두지 않는다 */
@@ -147,7 +177,12 @@ export function useReverify(
   task: string | null,
   entryIds: readonly string[],
   enabled: boolean,
-  poll: { activeMs: number; idleMs: number },
+  poll: {
+    activeMs: number;
+    idleMs: number;
+    /** 있으면 이 줄들의 진행 중만 activeMs 를 가른다(지도 탭: 그리지 않는 BFLA 진행으로 4초마다 읽지 않게, Codex 리뷰 P3) */
+    counts?: (r: ReverifyRow) => boolean;
+  },
 ): Poll<ReverifyRead> {
   const key = entryIds.join(",");
   const [active, setActive] = useState(false);
@@ -155,7 +190,8 @@ export function useReverify(
     enabled: enabled && !!task,
     intervalMs: active ? poll.activeMs : poll.idleMs,
   });
-  const nowActive = !!read.data?.rows.some((r) => r.state === "active");
+  const counts = poll.counts;
+  const nowActive = !!read.data?.rows.some((r) => r.state === "active" && (!counts || counts(r)));
   useEffect(() => setActive(nowActive), [nowActive]);
   return read;
 }

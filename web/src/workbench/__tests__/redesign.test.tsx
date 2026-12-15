@@ -57,7 +57,7 @@ import {
   useSavedApprovals,
 } from "../views/live/savedApprovals";
 import { UrlDashboardLive } from "../views/live/UrlDashboardLive";
-import { gaugeSegments, prettyEvidence, UrlLiveLive } from "../views/live/UrlLiveLive";
+import { gaugeSegments, prettyEvidence, stoppedReviewable, UrlLiveLive } from "../views/live/UrlLiveLive";
 import {
   crawlBar,
   eventText,
@@ -244,8 +244,8 @@ describe("점검 진행 단계 게이지", () => {
       </ShellContext.Provider>,
     );
     const gauge = document.getElementById("lGauge") as HTMLElement;
-    // 후보가 없으면 읽은 뒤 결과까지 끝 — 읽지 않았으면 '보고서에서 후보 고르기'에 머문다
-    await waitFor(() => expect(gauge).toHaveAttribute("aria-label", "점검 단계 진행: 점검 완료"));
+    // 후보가 없으면 읽은 뒤 결과까지 끝 — 읽지 않았으면 '보고서에서 후보 고르기'에 머문다. 중지한 점검이라 '점검 완료'라 하지 않는다
+    await waitFor(() => expect(gauge).toHaveAttribute("aria-label", "점검 단계 진행: 중지한 점검 / 결과 저장"));
     rem.mockRestore();
   });
 });
@@ -1966,6 +1966,13 @@ describe("점검 진행", () => {
     // 진단을 시작하기 전(탐색 중)에 멈췄거나 실패면 결과가 있어도 재현 검증으로 넘어가지 않는다
     const early = { ...flow, stage: "stopped", initial_completed: false, deep_runs: 0 } as WorkflowSnapshot;
     expect(seg(early, true).map((x) => x.split("|")[1])).toEqual(["stop", "wait", "wait", "wait"]);
+    // 첫 탐색만 마치고 진단 Worker 를 하나도 시작하지 않은 중지도 재현 검증으로 넘어가지 않는다 — initial_completed 는 탐색
+    // 완료라 진단 시작이 아니다(Codex 리뷰 P1: 후보 0건이면 '끝'으로 보일 수 있었다)
+    const explored = { ...flow, stage: "stopped", initial_completed: true, deep_runs: 0 } as WorkflowSnapshot;
+    expect(seg(explored, true).map((x) => x.split("|")[1])).toEqual(["done", "stop", "wait", "wait"]);
+    expect(stoppedReviewable(explored, true)).toBe(false);
+    expect(stoppedReviewable({ ...flow, stage: "stopped", deep_runs: 1 }, true)).toBe(true);
+    expect(stoppedReviewable({ ...flow, stage: "stopped", deep_runs: 1 }, false)).toBe(false);
     expect(seg({ ...flow, stage: "failed", deep_runs: 2, deep_closed: 1 }, true)[1]).toBe("진단|stop|50|실패");
     // 서버가 계획을 상한(20개)만큼 꽉 채워 주면 앞부분만 받은 것일 수 있어 계획 수 대신 진단 마감 수로
     const twenty = Array.from({ length: 20 }, (_, i) => ({ id: i + 1, state: "done", title: `계획 ${i + 1}` }));

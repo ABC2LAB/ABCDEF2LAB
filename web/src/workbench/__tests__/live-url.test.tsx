@@ -2832,6 +2832,34 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(row).toHaveAttribute("aria-current", "true");
   });
 
+  it("지도 탭: 받을 수 없는 후보(409)가 섞이면 다른 줄이 있어도 알리고 건수를 짓지 않는다 (Codex 리뷰 P2)", async () => {
+    saveHandle();
+    u.readURLStatus.mockResolvedValue(completed);
+    a.fetchRemediation.mockResolvedValue({ task_id: 42, entries: [candidate(1), candidate(2)] });
+    cv.reply = (_task, id) => {
+      if (id === "2") throw new ApiError(409, "diagnosis_not_completed");
+      return {
+        task_id: "42",
+        candidate_id: id,
+        evidence_digest: "9".repeat(64),
+        automatic: { status: "insufficient", reason: "selected_verification_required" },
+        stored_evidence: { state: "available", observation_count: 1 },
+        access_class: { class: "bola", direct_object_reference: true, source: "candidate" },
+        verifications: [],
+        truncated: false,
+      };
+    };
+    mount("report");
+    await screen.findByRole("tabpanel", { name: "취약점 목록" });
+    fireEvent.click(screen.getByRole("tab", { name: "접근통제 지도" }));
+    const live = await within(screen.getByRole("tabpanel", { name: "접근통제 지도" })).findByRole("region", {
+      name: "IDOR 재현 검증 진행",
+    });
+    await within(live).findByRole("button", { name: /다른 계정 책 조회 1/ });
+    expect(within(live).getByText(/재현 검증을 받을 수 없는 상태로 끝났어요/)).toBeInTheDocument();
+    expect(within(live).getByRole("heading")).toHaveTextContent(/^IDOR 재현 검증 진행$/);
+  });
+
   it("[재현 검증] 후보 상태를 못 읽으면 '후보 없음' · 0건으로 보이지 않고 읽지 못했다고만 한다 (Codex 리뷰 P1)", async () => {
     saveHandle();
     u.readURLStatus.mockResolvedValue(completed);

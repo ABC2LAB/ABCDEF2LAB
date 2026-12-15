@@ -18,6 +18,8 @@ import { ApiError, apiFetch } from "@/lib/diagnosis/api";
 import { parseVerificationPage } from "../live/candidateVerification";
 import { showReportTab, useReportTab } from "../live/reportTab";
 import {
+  accessMapRefreshKey,
+  onAccessMap,
   REVERIFY_READ_CONCURRENCY,
   type ReverifySummary,
   readReverify,
@@ -80,6 +82,8 @@ describe("재현 검증 모아 보기 자료", () => {
       state: "idle",
       latest: null,
       access: null,
+      latestId: null,
+      accessReview: false,
     });
     expect(reverifyRow("candidate-7", page([verification("101", "analysis_ready")]))?.state).toBe("waiting");
     expect(reverifyRow("candidate-7", page([verification("101", "awaiting_approval")]))?.state).toBe("waiting");
@@ -119,6 +123,34 @@ describe("재현 검증 모아 보기 자료", () => {
     expect(step([verification("101", "requested")])).toBe("요청됨");
     expect(step([verification("101", "failed")])).toBe("실패");
     expect(step([verification("101", "model_supported")])).toBe("완료");
+  });
+
+  it("지도를 다시 읽는 열쇠는 접근통제 재현 검증이 끝난 후보와 마지막 이력 id — 재검증 완료는 바꾸고, 실패 / 진행 / 모델 검증은 넣지 않는다 (Codex 리뷰 P2)", () => {
+    const e3 = (id: string, name: string) => ({ ...verification(id, name), method: "e3/v1" });
+    const row = (entry: string, rows: unknown[], over: Record<string, unknown> = {}) => {
+      const r = reverifyRow(entry, page(rows, over));
+      if (!r) throw new Error("no row");
+      return r;
+    };
+    const ended = row("candidate-7", [e3("101", "model_supported")]);
+    expect(accessMapRefreshKey([ended])).toBe("candidate-7:101");
+    // 같은 후보를 다시 검증해 끝나면 열쇠가 바뀐다(두 번의 읽기 사이에 끝나도 놓치지 않는다)
+    expect(accessMapRefreshKey([row("candidate-7", [e3("101", "model_supported"), e3("102", "model_refuted")])])).toBe(
+      "candidate-7:102",
+    );
+    // 실패 · 진행 중 · 모델 검증(llm/v1) 끝남은 지도 판정을 바꾸지 않는다
+    expect(accessMapRefreshKey([row("candidate-7", [e3("101", "failed")])])).toBe("");
+    expect(accessMapRefreshKey([row("candidate-7", [e3("101", "running")])])).toBe("");
+    expect(accessMapRefreshKey([row("candidate-7", [verification("101", "model_supported")])])).toBe("");
+  });
+
+  it("지도 탭 줄: IDOR 후보와 인증 없이 열림으로 분류가 바뀐 후보는 넣고 BFLA · 분류 없음은 넣지 않는다 (Codex 리뷰 P2)", () => {
+    const cls = (c: string) => ({ access_class: { class: c, direct_object_reference: false, source: "program" } });
+    const r = (over: Record<string, unknown>) => reverifyRow("candidate-7", page([], over));
+    expect(onAccessMap(r(cls("bola")) as never)).toBe(true);
+    expect(onAccessMap(r(cls("anonymous_open")) as never)).toBe(true);
+    expect(onAccessMap(r(cls("bfla")) as never)).toBe(false);
+    expect(onAccessMap(r({}) as never)).toBe(false);
   });
 
   it("선택 검증 대상이 아니고 이력도 없으면 재현 검증 후보가 아니다. 이력이 있으면 대상이 아니어도 남긴다", () => {
@@ -220,6 +252,42 @@ describe("다시 읽기 주기 (후보 전체를 읽으므로 보이는 자리�
         await vi.advanceTimersByTimeAsync(4100);
       });
       expect(reads()).toBe(6);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("지도 탭의 다시 읽기 주기", () => {
+  it("counts 가 있으면 그 줄의 진행 중만 4초 주기를 가른다 — 지도에 그리지 않는 BFLA 만 진행 중이면 쉬는 주기 (Codex 리뷰 P3)", async () => {
+    vi.useFakeTimers();
+    try {
+      // 후보 1은 BFLA 진행 중, 후보 2는 IDOR 요청 전
+      vi.mocked(apiFetch).mockImplementation(async (path) => {
+        const id = candidateOf(path);
+        const c = id === "1" ? "bfla" : "bola";
+        return rawPage(id === "1" ? [verification("101", "running", id)] : [], {
+          candidate_id: id,
+          access_class: { class: c, direct_object_reference: false, source: "program" },
+        });
+      });
+      const ids = ["candidate-1", "candidate-2"];
+      const reads = () => vi.mocked(apiFetch).mock.calls.length;
+      renderHook(() => useReverify("42", ids, true, { activeMs: 4000, idleMs: 15000, counts: onAccessMap }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      expect(reads()).toBe(2);
+      // BFLA 진행 중만으로는 4초마다 읽지 않는다
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4100);
+      });
+      expect(reads()).toBe(2);
+      // 쉬는 주기(15초)로는 읽어 새로 생긴 IDOR 상태를 옮겨 온다
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(11000);
+      });
+      expect(reads()).toBe(4);
     } finally {
       vi.useRealTimers();
     }

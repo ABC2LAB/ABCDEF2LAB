@@ -63,6 +63,8 @@ import {
 import { ErrorNote, LoadingRow, NotYet } from "../../live/parts";
 import { type ReportTab, showReportTab, useReportTab } from "../../live/reportTab";
 import {
+  accessMapRefreshKey,
+  onAccessMap,
   REVERIFY_ACTIVE_POLL_MS,
   REVERIFY_IDLE_POLL_MS,
   REVERIFY_ORDER,
@@ -545,6 +547,15 @@ type GaugeSeg = { label: string; tone: GaugeTone; pct: number; sub: string };
  * 기다림으로 남는다.
  * 상태를 모르면(unknown) null.
  */
+/**
+ * 중지한 점검이 재현 검증 차례인지(화면이 볼 수 있는 만큼): 중지 + 결과 저장 + 진단 Worker 가 한 번이라도 시작함. 탐색만 마친
+ * 중지(initial_completed 는 첫 탐색 완료라 진단 시작이 아니다)는 넣지 않는다(Codex 리뷰 P1 — 미실행을 완료로 보이지 않기). 송신
+ * 마감 · 마감 확인 실패 같은 나머지는 서버가 409 diagnosis_not_completed 로 가른다.
+ */
+export function stoppedReviewable(flow: WorkflowSnapshot, resultReady: boolean): boolean {
+  return flow.stage === "stopped" && resultReady && flow.deep_runs > 0;
+}
+
 export function gaugeSegments(
   flow: WorkflowSnapshot,
   resultReady: boolean,
@@ -560,7 +571,7 @@ export function gaugeSegments(
   };
   let cur = order[flow.stage];
   const began = flow.deep_runs > 0 || flow.initial_completed;
-  const stoppedSaved = flow.stage === "stopped" && resultReady && began;
+  const stoppedSaved = stoppedReviewable(flow, resultReady);
   const stopped = !stoppedSaved && (flow.stage === "stopped" || flow.stage === "failed");
   if (stoppedSaved) cur = 2;
   // 멈춘 자리: 첫 탐색을 마쳤거나 진단을 시작했으면 진단, 아니면 자산 탐색
@@ -624,11 +635,13 @@ function gaugeHeadline(x: GaugeSeg): string {
  * 단계 게이지 (사용자 11/18 '지금 단계 크게 + 작은 점'): 위 줄은 단계마다 작은 점(끝남 초록 · 지금 강조 · 기다림 점선 ·
  * 멈춤 회색 · 아직 빈 점)과 '단계 n/4', 가운데는 지금 단계 글을 크게, 아래는 지금 단계 막대 하나(값은 gaugeSegments 그대로).
  */
-function StageGauge({ segs }: { segs: GaugeSeg[] }) {
+function StageGauge({ segs, stopped = false }: { segs: GaugeSeg[]; stopped?: boolean }) {
   const at = segs.findIndex((x) => x.tone !== "done");
   const allDone = at < 0;
   const now = allDone ? segs[segs.length - 1] : segs[at];
-  const summary = allDone ? "점검 완료" : `단계 ${at + 1}/${segs.length} ${now.label}${now.sub ? ` / ${now.sub}` : ""}`;
+  // 중지한 점검은 단계를 다 넘겨도 '점검 완료'라 하지 않는다(진단을 끝까지 돌지 않았다)
+  const doneText = stopped ? "중지한 점검 / 결과 저장" : "점검 완료";
+  const summary = allDone ? doneText : `단계 ${at + 1}/${segs.length} ${now.label}${now.sub ? ` / ${now.sub}` : ""}`;
   const tone: GaugeTone = allDone ? "done" : now.tone;
   let pct = Math.min(100, Math.max(0, now.pct));
   if (allDone) pct = 100;
@@ -646,7 +659,7 @@ function StageGauge({ segs }: { segs: GaugeSeg[] }) {
       </div>
       <div className={cx(s.lghead, tone === "stop" && s.stop, allDone && s.done)} aria-hidden="true">
         {/* 다 끝나면 '점검 완료' 한 마디(사용자 11/23: '모든 단계를 마쳤습니다 · 결과 저장'이 길었다) */}
-        {allDone ? "점검 완료" : gaugeHeadline(now)}
+        {allDone ? doneText : gaugeHeadline(now)}
       </div>
       <div className={cx(s.prog, s.lgbar, s[tone])} aria-hidden="true">
         <i style={{ width: `${pct}%` }} />
@@ -840,7 +853,7 @@ export function UrlLiveLive() {
   const savedRead = !!saved.data && !saved.error;
   const savedIds = savedRead && saved.data ? saved.data.entries.map((e) => e.entry_id) : [];
   // 점검 진행 화면은 들어올 때 한 번 읽고, 진행 중인 재현 검증이 있을 때만 다시 읽는다(후보 전체를 읽으므로 주기를 아낀다)
-  const reverifyable = flow?.stage === "completed" || (flow?.stage === "stopped" && !!job?.result_ready);
+  const reverifyable = flow?.stage === "completed" || (!!flow && stoppedReviewable(flow, !!job?.result_ready));
   const reverify = useReverify(savedTask, savedIds, visible && savedRead && reverifyable, {
     activeMs: REVERIFY_ACTIVE_POLL_MS,
     idleMs: 0,
@@ -1052,7 +1065,7 @@ export function UrlLiveLive() {
               결과 불명이면 첫 줄 대신 아래 안내가 말하고, 진행률 · 남은 시간은 서버가 주지 않아 두지 않는다.
               시작 · 경과는 진행 요약의 시작 칸에 있다 */}
           {/* 맨 위 단계 게이지 (탐색 흐름이 있는 점검만, 상태를 모르면 두지 않는다) */}
-          {gauge ? <StageGauge segs={gauge} /> : null}
+          {gauge ? <StageGauge segs={gauge} stopped={flow?.stage === "stopped"} /> : null}
           {job.state !== "unknown" || tokensBody || stats.length ? (
             <section className={cx(s.lcard, g.reportReadable && !shortfall && s.ok)} aria-label="지금 상태">
               {job.state !== "unknown" ? (
@@ -2084,11 +2097,9 @@ function ReverifyList({
     ([, list]) => list.length > 0,
   );
   // 못 읽은 후보가 있으면 '후보 없음'이라 하지 않는다(읽지 못한 안내만, Codex 리뷰 P1)
-  let empty: string | null = "재현 검증할 후보가 없어요.";
-  if (read.failed.length) empty = null;
   // 서버가 이 점검을 재현 검증 원본으로 받지 않음(409 diagnosis_not_completed): 실패 · 마감 확인 실패 등. 중지는 결과를 저장하고
-  // 송신 마감까지 확인했으면 받는다(서버 쪽 12/15)
-  else if (read.notCompleted) empty = "이 점검은 재현 검증을 받을 수 없는 상태로 끝났어요(실패, 마감 확인 실패 등).";
+  // 송신 마감까지 확인했으면 받는다(서버 쪽 12/15). 받지 않은 후보가 있으면 다른 줄이 있어도 따로 알린다(Codex 리뷰 P2)
+  const empty = read.failed.length || read.notCompleted ? null : "재현 검증할 후보가 없어요.";
   return (
     <>
       <p className={s.help}>
@@ -2113,6 +2124,11 @@ function ReverifyList({
             다시 읽기
           </button>
         </div>
+      ) : null}
+      {read.notCompleted ? (
+        <p className={s.note} role="note">
+          이 점검은 재현 검증을 받을 수 없는 상태로 끝났어요(실패, 마감 확인 실패 등).
+        </p>
       ) : null}
       {groups.map(([st, list]) => (
         <section key={st} className={s.sec} aria-label={REVERIFY_GROUP_TEXT[st]} data-reverify={st}>
@@ -2168,12 +2184,10 @@ function AccessReviewLive({
       </div>
     );
   else {
-    const rows = new Map<string, ReverifyRow>(read.rows.filter((r) => r.access === "bola").map((r) => [r.entryId, r]));
+    const rows = new Map<string, ReverifyRow>(read.rows.filter(onAccessMap).map((r) => [r.entryId, r]));
     const list = REVERIFY_ORDER.flatMap((st) => entries.filter((e) => rows.get(e.entry_id)?.state === st));
-    // 못 읽은 후보가 있으면 '후보 없음'이라 하지 않는다(그 후보가 IDOR 일 수 있다)
-    let empty: string | null = "재현 검증할 IDOR 후보가 없어요.";
-    if (read.failed.length) empty = null;
-    else if (read.notCompleted) empty = "이 점검은 재현 검증을 받을 수 없는 상태로 끝났어요(실패, 마감 확인 실패 등).";
+    // 못 읽은 후보 · 받을 수 없는 후보가 있으면 '후보 없음'이라 하지 않는다(그 후보가 IDOR 일 수 있다)
+    const empty = read.failed.length || read.notCompleted ? null : "재현 검증할 IDOR 후보가 없어요.";
     body = (
       <>
         {poll.error ? (
@@ -2192,6 +2206,11 @@ function AccessReviewLive({
             </button>
           </div>
         ) : null}
+        {read.notCompleted ? (
+          <p className={s.note} role="note">
+            이 점검은 재현 검증을 받을 수 없는 상태로 끝났어요(실패, 마감 확인 실패 등).
+          </p>
+        ) : null}
         {list.length ? (
           <FindingRows
             entries={list}
@@ -2207,7 +2226,9 @@ function AccessReviewLive({
       </>
     );
   }
-  const count = read ? read.rows.filter((r) => r.access === "bola").length : null;
+  // 건수는 다 읽었을 때만(일부를 못 읽었거나 · 받을 수 없는 후보가 있거나 · 다시 읽기가 실패했으면 수를 짓지 않는다)
+  const whole = !!read && !read.failed.length && !read.notCompleted && !poll.error;
+  const count = whole ? read.rows.filter(onAccessMap).length : null;
   return (
     <section className={s.isec} aria-label="IDOR 재현 검증 진행">
       <h2>{count === null ? "IDOR 재현 검증 진행" : `IDOR 재현 검증 진행 ${count}건`}</h2>
@@ -2265,7 +2286,11 @@ export function UrlReportLive() {
     visible && remRead,
     // [재현 검증] 탭과 접근통제 지도 탭(IDOR 재현 검증 실시간 보기)을 보는 동안만 다시 읽는다
     tab === "verify" || tab === "map"
-      ? { activeMs: REVERIFY_ACTIVE_POLL_MS, idleMs: REVERIFY_IDLE_POLL_MS }
+      ? {
+          activeMs: REVERIFY_ACTIVE_POLL_MS,
+          idleMs: REVERIFY_IDLE_POLL_MS,
+          counts: tab === "map" ? onAccessMap : undefined,
+        }
       : { activeMs: 0, idleMs: 0 },
   );
   // 이행점검 표의 위험도 · 원래 판정은 이 보고서의 취약점에서 잇는다(사용자 11/30)
@@ -2375,14 +2400,10 @@ export function UrlReportLive() {
   const rvShown = REVERIFY_ORDER.flatMap((st) => sorted.filter((e) => rvState.get(e.entry_id) === st));
   const verifyChosen = (sel ? rvShown.find((e) => e.entry_id === sel) : undefined) ?? rvShown[0];
   // 접근통제 지도 탭에서 고른 IDOR 후보(같은 묶음 순서), 그리고 재현 검증이 끝난 IDOR 후보 — 바뀌면 지도를 다시 읽는다
-  const idorRows = (rv.data?.rows ?? []).filter((r) => r.access === "bola");
-  const idorState = new Map(idorRows.map((r) => [r.entryId, r.state]));
+  const idorState = new Map((rv.data?.rows ?? []).filter(onAccessMap).map((r) => [r.entryId, r.state]));
   const mapShown = REVERIFY_ORDER.flatMap((st) => sorted.filter((e) => idorState.get(e.entry_id) === st));
   const mapChosen = (sel ? mapShown.find((e) => e.entry_id === sel) : undefined) ?? mapShown[0];
-  const mapRefresh = idorRows
-    .filter((r) => r.state === "ended" || r.state === "stopped")
-    .map((r) => r.entryId)
-    .join(",");
+  const mapRefresh = accessMapRefreshKey(rv.data?.rows ?? []);
   let inspEntry = chosen;
   if (tab === "verify") inspEntry = verifyChosen;
   else if (tab === "map") inspEntry = mapChosen;
