@@ -513,7 +513,8 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
     expect(within(side).getByText("GET /api/orders/{id}")).toBeInTheDocument();
     expect(within(side).getByText("idor")).toBeInTheDocument();
     // 아래 칸 이름(사용자 12/15 '말 고쳐'): 처음 점검 / 관찰 내용 / 요청 / 검증 기준 / 조치 방법, '원래'를 되풀이하지 않는다
-    expect(within(side).getByRole("heading", { name: "처음 점검" })).toBeInTheDocument();
+    expect(within(side).getByRole("heading", { name: "점검" })).toBeInTheDocument();
+    expect(side).not.toHaveTextContent("처음 점검");
     for (const k of ["관찰 내용", "요청", "검증 기준", "조치 방법"])
       expect(within(side).getByText(k)).toBeInTheDocument();
     for (const old of ["원래 조치", "요청한 변경"]) expect(side).not.toHaveTextContent(old);
