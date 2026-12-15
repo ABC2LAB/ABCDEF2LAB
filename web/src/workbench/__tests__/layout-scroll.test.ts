@@ -195,3 +195,10 @@ it("보고서 회차 요약 글자는 이름 12.5px, 값 20px, 보조 12px 이�
   expect(size(rule(".rstat-v"))).toBeGreaterThanOrEqual(20);
   expect(size(rule(".rstat-note"))).toBeGreaterThanOrEqual(12);
 });
+
+it("보고서 취약점 제목 밑 '취약점 개요 / URL / 보안대책' 표는 폭 전체, 빈 머리 줄은 숨기고 왼쪽 이름 칸은 짙은 바탕(사용자 12/15 양식)", () => {
+  const rule = (sel: string) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, s]) => s.trim() === sel)?.[2] ?? "";
+  expect(rule(".pocbox .md h2 + table")).toMatch(/width:\s*100%/);
+  expect(rule(".pocbox .md h2 + table thead")).toMatch(/display:\s*none/);
+  expect(rule(".pocbox .md h2 + table td:first-child")).toMatch(/background:\s*var\(--well\)/);
+});

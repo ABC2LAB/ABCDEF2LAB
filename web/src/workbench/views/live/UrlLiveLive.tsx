@@ -66,6 +66,7 @@ import { selectUrlRun, useUrl, useUrlGates } from "../../live/urlDiagnosis";
 import { factText, URL_ENDED_STATES, type UrlState, urlStateText } from "../../live/urlMap";
 import { useUrlRuns } from "../../live/urlRunList";
 import { type Poll, usePoll } from "../../live/usePoll";
+import { vulnGuideOf } from "../../live/vulnGuide";
 import { vulnLabel, vulnShortNames } from "../../live/vulnName";
 import { flowStageText, MAX_FLOW_PLAN, type WorkflowSnapshot } from "../../live/workflow";
 import { useShell } from "../../shell";
@@ -1733,6 +1734,45 @@ const SEV_FILTERS: ReadonlyArray<readonly [SevFilter, string]> = [
 /** 목록 줄 안에 넣는 글: 줄바꿈을 띄어쓰기로(목록이 깨지지 않게). 서버 글은 가리지 않는다(DLP 폐기). */
 const mdInline = (v: string) => v.replace(/\s*\n+\s*/g, " ");
 
+/** 표 칸 글: 한 줄로, 칸 경계 '|'는 이스케이프, 없으면 '—' */
+const mdCell = (v: string | null | undefined) => (v?.trim() ? mdInline(v.trim()).replace(/\|/g, "\\|") : "—");
+
+/** 글 속 ` 줄보다 긴 ` 로 감싼 한 줄 코드(표 칸 안이면 mdCell 로 '|'도 이스케이프) */
+function mdCode(v: string): string {
+  const longest = Math.max(0, ...[...v.matchAll(/`+/g)].map((m) => m[0].length));
+  const f = "`".repeat(longest + 1);
+  return `${f}${longest ? ` ${v} ` : v}${f}`;
+}
+
+/**
+ * 취약점 제목 밑 표(사용자 12/15 양식 그림: 취약점 개요 / URL / 보안대책): 개요와 보안대책은 유형 표준 설명(vulnGuide), 표에 없는
+ * 유형이면 개요는 비우고 보안대책은 모델이 적은 권고. URL 은 메서드 + 대상 주소 + 경로(나머지 경로가 더 있으면 '외 n개').
+ * Markdown 표는 머리 줄이 있어야 해 빈 머리 줄을 두고 화면에선 숨긴다(.pocbox .md h2 + table thead).
+ */
+function vulnTableLines(e: RemediationEntry, origin: string | null): string[] {
+  const guide = vulnGuideOf(e.vuln_class);
+  const ep = entryEp(e);
+  const url = ep ? `${ep.m ? `${ep.m} ` : ""}${origin && ep.p.startsWith("/") ? origin : ""}${ep.p}` : null;
+  return [
+    "|  |  |",
+    "| --- | --- |",
+    `| 취약점 개요 | ${mdCell(guide?.summary)} |`,
+    `| URL | ${url ? `${mdCell(mdCode(url))}${ep?.more ? ` 외 ${ep.more}개` : ""}` : "—"} |`,
+    `| 보안대책 | ${mdCell(guide ? guide.fix : e.remediation)} |`,
+    "",
+  ];
+}
+
+/** 대상 주소의 origin(못 읽으면 null) */
+function originOf(url: string | null): string | null {
+  if (!url) return null;
+  try {
+    return new URL(url).origin;
+  } catch {
+    return null;
+  }
+}
+
 /** 코드 상자: 본문 안의 ` 줄보다 긴 울타리로 감싼다(본문이 상자를 닫지 못하게). */
 function mdFence(body: string): string {
   const longest = Math.max(2, ...[...body.matchAll(/`+/g)].map((m) => m[0].length));
@@ -1763,6 +1803,7 @@ export function buildPocMarkdown(entries: readonly RemediationEntry[], info: Poc
   const list = entries.filter((e) => diagnosticOutcome(e) !== "negative");
   const count = (o: DiagnosticOutcome) => list.filter((e) => diagnosticOutcome(e) === o).length;
   const out: string[] = [`# 취약점 점검 보고서: ${mdInline(info.targetUrl ?? "대상 미확인")}`, ""];
+  const origin = originOf(info.targetUrl);
   // 제목 밑 안내 문장은 뺐다(사용자 12/15 시연 영상)
   if (info.mode) out.push(`- **점검 방식**: ${mdInline(info.mode)}`);
   if (info.model) out.push(`- **모델**: ${mdInline(info.model)}`);
@@ -1787,6 +1828,8 @@ export function buildPocMarkdown(entries: readonly RemediationEntry[], info: Poc
     if (i > 0) out.push("---", "");
     // 제목 글의 '#'는 이스케이프한다 — 끝의 '###'가 Markdown 제목 닫기로 읽혀 사라지지 않게(#709 리뷰)
     out.push(`## ${i + 1}. ${tag} ${mdInline(e.title || e.entry_id).replace(/#/g, "\\#")}`, "");
+    // 제목 바로 밑에 취약점 개요 / URL / 보안대책 표(사용자 12/15 '개발자가 저걸 보고 보안하게끔')
+    out.push(...vulnTableLines(e, origin));
     // 오른쪽 상세와 같은 출처별 경로 이름 · 발견 시각, 내부 ID(candidate-n)는 두지 않는다
     const facts = [
       e.vuln_class ? `유형 ${mdInline(e.vuln_class)}` : "",

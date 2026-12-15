@@ -1976,6 +1976,29 @@ a.ph:hover {
   border-top: 1px solid var(--rule);
   margin: 20px 0 0;
 }
+/* 취약점 제목 밑 '취약점 개요 / URL / 보안대책' 표(사용자 12/15 양식 그림): 폭 전체, 왼쪽 이름 칸은 짙은 바탕 굵은 글 가운데.
+   Markdown 표라 머리 줄이 비어 있어 숨긴다 */
+.pocbox .md h2 + table {
+  width: 100%;
+  margin: 4px 0 10px;
+  font-size: 13px;
+}
+.pocbox .md h2 + table thead {
+  display: none;
+}
+.pocbox .md h2 + table td {
+  padding: 8px 10px;
+  vertical-align: middle;
+  line-height: 1.6;
+}
+.pocbox .md h2 + table td:first-child {
+  width: 120px;
+  white-space: nowrap;
+  text-align: center;
+  font-weight: 600;
+  color: var(--ink);
+  background: var(--well);
+}
 /* 보고서 발견 목록 거르기 · 정렬 줄 */
 .rfil {
   margin-bottom: 10px;

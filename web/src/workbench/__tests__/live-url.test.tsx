@@ -3436,6 +3436,40 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(rule(".frows.frows-1 dd.ep1 > .m,\n.frows.frows-1 dd.ep1 > .ep-more")).toMatch(/flex:\s*none/);
   });
 
+  it("보고서: 취약점 제목 바로 밑에 취약점 개요 / URL / 보안대책 표 — 유형 표준 설명, 대상 주소 + 경로, 표에 없는 유형은 모델 권고 (사용자 12/15)", () => {
+    const ctx = (vuln_class: string, endpoint: string, remediation = "") =>
+      ({ ...candidate(1), vuln_class, remediation, context: { endpoint } }) as unknown as Parameters<typeof entryEp>[0];
+    const info = { targetUrl: "https://vampi.test:9443/", mode: null, model: null, excluded: null, crawl: null };
+    const md = buildPocMarkdown(
+      [
+        ctx("Cross-Site Request Forgery (CSRF)", "POST /users/v1/login"),
+        ctx("weird_new_kind", "GET /a|b", "입력 a 를 서버에서 다시 검사한다"),
+      ],
+      info,
+    );
+    // 표는 제목 바로 다음 줄들
+    expect(md).toContain(
+      "## 1. [위험도 미평가 / 검토 필요] 다른 계정 책 조회 1\n\n|  |  |\n| --- | --- |\n| 취약점 개요 | 사용자의 신뢰(인증) 정보 내에서",
+    );
+    expect(md).toContain("| URL | `POST https://vampi.test:9443/users/v1/login` |");
+    expect(md).toContain("| 보안대책 | 사용자 입력 값에 대한 적절한 필터링 및 인증에 대한 유효성을 검증하여");
+    // 표에 없는 유형: 개요는 비우고(지어내지 않음) 보안대책은 모델 권고, 칸 경계 '|'는 이스케이프
+    expect(md).toContain("| 취약점 개요 | — |");
+    expect(md).toContain("| URL | `GET https://vampi.test:9443/a\\|b` |");
+    expect(md).toContain("| 보안대책 | 입력 a 를 서버에서 다시 검사한다 |");
+    render(<Markdown text={md} />);
+    const tables = document.querySelectorAll("h2 + table");
+    expect(tables).toHaveLength(2);
+    const rows = [...tables[1].querySelectorAll("tbody tr")].map((tr) =>
+      [...tr.querySelectorAll("td")].map((td) => td.textContent),
+    );
+    expect(rows).toEqual([
+      ["취약점 개요", "—"],
+      ["URL", "GET https://vampi.test:9443/a|b"],
+      ["보안대책", "입력 a 를 서버에서 다시 검사한다"],
+    ]);
+  });
+
   it("PoC 문서: 코드 상자 울타리는 본문의 ` 줄보다 길게, 목록 줄 글의 줄바꿈은 띄어쓰기로", () => {
     const md = buildPocMarkdown([{ ...candidate(1), title: "줄\n바꿈", evidence: "a ```` b" }], {
       targetUrl: "https://target.example/",
@@ -3458,7 +3492,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(
       /^1\. \[위험도 미평가 \/ 검토 필요\] 다른 계정 책 조회 2 ###$/,
     );
-    expect(md).not.toContain("---"); // 구분선은 취약점 사이에만
+    expect(md).not.toMatch(/^---$/m); // 구분선은 취약점 사이에만(표 머리 구분 줄 '| --- |'는 구분선이 아니다)
     expect(md).toContain("- 탐색: 방문 3 / 발견한 API 2");
     expect(md).toContain("`````text\na ```` b\n`````");
   });
