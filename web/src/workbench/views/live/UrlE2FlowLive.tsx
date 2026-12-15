@@ -265,7 +265,8 @@ export function UrlE2FlowLive() {
                       <span>시간</span>
                       <span>메서드</span>
                       <span>경로</span>
-                      <span>결과</span>
+                      {/* 머리 글은 밑 딱지(같은 폭)의 가운데에 맞춘다(사용자 12/15 '위치 맞춰') */}
+                      <span className={s["ef-res-h"]}>결과</span>
                       <span className={s["ef-n"]}>횟수</span>
                       <span>응답</span>
                     </div>

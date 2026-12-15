@@ -1,7 +1,7 @@
 "use client";
 
 // 점검 진행 · 보고서 (시안 짜임).
-// 점검 진행: 상태 카드(지금 · 계획 · 심화 점검 · 발견 후보 · 확인 필요 · 작업 합계 토큰) · 확인 필요(요청 승인) ·
+// 점검 진행: 상태 카드(지금 · 계획 · 진단 · 발견 후보 · 확인 필요 · 작업 합계 토큰) · 확인 필요(요청 승인) ·
 //   발견 후보 목록(실시간, 검증 전 후보) · 활동 기록
 //   + 오른쪽 진행 요약(전송 통제 · 탐색 현황 · 커버리지 · 점검 정보).
 //   서버가 점검 중에 주지 않는 값(진행률 · 남은 시간 · 판정)은 자리도 두지 않는다. 시작 · 경과는 서버 started_at 으로
@@ -67,11 +67,12 @@ import { selectUrlRun, useUrl, useUrlGates } from "../../live/urlDiagnosis";
 import { factText, URL_ENDED_STATES, type UrlState, urlStateText } from "../../live/urlMap";
 import { useUrlRuns } from "../../live/urlRunList";
 import { type Poll, usePoll } from "../../live/usePoll";
+import { vulnLabel, vulnShortNames } from "../../live/vulnName";
 import { flowStageText, MAX_FLOW_PLAN, type WorkflowSnapshot } from "../../live/workflow";
 import { useShell } from "../../shell";
 import { Icon, type IconName } from "../../ui/icons";
 import { Markdown } from "../../ui/Markdown";
-import { InspHead, InspOpenButton, Isec, PaneToggle, useScrollTopOnChange, vulnClassParts } from "../../ui/parts";
+import { InspHead, InspOpenButton, Isec, PaneToggle, useScrollTopOnChange } from "../../ui/parts";
 import s from "../../workbench.module.css";
 import { AgentActivity, SavedAgentActivity } from "./AgentActivity";
 import { ApprovalHistory, ApprovalQueue, useRequestApprovals } from "./approvals";
@@ -80,10 +81,10 @@ import { AssetGraphTab } from "./coverageGraphView";
 import {
   DiagnosticEntryRequests,
   DiagnosticEntrySections,
+  factSentences,
   ModelSentences,
   stepHeading,
   summarySentences,
-  withoutNormalNote,
 } from "./DiagnosticEntrySections";
 import { RescanButton } from "./jobSummary";
 import { AccountAuthWarning, LoginMethodMissingWarning } from "./liveAccountWarnings";
@@ -103,6 +104,7 @@ import { AccessMapPanel } from "./UrlAccessMapLive";
 import {
   BackButton,
   HeadTimeLeft,
+  reasonLine,
   reasonText,
   runTimeTicking,
   UrlFacts,
@@ -480,8 +482,8 @@ const SEV_LEVELS: readonly SeverityLevel[] = ["critical", "high", "medium", "low
 function TaskTokens({ u }: { u: URLDiagnosisUsage }) {
   return (
     <p className={s.toks} title={tokenExact(u)}>
-      {/* 칸 사이 공백: 화면은 flex 간격으로 띄우고, 글로 읽을 때(화면 읽기 · 복사) 붙지 않게 */}
-      <span>작업 합계 /</span> <TokenChips u={u} bound={false} />
+      {/* 앞 '작업 합계 /' 글은 뺐다(사용자 12/15 — 입력, 출력 칩만) */}
+      <TokenChips u={u} bound={false} />
     </p>
   );
 }
@@ -521,8 +523,8 @@ type GaugeSeg = { label: string; tone: GaugeTone; pct: number; sub: string };
 
 /**
  * 점검 진행 맨 위 단계 게이지 (사용자 11/17 '상단에 게이지바'). 서버가 전체 진행률을 주지 않아 하나짜리 % 막대는 만들지
- * 않고, 단계(자산 탐색 → 범위 확인 → 심화 점검 → 정리 · 저장)마다 실제 값으로만 채운다: 끝난 단계는 꽉, 지금 단계는
- * 자산 탐색 = 방문 / 페이지 상한(서버가 탐색 완료라 하면 꽉), 심화 점검 = 계획 완료 / 계획(계획이 없으면 마감 / 시작),
+ * 않고, 단계(자산 탐색 → 범위 확인 → 진단 → 정리 · 저장)마다 실제 값으로만 채운다: 끝난 단계는 꽉, 지금 단계는
+ * 자산 탐색 = 방문 / 페이지 상한(서버가 탐색 완료라 하면 꽉), 진단 = 계획 완료 / 계획(계획이 없으면 마감 / 시작),
  * 사람 · 저장을 기다리는 단계는 빗금. 중지 · 실패면 그 자리에서 멈춘 모양. 상태를 모르면(unknown) null.
  */
 export function gaugeSegments(flow: WorkflowSnapshot, resultReady: boolean): GaugeSeg[] | null {
@@ -536,7 +538,7 @@ export function gaugeSegments(flow: WorkflowSnapshot, resultReady: boolean): Gau
   };
   let cur = order[flow.stage];
   const stopped = flow.stage === "stopped" || flow.stage === "failed";
-  // 멈춘 자리: 심화 점검을 시작했으면 심화 점검, 첫 탐색을 마쳤으면 범위 확인, 아니면 자산 탐색
+  // 멈춘 자리: 진단을 시작했으면 진단, 첫 탐색을 마쳤으면 범위 확인, 아니면 자산 탐색
   if (stopped) {
     cur = 0;
     if (flow.deep_runs > 0) cur = 2;
@@ -544,7 +546,7 @@ export function gaugeSegments(flow: WorkflowSnapshot, resultReady: boolean): Gau
   }
   if (cur === undefined) return null;
   const auto = flow.mode === "ai_auto_v1";
-  // 계획 목록이 상한(MAX_FLOW_PLAN)만큼 꽉 차 오면 앞부분만 받은 것일 수 있어 전체 완료율로 쓰지 않고 심화 점검 마감 수로
+  // 계획 목록이 상한(MAX_FLOW_PLAN)만큼 꽉 차 오면 앞부분만 받은 것일 수 있어 전체 완료율로 쓰지 않고 진단 마감 수로
   const planWhole = plan.length > 0 && plan.length < MAX_FLOW_PLAN;
   let deepPct = 0;
   if (planWhole) deepPct = (planDone / plan.length) * 100;
@@ -553,7 +555,7 @@ export function gaugeSegments(flow: WorkflowSnapshot, resultReady: boolean): Gau
   const rows: [string, number, GaugeTone, string][] = [
     ["자산 탐색", crawlPct(flow), "run", `방문 ${flow.counts.visited}/${flow.limits.max_pages}`],
     [auto ? "범위 선택 (AI)" : "범위 확인", 0, "hold", "선택 대기"],
-    ["심화 점검", Math.round(deepPct), "run", deepSub],
+    ["진단", Math.round(deepPct), "run", deepSub],
     ["정리 / 저장", 0, "hold", "결과 저장 확인 중"],
   ];
   const doneSub = ["탐색 완료", auto ? "AI 선택" : "범위 고름", "마감", "결과 저장"];
@@ -918,7 +920,7 @@ export function UrlLiveLive() {
     // 계획이 상한만큼 꽉 차 오면 전체 수를 모른다 → 'N+' 와 '일부만 받음'
     if (plan.length >= MAX_FLOW_PLAN) stats.push({ k: "계획", v: `${plan.length}+`, sub: "목록 일부만 받음" });
     else if (plan.length) stats.push({ k: "계획", v: `${planDone}/${plan.length}`, sub: "완료" });
-    stats.push({ k: "심화 점검", v: `${flow.deep_closed}/${flow.deep_runs}`, sub: "마감" });
+    stats.push({ k: "진단", v: `${flow.deep_closed}/${flow.deep_runs}`, sub: "마감" });
   }
   if (ended && saved.data && !saved.error) {
     const savedFindings = saved.data.entries.filter((e) => diagnosticOutcome(e) !== "negative");
@@ -972,11 +974,15 @@ export function UrlLiveLive() {
             active={visible && !ended}
             authTried={!!job.account_auth}
           />
-          {job.reason_code ? <p className={s.help}>{`서버 사유: ${reasonText(job.reason_code)}`}</p> : null}
+          {job.reason_code ? (
+            <p className={s.help} title={job.reason_code}>
+              {reasonLine(job.reason_code)}
+            </p>
+          ) : null}
           {job.diagnostic_log_incomplete ? (
             <p className={s.help}>{reasonText("diagnostic_logging_incomplete")}</p>
           ) : null}
-          {/* 상단 카드: 지금 하는 일을 크게(끝나면 결과와 [보고서 보기]), 숫자 칸(계획 · 심화 점검 · 발견 후보 · 확인 필요),
+          {/* 상단 카드: 지금 하는 일을 크게(끝나면 결과와 [보고서 보기]), 숫자 칸(계획 · 진단 · 발견 후보 · 확인 필요),
               작업 합계 토큰. 계획 단계 목록은 두지 않는다(사용자 11/17 '계획 접기 빼기' — 완료 수만 숫자 칸에).
               결과 불명이면 첫 줄 대신 아래 안내가 말하고, 진행률 · 남은 시간은 서버가 주지 않아 두지 않는다.
               시작 · 경과는 진행 요약의 시작 칸에 있다 */}
@@ -1138,7 +1144,7 @@ export function UrlLiveLive() {
                       발견한 API <b>{flow.counts.found}</b>
                     </span>
                     <span>
-                      심화 선택 <b>{selected}</b>
+                      고른 경로 <b>{selected}</b>
                     </span>
                   </div>
                 </Isec>
@@ -1401,7 +1407,7 @@ export function FindingDetail({
       <InspHead
         eyebrow={
           <>
-            {`${e.vuln_class ? e.vuln_class : diagnosticOutcomeLabels[o]} / `}
+            {`${e.vuln_class ? vulnLabel(e.vuln_class) : diagnosticOutcomeLabels[o]} / `}
             <span className={s.host}>{host}</span>
           </>
         }
@@ -1562,13 +1568,16 @@ function StatusCard({ e, host, save }: { e: RemediationEntry; host?: string | nu
           </dd>
         </div>
         <div>
-          <dt>유형</dt>
-          <dd title={e.vuln_class ?? undefined}>
+          {/* 모델이 적은 유형 글을 짧은 이름(IDOR, XSS …)으로, 원문은 마우스 글(사용자 12/15) */}
+          <dt>취약점 유형</dt>
+          {/* 영어 이름 딱지 밑에 한국어 이름(약어는 영어만). 둘을 한 줄로 두면 좁은 패널에서 한국어가 잘렸다(사용자 12/15) */}
+          <dd className={s.vtype} title={e.vuln_class ?? undefined}>
             {e.vuln_class ? (
               <span className={s["chip-list"]}>
-                {vulnClassParts(e.vuln_class).map((part) => (
-                  <span key={part} className={s.chip}>
-                    {part}
+                {vulnShortNames(e.vuln_class).map((v) => (
+                  <span key={v.name} className={s["vt-one"]}>
+                    <span className={s.chip}>{v.name}</span>
+                    {v.ko ? <span className={s["vt-ko"]}>{v.ko}</span> : null}
                   </span>
                 ))}
               </span>
@@ -1769,7 +1778,8 @@ export function buildPocMarkdown(entries: readonly RemediationEntry[], info: Poc
   if (info.productConfirmationNotice) out.push(`- ${mdInline(info.productConfirmationNotice)}`);
   if (info.crawl) out.push(`- 탐색: 방문 ${info.crawl.visited} / 발견한 API ${info.crawl.found}`);
   out.push("", "**취약점**", "");
-  if (!list.length) out.push("저장된 취약점이 없습니다. 결과가 없다고 안전하다는 뜻은 아닙니다.");
+  // 보고서엔 사실만(사용자 12/15): 덧붙이던 안내 문장은 뺐다
+  if (!list.length) out.push("저장된 취약점이 없습니다.");
   list.forEach((e, i) => {
     const ep = entryEp(e);
     const at = dateTimeOf(e.observed_at);
@@ -1785,13 +1795,14 @@ export function buildPocMarkdown(entries: readonly RemediationEntry[], info: Poc
       at ? `발견 시간 ${at}` : "",
     ].filter(Boolean);
     if (facts.length) out.push(facts.join(" / "), "");
-    // 모델이 끝에 붙인 '정상적인 설명: …' 문장은 뺀다(사용자 12/15 시연 영상)
-    const summary = withoutNormalNote(e.summary ?? "");
+    // 요약은 관찰한 사실 문장만: 정상 동작 설명, 못 본 것, 해석, 영향, 추측, 가능성 문장은 뺀다(사용자 12/15)
+    // 문장마다 줄을 바꾼다(사용자 12/15 '. 다음은 줄 바꿈'). 문장마다 따로 문단으로 둔다 — 한 문단 안 줄바꿈이면 참조형
+    // Markdown 정의([이름]: 주소)가 문단 글로 읽혀 주소가 보인다
+    const summary = factSentences(e.summary ?? "").join("\n\n");
     if (summary) out.push(summary, "");
     // 칸 이름은 오른쪽 상세와 같게 '요청 / 응답'(사용자 12/15 시연 영상)
     out.push("**요청 / 응답:**", "");
-    if (e.source_load_failed)
-      out.push("근거 불러오기 실패. 현재 결속을 확인할 수 없어 재현 단계를 제공하지 않습니다.", "");
+    if (e.source_load_failed) out.push("근거 불러오기 실패", "");
     else if (e.steps?.length) {
       for (const st of e.steps) {
         out.push(`- **${mdInline(stepHeading(st))}** — ${mdInline(`${st.method} ${st.path || "비민감 경로 미기록"}`)}`);
@@ -1804,9 +1815,9 @@ export function buildPocMarkdown(entries: readonly RemediationEntry[], info: Poc
       }
       // 실행 관측 잘림 안내 문장은 뺐다(사용자 12/15, 오른쪽 상세와 같게)
       out.push("");
-    } else out.push("구조화된 실제 재현 단계 미확보. 실행하지 않은 절차를 만들지 않습니다.", "");
+    } else out.push("재현 단계 기록 없음", "");
     out.push(e.evidence ? mdFence(prettyEvidence(e.evidence)) : "저장된 증거 본문 없음", "");
-    if (e.truncated) out.push("실제 도구 출력이 잘렸습니다. 완전한 재현 증거가 아닙니다.", "");
+    if (e.truncated) out.push("실제 도구 출력이 잘렸습니다.", "");
   });
   return out.join("\n");
 }
@@ -1893,7 +1904,7 @@ export function FindingRows({
           feBody = (
             <span className={s.fe}>
               <EntryEp e={e} />
-              {e.vuln_class ? <span>{e.vuln_class}</span> : null}
+              {e.vuln_class ? <span title={e.vuln_class}>{vulnLabel(e.vuln_class)}</span> : null}
             </span>
           );
         else if (e.summary) feBody = <span className={s.fe}>{e.summary}</span>;
@@ -2011,13 +2022,7 @@ export function UrlReportLive() {
   // 자산 탐색 숫자 칸 3개(발견한 API · 보낸 요청 · 막은 요청)를 보고서에도(사용자 11/25). 보고서는 끝난 점검이라 전송 기록을
   // 한 번만 읽는다. 탐색 흐름이 없는 점검(flow 없음)은 칸을 두지 않는다
   const crawlE2 = useE2FlowFor(flow ? taskId : null, visible, true);
-  // 자산 커버리지 (요약 칸): 서버 task 의 방문 · 검사한 자산 비율(판정 커버리지 아님 · 리뷰 #479).
-  // 꺼졌거나 못 읽으면 값을 만들지 않고 "—"
-  const covOff = useCoverageForbidden(taskId);
-  const cov = usePoll(() => covOff.track(taskId as string, fetchCoverage(taskId as string)), [taskId], {
-    enabled: visible && !!taskId && !covOff.forbidden,
-  });
-  const covPct = cov.data?.enabled && cov.data.pct !== null ? Math.round(cov.data.pct * 100) : null;
+  // 자산 커버리지 칸은 회차 요약에서 뺐다(사용자 12/15) — 보고서는 커버리지를 읽지 않는다
   const tabRefs = useRef<Partial<Record<RTab, HTMLButtonElement | null>>>({});
   const [sel, setSel] = useState<string | null>(null);
   // 다른 취약점을 고르면 오른쪽 패널을 맨 위로(사용자 11/24)
@@ -2099,13 +2104,6 @@ export function UrlReportLive() {
     sorted[0];
   const detailEntry = detail ? (sorted.find((e) => e.entry_id === detail) ?? null) : null;
   const profile = cap.kind === "v2" ? cap.catalog.profiles.find((p) => p.id === job.input.profile_id) : undefined;
-  let covSub: string | null = "읽는 중";
-  if (covPct !== null) covSub = `미검사 ${100 - covPct}%`;
-  else if (cov.data && !cov.data.enabled) covSub = "이 점검에서 꺼짐";
-  else if (cov.data) covSub = "검사 대상 자산 없음";
-  // 이 점검에서 커버리지를 주지 않으면(403) '—'만 둔다(사용자 12/14 — '이 점검에선 제공 안 함' 글 뺌)
-  else if (covOff.forbidden) covSub = null;
-  else if (cov.error) covSub = "읽지 못함";
 
   // 탭: 화살표로 옮기고 고른 탭만 Tab 순서에 둔다 (시안 selTab)
   const pickTab = (k: RTab, focus = false) => {
@@ -2206,21 +2204,28 @@ export function UrlReportLive() {
   // 자산 커버리지는 아래 요약 칸에 있어 머리에서 빼고 그 자리에 모델 사용량을 둔다(사용자 11/17).
   // 모델 사용량은 이 진단의 전송 통제 예산 기록(job.model_usage), 기록이 없으면 "—"
   const usage = job?.model_usage;
-  // 회차 요약 줄의 시작 · 종료(월/일 시:분, 마우스를 올리면 초까지)
+  // 머리의 시작(월/일 시:분, 마우스를 올리면 초까지). 종료 칸은 뺐다(사용자 12/15)
   const startShort = job.started_at ? dateTimeOf(job.started_at).slice(5, 16).replace("-", "/") : null;
-  const endShort = job.finished_at ? dateTimeOf(job.finished_at).slice(5, 16).replace("-", "/") : null;
   const durationSec = runDurationSec(job);
-  // 머리 메타는 모델 줄, 토큰 줄 두 줄(사용자 12/15 — 11/30 엔 한 줄). 시작 / 종료 / 소요는 아래 회차 요약 줄에 있다.
+  // 머리 메타는 시작과 모델 한 줄, 토큰 한 줄(사용자 12/15 — 시작을 회차 요약 줄에서 머리로 올림). 소요는 아래 회차 요약 줄에 있다.
   // 그 밑의 단가 상한 한 줄은 뺐다(사용자 12/15 '단가 상한 나온 거 다 지워')
   const meta = (
     <>
-      {profile ? (
-        <span className={s["vh-meta-ln"]}>
+      <span className={s["vh-meta-ln"]}>
+        <span>
+          시작{" "}
+          {startShort ? (
+            <b title={dateTimeOf(job.started_at as string)}>{startShort}</b>
+          ) : (
+            <NotYet why={runStartMissingWhy(job)} />
+          )}
+        </span>
+        {profile ? (
           <span>
             모델 <b>{`${profile.model_label} / ${profile.model?.external_transfer ? "외부" : "로컬"}`}</b>
           </span>
-        </span>
-      ) : null}
+        ) : null}
+      </span>
       <span className={s["vh-meta-ln"]}>
         {/* 머리는 토큰(입력 / 출력)에서 끝낸다(사용자 11/19 — 길어서 '모델 사용량' → '토큰', 요청 수는 두지 않음) */}
         <span title={usage ? tokenExact(usage) : undefined}>토큰 {usage ? <TokenChips u={usage} /> : <b>—</b>}</span>
@@ -2265,11 +2270,10 @@ export function UrlReportLive() {
         <div className={s.vb}>
           <div className={s.vm}>
             {counts ? (
-              // 회차 요약 한 줄(사용자 11/30): 시작 · 종료 · 소요 · 판정 · 자산 탐색 숫자를 나란히. 보조 글은 경고(제품 판정 읽는 중 ·
-              // 못 읽음, 커버리지 없음 까닭)이거나 확정 단계 확정 수일 때만 둔다
+              // 회차 요약 한 줄(사용자 11/30, 12/15): 소요, 판정 확정, 취약점 수, 판단 불가, 자산 탐색 숫자를 나란히. 시작은 머리로
+              // 올리고 종료, 검토 필요, 자산 커버리지 칸은 뺐다(사용자 12/15). 보조 글은 경고(제품 판정 읽는 중, 못 읽음)이거나
+              // 확정 단계 확정 수일 때만 둔다
               <section className={s.rstats} aria-label="회차 요약">
-                <RunStat k="시작" v={startShort ?? <NotYet why={runStartMissingWhy(job)} />} />
-                <RunStat k="종료" v={endShort ?? "—"} />
                 <RunStat
                   k="소요"
                   v={durationSec !== null ? fmtDur(durationSec) : <NotYet why={runDurationMissingWhy(job)} />}
@@ -2279,17 +2283,13 @@ export function UrlReportLive() {
                   v={counts.confirmed + productConfirmed}
                   note={productConfirmationNotice ?? (productConfirmed ? `확정 단계 확정 ${productConfirmed}` : null)}
                 />
-                <RunStat k={diagnosticOutcomeLabels.review} v={counts.review} />
+                {/* 취약점 = 아래 [취약점 목록] 탭 수와 같은 수(사용자 12/15 '검토 필요 자리에 취약점 몇 개') */}
+                <RunStat k="취약점" v={sorted.length} />
                 <RunStat k="판단 불가" v={counts.not_executed + counts.unknown} />
                 <RunStat k="발견한 API" v={flow ? flow.counts.found : "—"} />
                 <RunStat
                   k="보낸 요청"
                   v={flow ? <SentRequestsValue flow={crawlE2.data} failed={!!crawlE2.error && !crawlE2.data} /> : "—"}
-                />
-                <RunStat
-                  k="자산 커버리지"
-                  v={covPct !== null ? `${covPct}%` : "—"}
-                  note={covPct === null ? covSub : null}
                 />
               </section>
             ) : null}
@@ -2353,7 +2353,7 @@ export function UrlReportLive() {
                   </button>
                 </div>
               </div>
-              {/* '증거 · 요청 기록' 탭은 없앴다(사용자 11/19 — 취약점 목록과 겹치고 볼 게 적음). 내려받기 · 심화 점검으로
+              {/* '증거 · 요청 기록' 탭은 없앴다(사용자 11/19 — 취약점 목록과 겹치고 볼 게 적음). 내려받기 · 진단으로
                   고른 경로는 보고서 문서 아래로, 요청 · 탐색 수는 머리 줄로 */}
               <div
                 role="tabpanel"

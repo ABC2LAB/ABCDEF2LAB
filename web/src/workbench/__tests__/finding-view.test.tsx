@@ -95,7 +95,8 @@ describe("UrlFindingLive (단독 발견 상세 · 저장 결과)", () => {
     const page = await screen.findByRole("region", { name: "취약점 상세 페이지" });
     expect(a.fetchRemediation).toHaveBeenCalledWith("42");
     expect(screen.getByRole("heading", { level: 2, name: "후보 2" })).toBeInTheDocument();
-    expect(page).toHaveTextContent(/유형idor/);
+    // 상태 카드 유형은 짧은 이름(사용자 12/15)
+    expect(page).toHaveTextContent(/취약점 유형IDOR/);
     expect(screen.queryByText(/예시/)).toBeNull();
     // E③ 원문 판정 · 다계정 비교 칸은 두지 않는다(백엔드 후속)
     expect(screen.queryByText(/다계정|교차 계정 비교/)).toBeNull();

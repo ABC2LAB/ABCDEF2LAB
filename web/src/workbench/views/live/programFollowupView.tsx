@@ -33,6 +33,7 @@ import {
 } from "../../live/programFollowup";
 import type { FollowupItem } from "../../live/remediationFollowup";
 import { type Poll, usePoll } from "../../live/usePoll";
+import { vulnLabel } from "../../live/vulnName";
 import { Icon } from "../../ui/icons";
 import { CloseInspButton, HelpTip, Isec, Kv } from "../../ui/parts";
 import s from "../../workbench.module.css";
@@ -615,7 +616,7 @@ export function ProgramPanel({
       <Isec t="점검">
         <Kv
           rows={[
-            ...(productEntry?.vuln_class ? ([["취약점 유형", productEntry.vuln_class]] as const) : []),
+            ...(productEntry?.vuln_class ? ([["취약점 유형", vulnLabel(productEntry.vuln_class)]] as const) : []),
             ["관찰 내용", item.original_observation || "—"],
             [
               "요청",

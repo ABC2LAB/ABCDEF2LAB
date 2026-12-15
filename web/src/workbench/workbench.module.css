@@ -1892,8 +1892,10 @@ a.ph:hover {
   flex-direction: column;
   gap: 6px;
 }
+/* 띄어쓰기 없는 긴 값(응답 JSON 조각, 긴 식별자)도 칸 안에서 줄을 바꾼다 — 오른쪽 패널 밖으로 튀어나왔다(사용자 12/15) */
 .isec .ai-sum p {
   line-height: 1.6;
+  overflow-wrap: anywhere;
 }
 .ai-sum code {
   font-family: var(--mono);
@@ -2329,6 +2331,21 @@ a.ph:hover {
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow-wrap: normal;
+}
+/* 취약점 유형: 영어 이름 딱지 밑에 한국어 이름을 작게, 둘 다 오른쪽 끝에 맞춘다(사용자 12/15) */
+.vt-one {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  min-width: 0;
+}
+.vt-ko {
+  font-size: 11.5px;
+  color: var(--ink-3);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 /* 요청 경로: 경로만 … 로 줄이고 메서드 · '외 n개'는 늘 보인다 */
 .frows.frows-1 dd.ep1 {
@@ -3788,13 +3805,15 @@ select.inp {
   font-family: var(--mono);
   word-break: break-all;
 }
-/* 보고서 회차 요약 한 줄(사용자 11/30): 시작 · 종료 · 소요 · 판정 · 자산 탐색 숫자. 좁으면 두 줄로 꺾인다 */
+/* 보고서 회차 요약 한 줄(사용자 11/30, 12/15): 소요, 판정, 취약점, 자산 탐색 숫자. 좁으면 두 줄로 꺾인다 */
 .rstats {
   display: grid;
-  /* 시작 · 종료는 날짜 · 시각이라 조금 넓게, 나머지 수 일곱 칸은 같은 폭(오른쪽 패널을 열어도 한 줄) */
-  grid-template-columns: repeat(2, minmax(92px, 1.4fr)) repeat(7, minmax(60px, 1fr));
+  /* 칸 수를 박지 않고 있는 칸이 폭을 똑같이 나눠 끝까지 채운다(사용자 12/15 '오른쪽 너무 빔' — 아홉 칸 틀에 여섯 칸만 남아
+     오른쪽 세 칸이 비었음) */
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   margin-bottom: 16px;
-  padding: 12px 4px;
+  padding: 14px 4px;
   border: 1px solid var(--rule);
   border-radius: 8px;
   background: var(--bg);
@@ -3802,13 +3821,14 @@ select.inp {
 .rstat {
   display: grid;
   align-content: start;
-  gap: 3px;
+  gap: 4px;
   min-width: 0;
-  padding: 2px 10px;
+  padding: 2px 14px;
 }
 /* 좁은 화면: 다섯 칸씩 꺾는다 */
 @media (max-width: 1100px) {
   .rstats {
+    grid-auto-flow: row;
     grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
     row-gap: 10px;
   }
@@ -3816,15 +3836,17 @@ select.inp {
 .rstat + .rstat {
   border-left: 1px solid var(--rule);
 }
+/* 글자 크기는 대시보드 숫자 칸(.cell)에 가깝게 키움(사용자 12/15 '글자가 좀 작은 거 같은데') */
 .rstat-k {
-  font-size: 11.5px;
+  font-size: 12.5px;
   color: var(--ink-3);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .rstat-v {
-  font-size: 14px;
+  font-size: 20px;
+  line-height: 1.25;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--ink);
@@ -3833,7 +3855,7 @@ select.inp {
   text-overflow: ellipsis;
 }
 .rstat-note {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ink-3);
   overflow-wrap: anywhere;
 }
@@ -4652,10 +4674,14 @@ select.inp {
   min-width: 0;
 }
 /* 결과 딱지는 글 길이와 상관없이 같은 폭, 글자 가운데(사용자 12/15 — 보냄과 자동 차단 크기가 달라 줄이 들쭉날쭉). 가장 긴 '승인 후 보냄'이 들어가는 폭 */
-.ef-res > .tag {
+.ef-res > .tag,
+.ef-res-h {
   flex: none;
   justify-content: center;
   width: 80px;
+}
+.ef-res-h {
+  text-align: center;
 }
 .ef-why {
   font-size: 12.5px;
@@ -4985,20 +5011,16 @@ button.lr.on {
   font-weight: 600;
 }
 /*
- * 묶음 카드의 알약 칸: 알약이 많아도 카드(와 같은 줄 카드)가 끝없이 길어지지 않게 높이를 두고 칸 안에서 스크롤한다.
- * 묶음 이름 · 수 · 막대는 칸 밖이라 늘 보인다. 168px ≈ 알약 5줄 반 — 반쯤 걸린 줄로 더 있다는 걸 알린다.
- * 바깥 2px 여백은 초점 테두리가 스크롤 칸에 잘리지 않게 둔 것이다.
+ * 묶음 카드의 경로 칸: 높이를 묶지 않고 경로를 다 보인다. 전엔 168px 칸 안에서 스크롤해 마지막 줄이 반쯤 잘려 보였다
+ * (사용자 12/15 'API 카드 잘림'). 바깥 2px 여백은 초점 테두리가 카드 가장자리에 붙지 않게 둔 것이다.
  */
 .pills {
   display: flex;
   flex-wrap: wrap;
   align-content: flex-start;
   gap: 5px;
-  max-height: 168px;
-  overflow-y: auto;
   padding: 2px;
   margin: -2px;
-  scrollbar-width: thin;
 }
 .pp {
   display: inline-flex;
@@ -8876,4 +8898,259 @@ select.dash-pick {
   padding-block: 4px;
   white-space: normal;
   text-align: left;
+}
+/* 권한 정책 확인 칸의 항목: 좁은 오른쪽 패널이라 이름 위, 글 아래로 쌓는다. 두 칸 표(.kv)에 묶음을 넣으면 항목이
+   왼쪽, 오른쪽 칸에 번갈아 끼어 글이 몇 글자씩 꺾였다(사용자 12/15) */
+.brr-kv {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  font-size: 13px;
+}
+.brr-kv dt {
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.brr-kv dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* 확인할 질문: 질문, 답 버튼(칸 폭을 다 쓰는 같은 폭 목록), 조회 전용 체크, 데이터 위치, 메모를 위아래로 */
+.brr-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.brr-ask p {
+  margin: 0;
+}
+.brr-ask .acts {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  margin-top: 0;
+}
+.brr-ask .inp {
+  width: 100%;
+}
+/* 재현 검증 전 남은 것: 까닭마다 한 줄 */
+.brr-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding-left: 18px;
+}
+
+/*
+ * 정책 선언 화면(사용자 12/15): 오른쪽 패널이 없으니 화면 폭을 다 쓰는 격자로 칸을 옆으로 잇고, 묶음 제목(신원 확인, 시험 계정,
+ * 시험 객체 생성, 객체 조회)은 칸 이름보다 눈에 띄게, 자원 종류는 테두리 카드로, 요약은 이름 위 값 아래 칸으로
+ */
+.decl-grp {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--rule);
+}
+/* 섹션 제목 바로 밑 첫 묶음은 섹션 구분 줄과 겹치지 않게 줄 없이 */
+.isec > h2 + .decl-grp {
+  padding-top: 0;
+  border-top: 0;
+}
+.decl-grp h3,
+.isec .decl-grp h3 {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink);
+  letter-spacing: 0;
+}
+.decl-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 14px 20px;
+}
+.decl-wide {
+  grid-column: 1 / -1;
+}
+/* 격자 안 입력은 칸 폭을 다 쓴다(w-sel, w-path, w-url 의 값 길이 상한 대신) */
+.decl-grid .field .inp {
+  width: 100%;
+  max-width: none;
+}
+/* 고르기 + 입력 한 쌍(객체 ID 출처, 조회 ID 위치, 배열 / 원소, 상태 / 정상 값): 한 줄에 반씩 */
+.decl-grid .field .now {
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: 8px;
+}
+.decl-grid .field .now > .inp {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.decl-type {
+  min-width: 0;
+  margin: 4px 0 0;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--rule-2);
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.decl-type-h {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+.decl-type-h > .btn {
+  margin-left: auto;
+}
+/* 값 길이만큼 칸을 잡아 옆으로 잇는다(GET/HEAD/PATCH/POST/PUT 같은 값이 좁은 칸에서 글자 중간에 꺾이지 않게) */
+.decl-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 36px;
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: var(--well);
+  font-size: 13px;
+}
+.decl-facts dt {
+  margin-bottom: 2px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.decl-facts > div {
+  min-width: 96px;
+}
+.decl-facts dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.decl-acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+/* 정책 선언 읽기 화면(사용자 12/15 '가독성'): 대상 고르기와 승인 범위를 한 줄, 저장된 선언은 줄과 표, [수정]은 제목 줄 오른쪽 */
+.decl-target {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+.decl-target > .decl-facts {
+  flex: 1 1 360px;
+}
+.decl-vh {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+}
+.decl-vh > .btn {
+  margin-left: auto;
+}
+.decl-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+.decl-meta > div {
+  display: flex;
+  gap: 6px;
+}
+.decl-meta dd {
+  margin: 0;
+  color: var(--ink-2);
+}
+.decl-rows {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  font-size: 13.5px;
+}
+.decl-rows > div {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 12px;
+  align-items: baseline;
+  padding: 11px 14px;
+}
+.decl-rows > div + div {
+  border-top: 1px solid var(--rule);
+}
+.decl-rows dt {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+.decl-rows dd {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  overflow-wrap: anywhere;
+}
+.decl-arrow {
+  color: var(--ink-3);
+}
+.decl-acct {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-right: 16px;
+}
+.decl-acct small {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.isec .decl-cap {
+  margin-top: 8px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink);
+  letter-spacing: 0;
+}
+.decl-tbl {
+  border-collapse: collapse;
+  width: 100%;
+  min-width: 760px;
+  font-size: 13px;
+}
+.decl-tbl th,
+.decl-tbl td {
+  padding: 10px 12px;
+  border-top: 1px solid var(--rule);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.decl-tbl thead th {
+  border-top: 0;
+  background: var(--well);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+.decl-tbl tbody th {
+  font-weight: 600;
+}
+.decl-tbl td small {
+  display: block;
+  margin-top: 3px;
+  font-size: 11.5px;
+  color: var(--ink-3);
 }

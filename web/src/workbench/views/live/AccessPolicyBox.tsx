@@ -167,7 +167,7 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
           <h3>권한 정책 확인</h3>
           {tag ? <span className={cx(s.tag, v.status === "policy_available" ? s.in : s.ap)}>{tag}</span> : null}
         </div>
-        <dl className={s.kv}>
+        <dl className={s["brr-kv"]}>
           {showObservation ? (
             <div>
               <dt>실제 관찰</dt>
@@ -199,7 +199,7 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
           {ask && o ? (
             <div>
               <dt>확인할 질문</dt>
-              <dd>
+              <dd className={s["brr-ask"]}>
                 <p>{accessPolicyQuestion(kind, o)}</p>
                 <span className={s.acts}>
                   {ACCESS_POLICY_CHOICES[kind].map(([value, label]) => (
@@ -265,7 +265,13 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
           {v.missing.length ? (
             <div>
               <dt>재현 검증 전 남은 것</dt>
-              <dd>{v.missing.map((m) => ACCESS_POLICY_MISSING_TEXT[m]).join(" / ")}</dd>
+              <dd>
+                <ul className={s["brr-list"]}>
+                  {v.missing.map((m) => (
+                    <li key={m}>{ACCESS_POLICY_MISSING_TEXT[m]}</li>
+                  ))}
+                </ul>
+              </dd>
             </div>
           ) : null}
         </dl>

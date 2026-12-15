@@ -17,8 +17,24 @@ it("승인 요청 줄의 메서드 + 경로는 한 줄로 다 보이고, 남는 
   expect(ruleOf(".apq-plan")).toMatch(/flex:\s*1 1 0(?:px|%)?\s*;/);
   for (const sel of [".apq-row > .m", ".apq-row > .tag", ".apq-at"]) expect(ruleOf(sel)).toMatch(/flex:\s*none/);
 });
+it("취약점 상세 AI 분석 문장은 띄어쓰기 없는 긴 값도 칸 안에서 줄을 바꾼다(사용자 12/15 — 오른쪽 패널 밖으로 튀어나옴)", () => {
+  const rule = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, sel]) => sel.trim() === ".isec .ai-sum p");
+  expect(rule?.[2]).toMatch(/overflow-wrap:\s*anywhere/);
+});
+it("범위 확인 묶음 카드는 경로를 다 보인다 — 칸 높이를 묶어 마지막 줄이 반쯤 잘리지 않게(사용자 12/15)", () => {
+  const rule = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, sel]) => sel.trim() === ".pills");
+  expect(rule?.[2]).toBeDefined();
+  expect(rule?.[2]).not.toMatch(/max-height/);
+  expect(rule?.[2]).not.toMatch(/overflow-y:\s*auto/);
+});
 it("전송 통제 흐름 결과 딱지는 같은 폭, 글자 가운데(사용자 12/15 — 보냄과 자동 차단 크기 맞춤)", () => {
-  const rule = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, sel]) => sel.trim() === ".ef-res > .tag");
+  const rule = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, sel]) =>
+    sel.split(",").some((x) => x.trim() === ".ef-res > .tag"),
+  );
+  // 머리 '결과' 글도 같은 폭에 가운데(사용자 12/15 '위치 맞춰')
+  expect(rule?.[1]).toMatch(/\.ef-res-h/);
+  const head = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, sel]) => sel.trim() === ".ef-res-h");
+  expect(head?.[2]).toMatch(/text-align:\s*center/);
   expect(rule?.[2]).toMatch(/width:\s*80px/);
   expect(rule?.[2]).toMatch(/justify-content:\s*center/);
   expect(rule?.[2]).toMatch(/flex:\s*none/);
@@ -163,4 +179,19 @@ it("승인된 대상 줄([승인 철회])은 주소 칸에서 8px 떨어진다 �
   const groupGap = gap(rule(".fgrp.fgrid .fsec-b"));
   expect(groupGap + top(rule(".tgt.tgt-ok"))).toBe(8);
   expect(groupGap + top(rule(".tgt"))).toBe(0);
+});
+
+it("보고서 회차 요약 칸은 있는 칸이 폭을 똑같이 나눠 끝까지 채운다 — 칸 수를 박은 틀이 없다(사용자 12/15 '오른쪽 너무 빔')", () => {
+  const rule = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, s]) => s.trim() === ".rstats")?.[2] ?? "";
+  expect(rule).toMatch(/grid-auto-flow:\s*column/);
+  expect(rule).toMatch(/grid-auto-columns:\s*minmax\(0,\s*1fr\)/);
+  expect(rule).not.toMatch(/grid-template-columns/);
+});
+
+it("보고서 회차 요약 글자는 이름 12.5px, 값 20px, 보조 12px 이상이다(사용자 12/15 '글자가 좀 작은 거 같은데')", () => {
+  const rule = (sel: string) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, s]) => s.trim() === sel)?.[2] ?? "";
+  const size = (body: string) => Number(/(?:^|;)\s*font-size:\s*([\d.]+)px/.exec(body)?.[1] ?? Number.NaN);
+  expect(size(rule(".rstat-k"))).toBeGreaterThanOrEqual(12.5);
+  expect(size(rule(".rstat-v"))).toBeGreaterThanOrEqual(20);
+  expect(size(rule(".rstat-note"))).toBeGreaterThanOrEqual(12);
 });

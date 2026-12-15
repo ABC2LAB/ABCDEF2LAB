@@ -28,6 +28,7 @@ import { selectUrlRun, useUrl, useUrlGates } from "../../live/urlDiagnosis";
 import { URL_ENDED_STATES, urlHost, urlStateText } from "../../live/urlMap";
 import { useUrlRuns } from "../../live/urlRunList";
 import { type Poll, usePoll } from "../../live/usePoll";
+import { vulnLabel } from "../../live/vulnName";
 import { useShell } from "../../shell";
 import { Icon } from "../../ui/icons";
 import { InspHead, InspOpenButton, Isec, PaneToggle, useScrollTopOnChange } from "../../ui/parts";
@@ -562,7 +563,7 @@ export function UrlDashboardSingle({ tabs }: { tabs?: ReactNode }) {
                 <span className={s.fe}>
                   <span className={s.host}>{host}</span>
                   <EntryEp e={e} />
-                  {e.vuln_class ? <span>{e.vuln_class}</span> : null}
+                  {e.vuln_class ? <span title={e.vuln_class}>{vulnLabel(e.vuln_class)}</span> : null}
                 </span>
               </span>
               <span className={s.fs}>
