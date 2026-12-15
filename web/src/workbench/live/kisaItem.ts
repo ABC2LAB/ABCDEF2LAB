@@ -92,10 +92,10 @@ export function kisaItemOf(vulnClass: string | undefined, title?: string): KisaI
   return null;
 }
 
-/** 보고서 유형 줄 글: '크로스사이트 리퀘스트 변조(CF)', 항목이 없으면 null */
+/** 보고서 유형 줄 글: 항목 이름만('크로스사이트 리퀘스트 변조', 코드 괄호는 뺀다 — 사용자 12/16), 항목이 없으면 null */
 export function kisaItemLabel(vulnClass: string | undefined, title?: string): string | null {
   const it = kisaItemOf(vulnClass, title);
-  return it ? `${it.name}(${it.code})` : null;
+  return it ? it.name : null;
 }
 
 /** 시험용: 항목 코드 순서 */
