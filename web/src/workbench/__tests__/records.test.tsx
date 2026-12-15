@@ -34,7 +34,8 @@ import { UrlDashboardLive } from "../views/live/UrlDashboardLive";
 import { recDoneKinds, recRunKind, UrlFinishedLive, UrlRunningLive } from "../views/live/urlRecords";
 
 // 점검 줄은 서버 작업 ID(prep-…)를 이름 칸에 내지 않는다(사용자 12/15). 시험은 줄의 data-url-run-id로 찾는다.
-const runRow = (id: string, scope: ParentNode = document) => scope.querySelector<HTMLElement>(`[data-url-run-id="${id}"]`);
+const runRow = (id: string, scope: ParentNode = document) =>
+  scope.querySelector<HTMLElement>(`[data-url-run-id="${id}"]`);
 const getRunRow = (id: string, scope: ParentNode = document) => {
   const el = runRow(id, scope);
   if (!el) throw new Error(`점검 줄 ${id} 없음`);
@@ -641,9 +642,7 @@ it("이미 열어 둔 점검을 다시 누르면 상태를 다시 읽지 않는�
   selectSaved(completed);
   records(true);
   const epoch = useUrl.getState().selectionEpoch;
-  fireEvent.click(
-    getRunRow("job-1", screen.getByRole("region", { name: "완료된 점검 목록" })),
-  );
+  fireEvent.click(getRunRow("job-1", screen.getByRole("region", { name: "완료된 점검 목록" })));
   expect(useUrl.getState().selectionEpoch).toBe(epoch);
   expect(useUrl.getState().job?.id).toBe(completed.id);
   expect(within(screen.getByRole("complementary", { name: "선택한 점검" })).queryByRole("status")).toBeNull();
