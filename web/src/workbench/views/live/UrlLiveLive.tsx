@@ -80,6 +80,7 @@ import { AssetGraphTab } from "./coverageGraphView";
 import {
   DiagnosticEntryRequests,
   DiagnosticEntrySections,
+  factSentences,
   ModelSentences,
   stepHeading,
   summarySentences,
@@ -1769,7 +1770,8 @@ export function buildPocMarkdown(entries: readonly RemediationEntry[], info: Poc
   if (info.productConfirmationNotice) out.push(`- ${mdInline(info.productConfirmationNotice)}`);
   if (info.crawl) out.push(`- 탐색: 방문 ${info.crawl.visited} / 발견한 API ${info.crawl.found}`);
   out.push("", "**취약점**", "");
-  if (!list.length) out.push("저장된 취약점이 없습니다. 결과가 없다고 안전하다는 뜻은 아닙니다.");
+  // 보고서엔 사실만(사용자 12/15): 덧붙이던 안내 문장은 뺐다
+  if (!list.length) out.push("저장된 취약점이 없습니다.");
   list.forEach((e, i) => {
     const ep = entryEp(e);
     const at = dateTimeOf(e.observed_at);
@@ -1785,13 +1787,15 @@ export function buildPocMarkdown(entries: readonly RemediationEntry[], info: Poc
       at ? `발견 시간 ${at}` : "",
     ].filter(Boolean);
     if (facts.length) out.push(facts.join(" / "), "");
-    // 모델이 끝에 붙인 '정상적인 설명: …' 문장은 뺀다(사용자 12/15 시연 영상)
-    const summary = withoutNormalNote(e.summary ?? "");
+    // 요약은 관찰한 사실 문장만: 정상 동작 설명, 해석, 영향, 추측, 가능성 문장은 뺀다(사용자 12/15)
+    // 빠진 문장이 없으면 원래 글 그대로(줄바꿈, 참조형 Markdown 정의가 깨지지 않게)
+    const whole = withoutNormalNote(e.summary ?? "");
+    const kept = factSentences(e.summary ?? "");
+    const summary = kept.length === summarySentences(whole).length ? whole : kept.join(" ");
     if (summary) out.push(summary, "");
     // 칸 이름은 오른쪽 상세와 같게 '요청 / 응답'(사용자 12/15 시연 영상)
     out.push("**요청 / 응답:**", "");
-    if (e.source_load_failed)
-      out.push("근거 불러오기 실패. 현재 결속을 확인할 수 없어 재현 단계를 제공하지 않습니다.", "");
+    if (e.source_load_failed) out.push("근거 불러오기 실패", "");
     else if (e.steps?.length) {
       for (const st of e.steps) {
         out.push(`- **${mdInline(stepHeading(st))}** — ${mdInline(`${st.method} ${st.path || "비민감 경로 미기록"}`)}`);
@@ -1804,9 +1808,9 @@ export function buildPocMarkdown(entries: readonly RemediationEntry[], info: Poc
       }
       // 실행 관측 잘림 안내 문장은 뺐다(사용자 12/15, 오른쪽 상세와 같게)
       out.push("");
-    } else out.push("구조화된 실제 재현 단계 미확보. 실행하지 않은 절차를 만들지 않습니다.", "");
+    } else out.push("재현 단계 기록 없음", "");
     out.push(e.evidence ? mdFence(prettyEvidence(e.evidence)) : "저장된 증거 본문 없음", "");
-    if (e.truncated) out.push("실제 도구 출력이 잘렸습니다. 완전한 재현 증거가 아닙니다.", "");
+    if (e.truncated) out.push("실제 도구 출력이 잘렸습니다.", "");
   });
   return out.join("\n");
 }

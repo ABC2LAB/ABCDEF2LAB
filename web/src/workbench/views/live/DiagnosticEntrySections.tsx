@@ -245,6 +245,17 @@ const SUMMARY_EXPLAIN =
  * 뺀다(사용자 12/15 시연 영상). 문장 첫머리에서만 보고, 판본 표기(3.11.15)의 점에서는 끊지 않는다 */
 const NORMAL_NOTE =
   /(?<=^|[.。!?]|\n)\s*(?:정상(?:적인)?\s*(?:설명|동작(?:\s*가정)?)\s*[:：]|정상적인 동작|일반적인 )[^\n]*?(?:\.(?=\s|$)|(?=\n)|$)/g;
+/** 추측, 가능성 문장: 보고서엔 관찰한 사실만 둔다(사용자 12/15 '정상 가능성 이런 거 적으면 안 돼') */
+const GUESS_SENTENCE = /가능성|것으로 보|추정|일 수 있|수도 있|우려|의도된 동작/;
+/**
+ * 보고서 요약: 정상 동작 설명 문장을 빼고, AI 분석 패널처럼 해석, 영향 문장부터 뒤를 뺀 뒤(observedSentences), 남은 문장 중
+ * 추측, 가능성 문장도 뺀다. 첫 문장은 늘 둔다(사용자 12/15)
+ */
+export function factSentences(text: string): string[] {
+  return observedSentences(summarySentences(withoutNormalNote(text))).filter(
+    (p, i) => i === 0 || !GUESS_SENTENCE.test(p),
+  );
+}
 /** 요약 글에서 정상 동작 설명 문장만 뺀다(나머지 글과 줄바꿈은 그대로) */
 export const withoutNormalNote = (text: string) => text.replace(NORMAL_NOTE, "").trim();
 
