@@ -17,7 +17,7 @@ import (
 	"github.com/Autumn-27/norma/llm"
 )
 
-// slowFirstCallProbe는 첫 호출을 first만큼 끌다 도구 하나를 부르고(그 뒤 Plan 상한으로 마무리 턴), 마무리 호출은 바로 끝낸다.
+// slowFirstCallProbe는 첫 호출을 first만큼 끌다 도구 하나를 부르고(그 뒤 턴 상한으로 마무리 턴), 마무리 호출은 바로 끝낸다.
 type slowFirstCallProbe struct {
 	mu    sync.Mutex
 	first time.Duration
@@ -64,10 +64,12 @@ func TestE2HTTPPlannerSkipsWrapUpCallThatCannotFinish(t *testing.T) {
 	}
 	defer pool.Close()
 	old := e2HTTPPlannerWrapUpWindow
-	e2HTTPPlannerWrapUpWindow = 1200 * time.Millisecond
+	e2HTTPPlannerWrapUpWindow = 300 * time.Millisecond
 	t.Cleanup(func() { e2HTTPPlannerWrapUpWindow = old })
-	// 라운드는 상한 300ms + 마무리 1200ms = 1.5초에 끊긴다.
-	limits := E2HTTPPlannerLimits{MaxTurns: 4, MaxDuration: 300 * time.Millisecond}
+	// 첫 도구가 끝나면 턴 상한으로 마무리에 들어간다. 모델 응답은 시간 상한 전에 끝내
+	// 진행 중인 스트리밍 도구와 harness 마무리가 경합하는 별도 경로를 밟지 않는다.
+	// 라운드는 상한 4초 + 마무리 300ms = 4.3초에 끊긴다.
+	limits := E2HTTPPlannerLimits{MaxTurns: 1, MaxDuration: 4 * time.Second}
 
 	for _, tc := range []struct {
 		name      string
@@ -75,10 +77,10 @@ func TestE2HTTPPlannerSkipsWrapUpCallThatCannotFinish(t *testing.T) {
 		wantCalls int
 		want      [2]string
 	}{
-		// 첫 호출 1초 뒤 남은 0.5초 < 1초: 마무리 호출을 거른다.
-		{"skip-wrapup", time.Second, 1, [2]string{"timeout", "planner_round_no_time"}},
-		// 첫 호출 0.35초 뒤 남은 1.15초 > 0.35초: 마무리 호출을 보낸다(상한 마무리는 기존처럼 max_turns 아닌 timeout 종료).
-		{"wrapup-fits", 350 * time.Millisecond, 2, [2]string{"timeout", "timeout"}},
+		// 첫 호출 2.5초 뒤 남은 1.8초 < 2.5초: 마무리 호출을 거른다.
+		{"skip-wrapup", 2500 * time.Millisecond, 1, [2]string{"timeout", "planner_round_no_time"}},
+		// 첫 호출 0.35초 뒤 남은 3.95초 > 0.35초: 마무리 호출을 보낸다.
+		{"wrapup-fits", 350 * time.Millisecond, 2, [2]string{"failed", "max_turns"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			task, err := pool.CreateTask("planner round budget", "Observe only approved owned scope.", nil, 0, 0)
