@@ -2494,9 +2494,9 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(md).not.toMatch(/확인하지 못한 점|다른 계정도 같은지/);
     expect(md).not.toMatch(/가능성|것으로 보인다|공격자/);
     expect(md).not.toMatch(/정상적인 설명|모든 클라이언트에게 개방|사전 조건/);
-    // 요청은 요청마다 한 줄: 메서드, 경로, 결과(사용자 12/15 '한 줄로'). 관찰 글과 증거 원문(JSON)은 두지 않는다
-    expect(md).toContain("- GET /users/v1/name1 → 200\n");
-    expect(md).not.toMatch(/관찰:|전송 시도=|```/);
+    // 'PoC 증거' 칸은 증거 원문만(사용자 12/15 '요청 한 줄 빼고 증거만'): 요청 목록, 관찰 글은 두지 않는다
+    expect(md).toContain("**PoC 증거:**\n\n저장된 증거 본문 없음\n");
+    expect(md).not.toMatch(/관찰:|전송 시도=|GET \/users\/v1\/name1|요청 \/ 응답/);
   });
 
   it("에이전트 활동의 작업 번호: 계획 목록에서의 순서(1부터), 목록에 없으면 없음 — 뒤에 계획이 붙어도 앞 번호는 그대로(사용자 12/02)", () => {
@@ -3195,17 +3195,17 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(doc.querySelectorAll("hr")).toHaveLength(1);
     expect(doc).not.toHaveTextContent("정상 대조 줄");
     // 오른쪽 상세와 같은 이름: 거부된 시도도 있으므로 송신·응답을 단정하지 않는다.
-    expect(doc).toHaveTextContent("요청 / 응답:");
+    expect(doc).toHaveTextContent("PoC 증거:");
+    expect(doc).not.toHaveTextContent("요청 / 응답:");
     expect(doc).not.toHaveTextContent(/요청 시도|응답 관찰|실행 관측이 잘렸습니다/);
     expect(doc).not.toHaveTextContent(/PoC \/ 증거|ID candidate-/);
-    // 재현 단계가 없으면 사실만 한 줄(덧붙이던 안내 문장은 뺐다, 사용자 12/15)
-    expect(doc).toHaveTextContent("재현 단계 기록 없음");
-    expect(doc).not.toHaveTextContent(/구조화된 실제 재현 단계 미확보|실행하지 않은 절차/);
-    // 요청마다 한 줄(사용자 12/15): 관찰 글을 못 읽으면 결과는 '결과 모름', 단계 제목, 사전 조건, 증거 원문(코드 상자)은 없다
-    expect(doc).toHaveTextContent("GET /api/orders/2 → 결과 모름");
-    expect(doc).not.toHaveTextContent(/계정 B로 계정 A 주문 조회|사전 조건/);
-    expect(doc.querySelector("pre code")).toBeNull();
-    expect(doc).not.toHaveTextContent("synthetic-poc-token");
+    // 재현 단계 줄은 보고서에 두지 않는다(사용자 12/15 '요청 한 줄 빼고 증거만'), 덧붙이던 안내 문장도 없다
+    expect(doc).not.toHaveTextContent(/재현 단계 기록 없음|구조화된 실제 재현 단계 미확보|실행하지 않은 절차/);
+    // 요청 목록(단계 제목, 사전 조건, 관찰)은 두지 않고 증거 원문만(사용자 12/15 '요청 한 줄 빼고 증거만')
+    expect(doc).not.toHaveTextContent(/계정 B로 계정 A 주문 조회|사전 조건|GET \/api\/orders\/2/);
+    // 증거는 코드 상자. 화면은 가리지 않고(DLP 폐기), 복사는 가린다(#975 이동찬 P2 — 엔티티로 숨긴 값도)
+    expect(doc.querySelector("pre code")).not.toBeNull();
+    expect(doc).toHaveTextContent("synthetic-poc-token");
     fireEvent.click(within(doc).getByRole("button", { name: "복사" }));
     await within(doc).findByText("보고서 글을 복사했습니다.");
     expect(writeText.mock.calls[0][0]).not.toMatch(/synthetic-poc-token|synthetic-poc-entity|&#/);
@@ -3285,7 +3285,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     );
     expect(denied).toContain("요청 경로 GET /api/me");
     expect(denied).not.toContain("취약한 경로");
-    expect(denied).toContain("**요청 / 응답:**");
+    expect(denied).toContain("**PoC 증거:**");
     expect(denied).not.toContain("**실제 요청 / 응답:**");
     const view = render(
       <FindingDetail
@@ -3334,7 +3334,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
       ],
       { targetUrl: "https://target.example/", mode: null, model: null, excluded: null, crawl: null },
     );
-    expect(withStep).toContain("- GET /users/v1/name1 → 결과 모름");
+    expect(withStep).not.toMatch(/요청 1|GET \/users\/v1\/name1/);
     expect(withStep).not.toContain("저장된 실행 관찰");
   });
 
@@ -3460,8 +3460,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     );
     expect(md).not.toContain("---"); // 구분선은 취약점 사이에만
     expect(md).toContain("- 탐색: 방문 3 / 발견한 API 2");
-    // 증거 원문(JSON)은 보고서에 두지 않는다(사용자 12/15 요청 한 줄로) — 취약점 상세 '증거' 칸에 있다
-    expect(md).not.toContain("a ```` b");
+    expect(md).toContain("`````text\na ```` b\n`````");
   });
 
   it("보고서 머리 줄의 모델 사용량은 점검 진행과 같은 입력 / 출력 수, 마우스를 올리면 정확한 값과 최대치", async () => {

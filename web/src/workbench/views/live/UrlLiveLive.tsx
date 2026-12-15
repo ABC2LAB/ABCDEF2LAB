@@ -49,7 +49,6 @@ import {
 } from "../../live/diagnosticCandidates";
 import type { E2RequestRow } from "../../live/e2Requests";
 import { clearFindingPick, pickFinding, usePickedFinding } from "../../live/findingPick";
-import { e2PathKey, RESULT_UNKNOWN, reportPathsOf, resultWord, stepObsOf } from "../../live/findingRequests";
 import {
   approvalCounts,
   clockOf,
@@ -114,7 +113,7 @@ import {
   useUrlHost,
 } from "./urlParts";
 import { VerdictDetailCard } from "./VerdictDetailCard";
-import { crawlPct, PauseButton, readAllE2Requests, useStopConfirm, WorkflowNotice } from "./workflowViews";
+import { crawlPct, PauseButton, useStopConfirm, WorkflowNotice } from "./workflowViews";
 
 /** 보고서 위치의 상위 화면 (작업대 / 끝난 점검 / 주소 / 보고서) */
 const FINISHED = { href: "#finished", label: "점검 완료" };
@@ -1734,6 +1733,13 @@ const SEV_FILTERS: ReadonlyArray<readonly [SevFilter, string]> = [
 /** 목록 줄 안에 넣는 글: 줄바꿈을 띄어쓰기로(목록이 깨지지 않게). 서버 글은 가리지 않는다(DLP 폐기). */
 const mdInline = (v: string) => v.replace(/\s*\n+\s*/g, " ");
 
+/** 코드 상자: 본문 안의 ` 줄보다 긴 울타리로 감싼다(본문이 상자를 닫지 못하게). */
+function mdFence(body: string): string {
+  const longest = Math.max(2, ...[...body.matchAll(/`+/g)].map((m) => m[0].length));
+  const f = "`".repeat(longest + 1);
+  return `${f}text\n${body}\n${f}`;
+}
+
 /** 보고서 탭 문서 머리에 넣는 점검 정보 (서버가 준 값만). */
 export type PocInfo = {
   targetUrl: string | null;
@@ -1744,8 +1750,6 @@ export type PocInfo = {
   crawl: { visited: number; found: number } | null;
   productConfirmed?: number;
   productConfirmationNotice?: string | null;
-  /** 진단 요청 기록(E② 저널)의 정확한 경로(e2PathKey → 경로). 못 읽었으면 없음 — 그때 줄은 증거의 curl 경로나 틀 */
-  exactPaths?: ReadonlyMap<string, string>;
 };
 
 /**
@@ -1795,20 +1799,14 @@ export function buildPocMarkdown(entries: readonly RemediationEntry[], info: Poc
     // Markdown 정의([이름]: 주소)가 문단 글로 읽혀 주소가 보인다
     const summary = factSentences(e.summary ?? "").join("\n\n");
     if (summary) out.push(summary, "");
-    // 칸 이름은 오른쪽 상세와 같게 '요청 / 응답'(사용자 12/15 시연 영상)
-    out.push("**요청 / 응답:**", "");
+    // 'PoC 증거' 칸은 증거 원문(명령과 응답)만 둔다(사용자 12/15 '요청 한 줄 빼고 증거만'): 요청 목록, 단계 제목, 사전 조건,
+    // 관찰 글은 보고서에 두지 않는다 — 요청마다의 결과는 취약점 상세 '증거' 칸과 요청 보기 창에 있다
+    out.push("**PoC 증거:**", "");
     if (e.source_load_failed) out.push("근거 불러오기 실패", "");
-    else if (e.steps?.length) {
-      // 요청마다 한 줄: 메서드, 경로(실제 원문이 있으면 그것), 결과(사용자 12/15 '한 줄로'). 관찰 글, 사전 조건, 증거 원문(JSON)은
-      // 보고서에 두지 않는다 — 같은 근거는 취약점 상세의 '증거' 칸과 요청 보기 창에 그대로 있다
-      // 경로가 일반화 틀이면 저장 증거의 curl 에서 실제 경로를 찾는다(reportPathsOf)
-      const paths = reportPathsOf(e, info.exactPaths);
-      e.steps.forEach((st, k) => {
-        const result = resultWord(stepObsOf(st.observation ?? "")) ?? RESULT_UNKNOWN;
-        out.push(`- ${mdInline(`${st.method} ${paths[k] || "경로 미기록"} → ${result}`)}`);
-      });
-      out.push("");
-    } else out.push("재현 단계 기록 없음", "");
+    else {
+      out.push(e.evidence ? mdFence(prettyEvidence(e.evidence)) : "저장된 증거 본문 없음", "");
+      if (e.truncated) out.push("실제 도구 출력이 잘렸습니다.", "");
+    }
   });
   return out.join("\n");
 }
@@ -1992,17 +1990,6 @@ export function UrlReportLive() {
   // 승인 기록 탭: 끝난 점검의 저장 승인 이력(계약 saved-request-approvals). 기록이 없으면 탭을 두지 않는다
   const savedAp = useSavedApprovals(taskId, visible);
   const [tab, setTab] = useState<RTab>("list");
-  // 보고서 탭 요청 줄의 실제 경로: 진단 요청 기록(E② 저널)에서 정확한 경로가 남은 시도만 모은다(보고서 탭을 열 때 한 번)
-  const e2Log = usePoll((signal) => readAllE2Requests(taskId as string, signal), [taskId], {
-    enabled: visible && !!taskId && tab === "doc",
-  });
-  const exactPaths = useMemo(() => {
-    const m = new Map<string, string>();
-    for (const r of e2Log.data?.rows ?? []) {
-      if (r.path_detail_state === "exact" && r.path) m.set(e2PathKey(r.call_ref, r.attempt_id), r.path);
-    }
-    return m;
-  }, [e2Log.data]);
   // 이행점검 표의 위험도 · 원래 판정은 이 보고서의 취약점에서 잇는다(사용자 11/30)
   const fu = useReportFollowup(
     taskId ?? "",
@@ -2140,7 +2127,6 @@ export function UrlReportLive() {
           crawl: flow ? { visited: flow.counts.visited, found: flow.counts.found } : null,
           productConfirmed,
           productConfirmationNotice,
-          exactPaths,
         }}
       />
     );
