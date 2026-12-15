@@ -663,10 +663,9 @@ describe("TargetAccountsLive (실 API 읽기·쓰기)", () => {
       />,
     );
     const box = within(screen.getByRole("region", { name: "시험 계정" }));
-    const a = within(box.getByRole("group", { name: "계정 A" }));
-    expect(await a.findByText("자격 없음")).toBeInTheDocument();
-    expect(a.queryByText("역할 다시 확인")).toBeNull();
-    expect(within(box.getByRole("group", { name: "계정 B" })).getByText("역할 다시 확인")).toBeInTheDocument();
+    // 목록을 읽은 뒤(자격 있는 B에는 딱지가 붙는다) A를 본다 — 줄 모양(상자 · 새 점검 줄)과 상관없이 같다
+    expect(await within(box.getByRole("group", { name: "계정 B" })).findByText("역할 다시 확인")).toBeInTheDocument();
+    expect(within(box.getByRole("group", { name: "계정 A" })).queryByText("역할 다시 확인")).toBeNull();
   });
 
   // #972 이동찬 P2: 서버 목록은 라벨순이다. 선언이 없으면 A · B 는 등록 순서라, 뒤에 등록한 라벨 앞 계정이 A 를 빼앗지 않는다
