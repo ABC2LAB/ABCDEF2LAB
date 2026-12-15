@@ -2464,7 +2464,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
       capture: { status: "not_captured" as const },
     };
     const summary =
-      "GET /users/v1/_debug 는 모든 계정 비밀번호를 돌려준다. 정상적인 설명: 디버깅용 엔드포인트이지만 현재는 모든 클라이언트에게 개방되어 있다.";
+      "GET /users/v1/_debug 는 모든 계정 비밀번호를 돌려준다. 응답은 200 이다. 남용 가능성이 있다. 개발 용도로 남겨둔 것으로 보인다. 정상적인 설명: 디버깅용 엔드포인트이지만 현재는 모든 클라이언트에게 개방되어 있다. 공격자는 계정을 가로챌 수 있다.";
     const md = buildPocMarkdown([{ ...candidate(1), summary, steps: [step], steps_truncated: true }], {
       targetUrl: "https://target.example/",
       mode: null,
@@ -2477,7 +2477,9 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     // 실행 관측이 잘려도 잘림 안내 문장은 두지 않는다
     expect(md).not.toContain("실행 관측이 잘렸습니다");
     // 모델 요약 끝 '정상적인 설명: …' 문장과 '사전 조건: 미확인: …' 줄은 뺀다(사용자 12/15), 요약 앞 문장은 그대로
-    expect(md).toContain("GET /users/v1/_debug 는 모든 계정 비밀번호를 돌려준다.\n");
+    // 보고서엔 사실만: 추측, 가능성, 공격자 영향 문장도 뺀다(사용자 12/15)
+    expect(md).toContain("GET /users/v1/_debug 는 모든 계정 비밀번호를 돌려준다. 응답은 200 이다.\n");
+    expect(md).not.toMatch(/가능성|것으로 보인다|공격자/);
     expect(md).not.toMatch(/정상적인 설명|모든 클라이언트에게 개방|사전 조건/);
     expect(md).toContain(
       "  - 관찰: 실제 통제 요청 GET /users/v1/name1: 전송 시도=true, HTTP 상태=200, 응답 완료=true, 승인 판단=allowed, 결과=complete.\n",
@@ -3182,7 +3184,9 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(doc).toHaveTextContent("요청 / 응답:");
     expect(doc).not.toHaveTextContent(/요청 시도|응답 관찰|실행 관측이 잘렸습니다/);
     expect(doc).not.toHaveTextContent(/PoC \/ 증거|ID candidate-/);
-    expect(doc).toHaveTextContent("구조화된 실제 재현 단계 미확보");
+    // 재현 단계가 없으면 사실만 한 줄(덧붙이던 안내 문장은 뺐다, 사용자 12/15)
+    expect(doc).toHaveTextContent("재현 단계 기록 없음");
+    expect(doc).not.toHaveTextContent(/구조화된 실제 재현 단계 미확보|실행하지 않은 절차/);
     expect(doc).toHaveTextContent("요청 1 / 계정 B로 계정 A 주문 조회 — GET /api/orders/2");
     expect(doc).toHaveTextContent("사전 조건: 시험 계정 A / B");
     // 요청·응답은 코드 상자. 화면은 가리지 않고(DLP 폐기), 복사는 가린다(#975 이동찬 P2 — 엔티티로 숨긴 값도)
