@@ -352,11 +352,15 @@ it("오른쪽 패널은 고른 묶음의 실제 기록만: 판정 / 사유 / 승
   });
   const tries = within(panel).getByRole("list", { name: "묶음 안 요청" });
   const items = within(tries).getAllByRole("listitem");
-  // 최근 것이 위, 시도 ID 는 앞 12자(마우스 글에 전체와 호출 참조)
-  expect(items.map((li) => li.querySelector("code")?.textContent)).toEqual(["2".repeat(12), "1".repeat(12)]);
+  // 최근 것이 위(잘린 응답이 최근). 호출 · 시도 ID(16진)는 글자로도 마우스 글로도 내지 않는다(사용자 12/15)
+  expect(items).toHaveLength(2);
   expect(items[0]).toHaveTextContent("잘림");
   expect(items[1]).not.toHaveTextContent("잘림");
-  expect(items[0]).toHaveAttribute("title", `호출 call-1, 시도 ${"2".repeat(32)}`);
+  for (const li of items) {
+    expect(li.querySelector("code")).toBeNull();
+    expect(li).not.toHaveAttribute("title");
+    expect(li.textContent).not.toMatch(/[0-9a-f]{10,}|call-/);
+  }
   // 규칙이 비고 승인 기록이 없는 줄은 그 칸을 두지 않는다(지어 넣지 않음)
   fireEvent.click(document.querySelector(`[data-attempt="${"3".repeat(32)}"]`) as HTMLElement);
   expect([...panel.querySelectorAll("dt")].map((dt) => dt.textContent)).toEqual(["판정", "횟수", "응답"]);
@@ -377,7 +381,8 @@ it("요청 기록 목록은 칸 안에서 스크롤하고(.log), 요청 없이 �
   const box = list.querySelector("[data-class]")?.parentElement as HTMLElement;
   expect(box).toHaveClass(s.log);
   const idle = within(box).getByText("요청 없이 끝난 AI 호출 1건").parentElement as HTMLElement;
-  expect(idle).toHaveAttribute("title", "call-2");
+  // 호출 ID는 마우스 글로도 내지 않는다(사용자 12/15)
+  expect(idle).not.toHaveAttribute("title");
   // 시간이 없어 맨 아래
   expect(box.lastElementChild).toBe(idle);
 });

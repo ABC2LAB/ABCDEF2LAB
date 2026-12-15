@@ -100,7 +100,8 @@ function StoredScreenshot({ task, entry, step }: { task: string; entry: string; 
         </button>
       )}
       <figcaption className={s.help}>
-        {step.capture.captured_at} / SHA256 {step.capture.digest}
+        {/* 이미지 digest는 열 때 브라우저가 대조하고 화면에는 내지 않는다(사용자 12/15 '해시 값은 사용자 화면에 보일 필요 없음') */}
+        {step.capture.captured_at}
       </figcaption>
       {message ? <p role="alert">{message}</p> : null}
     </figure>

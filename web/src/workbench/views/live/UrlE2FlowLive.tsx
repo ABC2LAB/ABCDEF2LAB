@@ -273,7 +273,8 @@ export function UrlE2FlowLive() {
                       <GroupRow key={g.key} g={g} on={g === picked} onPick={() => pickRow(g.key)} />
                     ))}
                     {!only && idle.length ? (
-                      <div className={cx(s.lr, s.sys)} title={idle.map((c) => c.call_ref).join(", ")}>
+                      // 호출 ID(call_…16진)는 사람이 읽을 값이 아니라 마우스 글로도 내지 않는다(사용자 12/15)
+                      <div className={cx(s.lr, s.sys)}>
                         <span>—</span>
                         <span>요청 없이 끝난 AI 호출 {idle.length}건</span>
                       </div>
@@ -561,11 +562,11 @@ function GroupDetail({ g }: { g: Group }) {
       </Isec>
       <Isec t={`요청 ${g.n}회`}>
         <ol className={s["ef-tries"]} aria-label="묶음 안 요청">
-          {g.items.map(({ a: t, call }) => (
-            <li key={t.attempt_id} title={`호출 ${call}, 시도 ${t.attempt_id}`}>
+          {g.items.map(({ a: t }) => (
+            // 호출 · 시도 ID(16진)는 화면 · 마우스 글에 내지 않는다(사용자 12/15). 줄은 시각과 잘림만 말한다
+            <li key={t.attempt_id}>
               <span className={s.t}>{clockOf(t.at) || "—"}</span>
               <span className={s["ef-why"]}>{t.response_truncated ? "잘림" : ""}</span>
-              <code>{t.attempt_id.slice(0, 12)}</code>
             </li>
           ))}
         </ol>

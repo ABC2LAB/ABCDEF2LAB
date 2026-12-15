@@ -256,7 +256,8 @@ export function StuckReleaseBox({ onReleased }: { onReleased?: () => void }) {
     <section className={s.isec} aria-label="멈춘 작업 해제">
       <h3>멈춘 작업 해제</h3>
       <p className={s.help}>
-        다른 작업이 새 점검 시작을 막고 있어요 / 작업 {view.jobId} / {stateLabel(view.jobState)}
+        {/* 서버 작업 ID(prep-16진)는 사람이 읽을 값이 아니라 보이지 않는다(사용자 12/15). 막는 작업은 진행 중인 점검 목록에 있다 */}
+        다른 작업이 새 점검 시작을 막고 있어요 / {stateLabel(view.jobState)}
       </p>
       <p className={s.help}>
         마지막 엔진 활동 {timeText(view.lastActivityAt) || "기록 없음"} / 기록 마지막 갱신{" "}
