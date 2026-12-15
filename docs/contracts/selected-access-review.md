@@ -22,7 +22,7 @@
 
 - `diagnostic_candidate_verification_requests.method`에 `e3/v1`을 더한다. 요청 키 멱등, 원본 후보 task·run·evidence digest 결속,
   불변 이력은 기존 표 규칙 그대로다.
-- 받을 수 있는 후보: 최초 회차가 정상 완료(`completed`)한 selected 회차이고 후보 판정이 `selected_verification_required`이며, 객체 수준
+- 받을 수 있는 후보: 최초 회차가 정상 완료(`completed`)했거나 송신 마감까지 확인한 운영자 중지(`cancelled`, 아래 '중지 회차')로 끝난 selected 회차이고 후보 판정이 `selected_verification_required`이며, 객체 수준
   접근통제 후보(`access-policy-confirmation` §2 종류 `object`, `server.AccessReviewCandidate`)인 것. selected 회차가 아니면
   `409 selected_verification_method_required`, 객체 접근통제 후보가 아니면 `409 access_review_not_applicable`, 근거 판본이 다르면
   `409 candidate_evidence_changed`, 같은 후보에 끝나지 않은 요청이 있으면 `409 verification_already_pending`이다. 같은 IDOR 후보의 모델

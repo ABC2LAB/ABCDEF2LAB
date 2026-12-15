@@ -4,6 +4,8 @@
 
 `selected/llm-v1`은 새 일반 HTTP 진단의 종료 기록 버전이다. 최초 진단에서는 비 IDOR 후보를 유형별 규칙으로 확정하거나 부정하지 않는다. 후보와 E②의 비민감 완료 관찰을 저장하고, 각 후보를 `insufficient/selected_verification_required`로 남긴다. 실행이 정상 종료하지 않았거나 관찰 원천이 없으면 각각 `run_not_completed`, `source_unavailable`을 남긴다. 이 상태는 취약점이 없다는 뜻이 아니다.
 
+**중지 회차(2026-12-15).** 운영자 중지(보내기 전 검사가 끊은 회차 포함)로 끝났고 감독자가 송신 마감(drain)과 자원 종료를 확인한 회차(`run.outcome=cancelled`, `phase=closed`, `drain_complete`, 마감 실패 아님)는 정상 완료와 같이 근거 시도를 골라 관찰을 저장하고 후보를 `selected_verification_required`로 남긴다. 종료 기록 `verification.stop_reviewable=true`가 그 표시이고, 이 회차는 재현 검증(`llm/v1` 후보 세션 · `e3/v1` 후속 검토)의 원본 회차가 된다. 실패 · 마감 실패 · 끊긴 실행과 이 표시가 없는 이전 중지 회차는 지금처럼 `409 diagnosis_not_completed`다. 표시가 selected 회차의 마감 확인된 중지가 아닌 기록에 붙으면 손상(503)이다. 중지 회차 보고서는 지금처럼 확정 항목만 싣는다. 재현 검증 이력은 정상 완료 회차처럼 항목에 붙으므로 프로그램(E③)이 확정한 후보는 그 보고서에 들어간다. v2 자동 검증 · 이행점검은 바꾸지 않는다. 중지는 그때까지 보낸 요청만 본 것이라 발견 없음을 뜻하지 않는다.
+
 기존 `passive/v1`, `passive/v2`, `candidate-active/v1` 종료 기록은 과거 판정과 근거를 읽기 위해 유지한다. 새 `selected/llm-v1` 회차에서 `stored/v1`, `active/v1`의 유형별 판정과 고정 두 GET 실행으로 들어갈 수 없다. E③ IDOR 판정은 이 계약의 대상이 아니다.
 
 과거 `passive/v2` 회차에서 새 `active/v1` 실행을 계획할 때도 원본 GET 관찰의 인증 범주가 명시적으로 `none`이고 계정 참조가 비어 있어야 한다. `active/v1`에는 계정 결속·재로그인 단계가 없으므로 인증된 원본, 인증 범주가 `unknown`인 원본, 이 필드가 비어 있는 옛 원본을 익명 후속 GET과 비교하지 않는다. 기존 이력 조회는 계속 허용한다.
