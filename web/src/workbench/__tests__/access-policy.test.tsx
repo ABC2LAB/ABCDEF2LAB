@@ -1,6 +1,6 @@
 import "@testing-library/jest-dom/vitest";
 
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { readFileSync } from "node:fs";
@@ -616,6 +616,42 @@ describe("권한 정책 확인 seam (access-policy-confirmation §6)", () => {
     render(<AccessPolicyBox task="9" entryId="candidate-8" />);
     const second = await screen.findByRole("region", { name: "권한 정책 확인" });
     expect(within(second).queryByText("비교 기준")).toBeNull();
+  });
+
+  // 모델 제안을 기다리는 동안 다시 읽는다. 서버 모델 호출 시한(180초)이 지나도록 기다리고(Codex 리뷰 12/15) 상한에서 멈춘다
+  it("비교 기준: 모델이 찾는 동안 5초마다 다시 읽고, 180초가 지나도 계속 보다가 상한에서 멈춘다", async () => {
+    vi.useFakeTimers();
+    // 5초 간격마다 act 안에서 넘겨야 다시 읽기 · 상태 갱신이 그 사이에 끝난다
+    const advance = async (ms: number) => {
+      for (let left = ms; left >= 0; left -= 1000) {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(Math.min(1000, left));
+        });
+        if (left === 0) break;
+      }
+    };
+    try {
+      const proposing = {
+        ...specNeeded(),
+        review_spec: { ...specNeeded().review_spec, status: "proposing", proposal: null },
+      };
+      api.mockResolvedValue(proposing as never);
+      render(<AccessPolicyBox task="9" entryId="candidate-7" />);
+      await advance(0);
+      expect(screen.getByText("등록한 시험 계정 응답에서 비교 기준을 찾는 중이에요.")).toBeInTheDocument();
+      await advance(185_000);
+      const at185 = api.mock.calls.length;
+      expect(at185).toBeGreaterThanOrEqual(37);
+      await advance(10_000);
+      expect(api.mock.calls.length).toBeGreaterThan(at185);
+      await advance(120_000);
+      const stopped = api.mock.calls.length;
+      expect(stopped).toBeLessThanOrEqual(49);
+      await advance(30_000);
+      expect(api.mock.calls.length).toBe(stopped);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("접근통제 후보가 아니거나 경로가 없는 서버(404)면 상자를 두지 않는다", async () => {

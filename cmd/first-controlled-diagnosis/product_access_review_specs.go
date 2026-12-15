@@ -294,7 +294,22 @@ type effectiveReviewSpec struct {
 	ownerAccount   string
 	proposal       *productAccessReviewSpec
 	answer         *productAccessReviewSpec
+	// identityAnswer·objectAnswer는 이 후보에서 그 칸을 마지막으로 답한 운영자 줄이다(부분 답은 칸마다 따로 남는다).
+	identityAnswer *productAccessReviewSpec
+	objectAnswer   *productAccessReviewSpec
 	used           []productAccessReviewSpec
+}
+
+// unchangedAnswer는 운영자 답이 이 후보에서 그 칸에 이미 답한 값과 같은지다. 부분 답(신원만·객체만)을 칸마다 대조한다. 같은 답을
+// 다시 보내도 새 줄을 남기지 않아야 진술 시각·합성 선언 digest가 바뀌지 않고, 실행 중인 계획이 멈추지 않는다.
+func (e effectiveReviewSpec) unchangedAnswer(p productAccessReviewSpec) bool {
+	if p.Identity == nil && p.Object == nil {
+		return false
+	}
+	if p.Identity != nil && (e.identityAnswer == nil || !sameReviewIdentity(e.identityAnswer.Identity, p.Identity)) {
+		return false
+	}
+	return p.Object == nil || e.objectAnswer != nil && sameReviewObject(e.objectAnswer.Object, p.Object)
 }
 
 // complete는 그 종류의 비교에 필요한 칸이 다 찼는지다.
@@ -342,6 +357,7 @@ func (st *accessReviewSpecState) effective(key reviewSpecKey, kind string) effec
 			reused = e
 		}
 	}
+	out.identityAnswer, out.objectAnswer = identityAnswer, objectAnswer
 	switch {
 	case identityAnswer != nil:
 		out.identity, out.identityOrigin = identityAnswer.Identity, reviewSpecOriginOperator
@@ -388,8 +404,8 @@ func (r *productTargetRegistry) reviewSpecProposed(principal, targetID string, k
 
 var errAccessReviewSpecInvalid = errors.New("invalid_access_review_spec")
 
-// putAccessReviewSpec은 명세 줄 하나를 지금 대상 판에 남긴다. 승인된·만료 전 대상에만 남긴다. 같은 후보의 운영자 답이 지금 답과
-// 같으면 그 줄을 그대로 돌려준다(멱등).
+// putAccessReviewSpec은 명세 줄 하나를 지금 대상 판에 남긴다. 승인된·만료 전 대상에만 남긴다. 같은 후보의 운영자 답이 칸마다
+// 지금 답과 같으면 새 줄 없이 지금 답 줄을 돌려준다(멱등).
 func (r *productTargetRegistry) putAccessReviewSpec(principal, targetID string, p productAccessReviewSpec) (productAccessReviewSpec, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -404,9 +420,8 @@ func (r *productTargetRegistry) putAccessReviewSpec(principal, targetID string, 
 	p.Version, p.ID, p.TargetID, p.TargetRevision, p.StatedAt = accessReviewSpecVersion, "rs-"+productRandom(16), targetID, rec.Target.Revision, now
 	if p.Entry == reviewSpecEntryAnswer {
 		p.StatedBy = principal
-		if cur := r.accessReviewSpecs[targetID].effective(p.key(), p.Kind).answer; cur != nil &&
-			sameReviewIdentity(cur.Identity, p.Identity) && sameReviewObject(cur.Object, p.Object) {
-			return *cur, nil
+		if eff := r.accessReviewSpecs[targetID].effective(p.key(), p.Kind); eff.answer != nil && eff.unchangedAnswer(p) {
+			return *eff.answer, nil
 		}
 	} else {
 		p.StatedBy = reviewSpecDeclaredBy
@@ -548,6 +563,8 @@ const (
 	reviewSpecObjectQuestion   = "이 후보 응답에서 객체 주인을 나타내는 칸과 주인만 봐야 하는 칸, 객체 ID가 들어가는 조회 경로 틀({id})을 알려 주세요."
 	// reviewSpecMaxFieldChoices는 화면에 내는 원본 응답 칸 경로 수 상한이다.
 	reviewSpecMaxFieldChoices = 128
+	// reviewSpecMaxIdentityChoices는 화면에 내는 신원 후보 경로 수 상한이다(웹 파서 상한과 같다).
+	reviewSpecMaxIdentityChoices = 64
 	// reviewSpecChoiceCacheSize는 선택지 메모리 캐시 크기다(끝난 원래 회차 기록이라 바뀌지 않는다, 넘치면 비운다).
 	reviewSpecChoiceCacheSize = 64
 )
@@ -588,27 +605,40 @@ func (b *urlPreparationRuntime) reviewSpecViewFor(job *diagnosisprep.Job, obs *c
 		return view
 	}
 	view.Status = reviewSpecStatusNeedsAnswer
-	ask := func(field, fixed string) {
-		asked := false
+	view.Questions = reviewSpecQuestionsFor(spec, kind)
+	view.Choices = b.reviewSpecChoicesFor(job.ID, obs.attemptRef)
+	return view
+}
+
+// reviewSpecQuestionsFor는 못 정한 칸의 운영자 질문이다. 못 정한 칸마다 질문이 적어도 하나 있어야 하고 전체는 상한 안이다. 뒤 칸
+// 몫을 남겨 두고 모델 질문을 싣고, 그 칸 모델 질문이 없으면 고정 질문을 싣는다(모델이 한 칸에 상한만큼 물었어도 다른 칸 질문이
+// 밀려나지 않게).
+func reviewSpecQuestionsFor(spec effectiveReviewSpec, kind string) []reviewSpecQuestion {
+	type need struct{ field, fixed string }
+	var needs []need
+	if spec.identity == nil {
+		needs = append(needs, need{"identity", reviewSpecIdentityQuestion})
+	}
+	if kind == accessPolicyObject && spec.object == nil {
+		needs = append(needs, need{"object", reviewSpecObjectQuestion})
+	}
+	out := []reviewSpecQuestion{}
+	for i, n := range needs {
+		room := reviewSpecMaxQuestions - len(out) - (len(needs) - i - 1)
+		asked := 0
 		if spec.proposal != nil {
 			for _, q := range spec.proposal.Questions {
-				if q.Field == field && len(view.Questions) < reviewSpecMaxQuestions {
-					view.Questions, asked = append(view.Questions, q), true
+				if q.Field == n.field && asked < room {
+					out = append(out, q)
+					asked++
 				}
 			}
 		}
-		if !asked {
-			view.Questions = append(view.Questions, reviewSpecQuestion{Field: field, Text: fixed})
+		if asked == 0 {
+			out = append(out, reviewSpecQuestion{Field: n.field, Text: n.fixed})
 		}
 	}
-	if spec.identity == nil {
-		ask("identity", reviewSpecIdentityQuestion)
-	}
-	if kind == accessPolicyObject && spec.object == nil {
-		ask("object", reviewSpecObjectQuestion)
-	}
-	view.Choices = b.reviewSpecChoicesFor(job.ID, obs.attemptRef)
-	return view
+	return out
 }
 
 // reviewSpecChoicesFor는 원래 회차 기록에서 선택지를 만든다(끝난 회차라 바뀌지 않아 메모리에 둔다).
@@ -625,7 +655,12 @@ func (b *urlPreparationRuntime) reviewSpecChoicesFor(jobID, attempt string) revi
 		ctx = context.Background()
 	}
 	stored := readReviewStoredRun(ctx, b.config.RunsDir, jobID, attempt)
-	out := reviewSpecChoices{IdentityPaths: stored.identityPaths(), Fields: []string{}}
+	paths := stored.identityPaths()
+	if len(paths) > reviewSpecMaxIdentityChoices {
+		// 응답을 받은 계정 수가 많은 경로부터다(identityPaths 순서). 넘친 경로도 운영자가 직접 적을 수 있다.
+		paths = paths[:reviewSpecMaxIdentityChoices]
+	}
+	out := reviewSpecChoices{IdentityPaths: paths, Fields: []string{}}
 	if stored.original != nil && stored.original.complete {
 		out.Fields = append(out.Fields, reviewJSONFieldPaths(stored.original.root, reviewSpecMaxFieldChoices)...)
 	}

@@ -60,9 +60,10 @@ const SPEC_ORIGIN_TEXT: Record<ReviewSpecOrigin, string> = {
   operator_reused: "이전에 답한 신원 확인을 다시 씀",
 };
 
-// 모델이 찾는 동안 · 찾기 전 다시 읽는 간격과 횟수(선택 직후 서버가 모델에 한 번 묻는다)
+// 모델이 찾는 동안 · 찾기 전 다시 읽는 간격과 횟수(선택 직후 서버가 모델에 한 번 묻는다). 서버 모델 호출 시한(180초,
+// selectedCandidateAnalysisTimeout)보다 길게 본다: 5초 × 48 = 240초
 const SPEC_POLL_MS = 5000;
-const SPEC_POLL_MAX = 24;
+const SPEC_POLL_MAX = 48;
 
 /** 비교 기준 입력 초기값: 지금 칸 → 모델 제안 → 관찰 틀 순서 */
 const EMPTY_SPEC_DRAFT = { identityPath: "", subject: "", template: "", idQuery: "", ownerPath: "", ownerFields: "" };
@@ -116,7 +117,9 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
     ownerPath: "",
     ownerFields: "",
   });
-  const [specPolls, setSpecPolls] = useState(0);
+  // 후보별로 센다(다른 후보로 바뀌면 0부터)
+  const [specPollCount, setSpecPollCount] = useState({ key: "", n: 0 });
+  const specPolls = specPollCount.key === key ? specPollCount.n : 0;
   // biome-ignore lint/correctness/useExhaustiveDependencies: readTry 는 다시 읽기 트리거
   useEffect(() => {
     if (!candidate) return;
@@ -153,11 +156,11 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
   useEffect(() => {
     if (!specWaiting || specPolls >= SPEC_POLL_MAX) return;
     const t = setTimeout(() => {
-      setSpecPolls((n) => n + 1);
+      setSpecPollCount({ key, n: specPolls + 1 });
       setReadTry((n) => n + 1);
     }, SPEC_POLL_MS);
     return () => clearTimeout(t);
-  }, [specWaiting, specPolls]);
+  }, [specWaiting, specPolls, key]);
   if (!candidate || got?.key !== key) return null;
   if (got.failed)
     return (

@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -464,5 +465,79 @@ func TestIssueAccessReviewFreezesSpecDeclaration(t *testing.T) {
 		Ref: productFrozenPolicyRefPrefix + job})
 	if err != nil || accessDeclarationDigest(frozen) != plan.declarationDigest || frozen.Types[0].Type != "candidate_1" {
 		t.Fatalf("동결본: %+v %v", frozen, err)
+	}
+}
+
+// 부분 답 멱등(Codex 리뷰 12/15): 신원 답 I → 객체 답 O → 같은 I 다시 보내기에서 새 줄을 남기지 않아 진술 시각·합성 선언 digest가
+// 그대로다. 실제로 바꾼 답은 새 줄이다.
+func TestReviewSpecPartialAnswerIdempotent(t *testing.T) {
+	r, _, target := accountTestTarget(t, true)
+	defer r.Close()
+	src := accessPolicySource{TaskID: "9", CandidateID: 1, EvidenceDigest: strings.Repeat("d", 64), CallRef: "call-1"}
+	key := reviewSpecKey{revision: target.Revision, taskID: "9", candidateID: 1, evidenceDigest: strings.Repeat("d", 64)}
+	identity := &reviewSpecIdentity{Path: "/read/me", SubjectIDPath: "name"}
+	object := &reviewSpecObject{ReadPathTemplate: "/read/items/{id}", OwnerPath: "owner", OwnerOnlyFields: []string{"secret"}}
+	answer := func(i *reviewSpecIdentity, o *reviewSpecObject) productAccessReviewSpec {
+		t.Helper()
+		got, err := r.putAccessReviewSpec("ARTEX", target.ID, productAccessReviewSpec{Kind: accessPolicyObject, Entry: reviewSpecEntryAnswer,
+			Source: src, Identity: i, Object: o})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	entries := func() int { return len(r.accessReviewSpecs[target.ID].entries) }
+	answer(identity, nil)
+	objectLine := answer(nil, object)
+	before, n := r.reviewSpecFor("ARTEX", target.ID, key, accessPolicyObject), entries()
+	if !before.complete(accessPolicyObject) {
+		t.Fatalf("두 부분 답 뒤 명세: %+v", before)
+	}
+	again := answer(&reviewSpecIdentity{Path: "/read/me", SubjectIDPath: "name"}, nil)
+	sameObject := answer(nil, &reviewSpecObject{ReadPathTemplate: "/read/items/{id}", OwnerPath: "owner", OwnerOnlyFields: []string{"secret"}})
+	both := answer(identity, object)
+	after := r.reviewSpecFor("ARTEX", target.ID, key, accessPolicyObject)
+	if entries() != n || again.ID != objectLine.ID || sameObject.ID != objectLine.ID || both.ID != objectLine.ID || len(after.used) != len(before.used) {
+		t.Fatalf("같은 부분 답이 새 줄을 남김: 줄 %d→%d, %s %s %s", n, entries(), again.ID, sameObject.ID, both.ID)
+	}
+	for i := range after.used {
+		if after.used[i].ID != before.used[i].ID {
+			t.Fatalf("명세가 쓰는 줄이 바뀜: %s → %s", before.used[i].ID, after.used[i].ID)
+		}
+	}
+	answer(&reviewSpecIdentity{Path: "/read/me", SubjectIDPath: "email"}, nil)
+	if entries() != n+1 {
+		t.Fatalf("바꾼 답이 새 줄이 아님: %d", entries())
+	}
+}
+
+// 질문 상한(Codex 리뷰 12/15): 모델이 한 칸에 상한만큼 물어도 다른 못 정한 칸 질문이 밀려나지 않고 전체는 상한 안이다.
+func TestReviewSpecQuestionsCapped(t *testing.T) {
+	q := func(field string, n int) []reviewSpecQuestion {
+		out := make([]reviewSpecQuestion, n)
+		for i := range out {
+			out[i] = reviewSpecQuestion{Field: field, Text: "질문 " + strconv.Itoa(i)}
+		}
+		return out
+	}
+	identity := &reviewSpecIdentity{Path: "/read/me", SubjectIDPath: "name"}
+	for name, tc := range map[string]struct {
+		spec          effectiveReviewSpec
+		kind          string
+		identity, obj int
+	}{
+		"모델이 신원만 셋, 둘 다 못 정함": {spec: effectiveReviewSpec{proposal: &productAccessReviewSpec{Questions: q("identity", 3)}}, kind: accessPolicyObject, identity: 2, obj: 1},
+		"모델 질문 없음":            {spec: effectiveReviewSpec{proposal: &productAccessReviewSpec{}}, kind: accessPolicyObject, identity: 1, obj: 1},
+		"신원 정함, 객체 셋":         {spec: effectiveReviewSpec{identity: identity, proposal: &productAccessReviewSpec{Questions: q("object", 3)}}, kind: accessPolicyObject, obj: 3},
+		"기능 수준은 신원만":          {spec: effectiveReviewSpec{proposal: &productAccessReviewSpec{Questions: q("identity", 3)}}, kind: accessPolicyFunction, identity: 3},
+	} {
+		got := reviewSpecQuestionsFor(tc.spec, tc.kind)
+		counts := map[string]int{}
+		for _, x := range got {
+			counts[x.Field]++
+		}
+		if len(got) > reviewSpecMaxQuestions || counts["identity"] != tc.identity || counts["object"] != tc.obj {
+			t.Errorf("%s: %+v", name, got)
+		}
 	}
 }
