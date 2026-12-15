@@ -11,6 +11,7 @@ import {
   callNamesOf,
   callReadOf,
   findingRequestsOf,
+  knownPrereq,
   markedLines,
   observationText,
   pairCurls,
@@ -273,6 +274,13 @@ it("요청 표(버프슈트처럼, 사용자 12/09): 호출 · 명령의 호스�
   const side = within(dialog).getByRole("complementary", { name: "자세히" });
   expect(side).toHaveTextContent("전송 통제허용결과HTTP 200");
   expect(side).not.toHaveTextContent(/응답 다 받음|시간/);
+});
+
+it("사전 조건: 비었거나 '미확인 …'이면 두지 않고, 그 밖의 글은 그대로 (사용자 12/15)", () => {
+  expect(knownPrereq("미확인: 저장소와 승인된 비민감 근거에서 확인 필요")).toBeNull();
+  expect(knownPrereq("")).toBeNull();
+  expect(knownPrereq(undefined)).toBeNull();
+  expect(knownPrereq("계정 A 로그인")).toBe("계정 A 로그인");
 });
 
 it("관찰 글: 끝의 '이 관찰만으로 …' 맺음 문장만 빼고 나머지는 그대로 (사용자 12/15)", () => {

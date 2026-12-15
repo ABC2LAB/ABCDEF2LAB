@@ -30,6 +30,7 @@ import {
   callReadOf,
   type FindingRequest,
   findingRequestsOf,
+  knownPrereq,
   type MediaClass,
   type MsgLine,
   markedLines,
@@ -58,8 +59,6 @@ const DETAIL_WORKERS = 4;
 const HIT_TOP_GAP = 24;
 /** 캡처를 안 했거나 못 하는 단계는 스크린샷 칸을 두지 않는다(요청마다 같은 안내가 되풀이됐다) */
 const QUIET_CAPTURE: ReadonlySet<ReproductionStep["capture"]["status"]> = new Set(["not_captured", "not_supported"]);
-/** 사전 조건 기본 글('미확인 …')은 되풀이하지 않는다 */
-const UNKNOWN_PREREQ = /^미확인/;
 /** 표에서 줄을 옮기는 키 */
 const LIST_KEYS: Readonly<Record<string, number>> = { ArrowDown: 1, ArrowUp: -1 };
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -648,7 +647,7 @@ function RequestViewer({
   }
   if (!r || !sh) return null;
   const title = stepTitleOf(r.step);
-  const prereq = r.step.prerequisites && !UNKNOWN_PREREQ.test(r.step.prerequisites) ? r.step.prerequisites : null;
+  const prereq = knownPrereq(r.step.prerequisites);
   const resetKey = String(sel);
   let lower: ReactNode;
   if (reqTabs.length)

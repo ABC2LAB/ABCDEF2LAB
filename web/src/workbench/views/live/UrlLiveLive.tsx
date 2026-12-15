@@ -49,7 +49,7 @@ import {
 } from "../../live/diagnosticCandidates";
 import type { E2RequestRow } from "../../live/e2Requests";
 import { clearFindingPick, pickFinding, usePickedFinding } from "../../live/findingPick";
-import { observationText } from "../../live/findingRequests";
+import { knownPrereq, observationText } from "../../live/findingRequests";
 import {
   approvalCounts,
   clockOf,
@@ -83,6 +83,7 @@ import {
   ModelSentences,
   stepHeading,
   summarySentences,
+  withoutNormalNote,
 } from "./DiagnosticEntrySections";
 import { RescanButton } from "./jobSummary";
 import { AccountAuthWarning, LoginMethodMissingWarning } from "./liveAccountWarnings";
@@ -1790,7 +1791,9 @@ export function buildPocMarkdown(entries: readonly RemediationEntry[], info: Poc
       at ? `발견 시간 ${at}` : "",
     ].filter(Boolean);
     if (facts.length) out.push(facts.join(" / "), "");
-    if (e.summary) out.push(e.summary, "");
+    // 모델이 끝에 붙인 '정상적인 설명: …' 문장은 뺀다(사용자 12/15 시연 영상)
+    const summary = withoutNormalNote(e.summary ?? "");
+    if (summary) out.push(summary, "");
     // 칸 이름은 오른쪽 상세와 같게 '요청 / 응답'(사용자 12/15 시연 영상)
     out.push("**요청 / 응답:**", "");
     if (e.source_load_failed)
@@ -1798,7 +1801,9 @@ export function buildPocMarkdown(entries: readonly RemediationEntry[], info: Poc
     else if (e.steps?.length) {
       for (const st of e.steps) {
         out.push(`- **${mdInline(stepHeading(st))}** — ${mdInline(`${st.method} ${st.path || "비민감 경로 미기록"}`)}`);
-        if (st.prerequisites) out.push(`  - 사전 조건: ${mdInline(st.prerequisites)}`);
+        // '사전 조건: 미확인: …'은 요청마다 되풀이만 해 뺀다(사용자 12/15)
+        const prereq = knownPrereq(st.prerequisites);
+        if (prereq) out.push(`  - 사전 조건: ${mdInline(prereq)}`);
         const obs = observationText(st.observation ?? "");
         if (obs) out.push(`  - 관찰: ${mdInline(obs)}`);
         if (st.truncated) out.push("  - 이 단계의 관측이 잘렸습니다.");

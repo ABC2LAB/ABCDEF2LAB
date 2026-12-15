@@ -19,6 +19,7 @@ import {
   pocCopyText,
   stepHeading,
   summarySentences,
+  withoutNormalNote,
 } from "../views/live/DiagnosticEntrySections";
 import s from "../workbench.module.css";
 import { MARKUP_HIDDEN_SECRETS } from "./mask-fixtures";
@@ -374,6 +375,31 @@ it.each([
   ).toBeVisible();
   expect(document.body.textContent).toContain("synthetic-private-token");
   expect(screen.getByText(/실제 도구 출력이 잘렸습니다/)).toBeVisible();
+});
+
+it("요약 끝 정상 동작 설명 문장('정상적인 설명:', '정상 동작 가정:', '정상 동작:')만 뺀다 (사용자 12/15)", () => {
+  expect(
+    withoutNormalNote("A 가 열린다. 정상적인 설명: 디버깅용이지만 현재는 모든 클라이언트에게 개방되어 있다."),
+  ).toBe("A 가 열린다.");
+  expect(withoutNormalNote("B 를 읽었다. 정상 동작 가정: 403 또는 404를 반환해야 함.")).toBe("B 를 읽었다.");
+  expect(withoutNormalNote("C 를 읽었다. 정상 동작: 자기 주문만 조회 가능해야 함.")).toBe("C 를 읽었다.");
+  // 판본 표기의 점에서 끊지 않고, 머리말 없는 '정상 동작'은 그대로
+  expect(withoutNormalNote("D. 정상적인 설명: Python/3.11.15 가 보임. E")).toBe("D. E");
+  expect(withoutNormalNote("정상 동작을 확인했다.")).toBe("정상 동작을 확인했다.");
+});
+
+it("복사 글: '사전 조건: 미확인 …'은 넣지 않는다 (사용자 12/15)", () => {
+  const entry = fixture();
+  const step = entry.steps?.[0];
+  if (!step) throw new Error("fixture step");
+  const text = pocCopyText({
+    ...entry,
+    steps: [{ ...step, prerequisites: "미확인: 저장소와 승인된 비민감 근거에서 확인 필요" }],
+  });
+  expect(text).not.toContain("사전 조건");
+  expect(pocCopyText({ ...entry, steps: [{ ...step, prerequisites: "계정 A 로그인" }] })).toContain(
+    "사전 조건: 계정 A 로그인",
+  );
 });
 
 it("① 칸: 이름은 '요청 / 응답', 실행 관측이 잘려도 잘림 안내 문장은 두지 않는다 (사용자 12/15 시연 영상)", () => {

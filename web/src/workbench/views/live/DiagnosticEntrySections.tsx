@@ -11,7 +11,7 @@ import { entrySeverityLabel } from "@/lib/diagnosis/severity";
 
 import { cx } from "../../lib/cx";
 import { maskForCopy, renderedCopyText } from "../../live/copyMask";
-import { observationText, stepTitleOf } from "../../live/findingRequests";
+import { knownPrereq, observationText, stepTitleOf } from "../../live/findingRequests";
 import { Markdown } from "../../ui/Markdown";
 import { Isec } from "../../ui/parts";
 import s from "../../workbench.module.css";
@@ -135,7 +135,8 @@ export function pocCopyText(entry: RemediationEntry): string {
   else if (entry.steps?.length) {
     for (const st of entry.steps) {
       out.push(stepHeading(st), `${st.method} ${st.path || "비민감 경로 미기록"}`);
-      if (st.prerequisites) out.push(`사전 조건: ${st.prerequisites}`);
+      const prereq = knownPrereq(st.prerequisites);
+      if (prereq) out.push(`사전 조건: ${prereq}`);
       const obs = observationText(st.observation ?? "");
       if (obs) out.push(`관찰: ${obs}`);
       if (st.truncated) out.push("이 단계의 관측이 잘렸습니다.");
@@ -238,6 +239,12 @@ const SUMMARY_PATH =
 // '이 엔드포인트는 …'(용도 추정 · 영향)도 해석이다(사용자 12/10)
 const SUMMARY_EXPLAIN =
   /^(이는 |즉[ ,]|따라서 |결과적으로 |공격자[는가] |이를 통해 공격자|정상적인 |정상 동작|정당한 정상|일반적인 |이 엔드포인트[는은] )/;
+
+/** 모델이 요약 끝에 붙이는 정상 동작 설명 문장('정상적인 설명: …', '정상 동작 가정: …', '정상 동작: …'). 엔진이 후보마다
+ * '그럴듯한 정상 설명'을 쓰게 해(agent/e2_http.go) 붙는다. 보고서 글에서는 뺀다(사용자 12/15 시연 영상) */
+const NORMAL_NOTE = /\s*정상(?:적인)?\s*(?:설명|동작(?:\s*가정)?)\s*[:：][^\n]*?(?:\.(?=\s|$)|(?=\n)|$)/g;
+/** 요약 글에서 정상 동작 설명 문장만 뺀다(나머지 글과 줄바꿈은 그대로) */
+export const withoutNormalNote = (text: string) => text.replace(NORMAL_NOTE, "").trim();
 
 /**
  * AI 분석 패널엔 관찰만 둔다: 둘째 문장부터 보아 해석 · 영향 · 정상 동작 설명으로 여는 첫 문장과 그 뒤를 뺀다(사용자 12/09

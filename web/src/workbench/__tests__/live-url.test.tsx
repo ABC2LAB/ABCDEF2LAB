@@ -2459,12 +2459,14 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
       observed_at: "2026-11-09T12:10:00Z",
       method: "GET",
       path: "/users/v1/name1",
-      prerequisites: "",
+      prerequisites: "미확인: 저장소와 승인된 비민감 근거에서 확인 필요",
       observation: obs,
       truncated: false,
       capture: { status: "not_captured" as const },
     };
-    const md = buildPocMarkdown([{ ...candidate(1), steps: [step], steps_truncated: true }], {
+    const summary =
+      "GET /users/v1/_debug 는 모든 계정 비밀번호를 돌려준다. 정상적인 설명: 디버깅용 엔드포인트이지만 현재는 모든 클라이언트에게 개방되어 있다.";
+    const md = buildPocMarkdown([{ ...candidate(1), summary, steps: [step], steps_truncated: true }], {
       targetUrl: "https://target.example/",
       mode: null,
       model: null,
@@ -2475,6 +2477,9 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(md).not.toContain("이 관찰만으로");
     // 실행 관측이 잘려도 잘림 안내 문장은 두지 않는다
     expect(md).not.toContain("실행 관측이 잘렸습니다");
+    // 모델 요약 끝 '정상적인 설명: …' 문장과 '사전 조건: 미확인: …' 줄은 뺀다(사용자 12/15), 요약 앞 문장은 그대로
+    expect(md).toContain("GET /users/v1/_debug 는 모든 계정 비밀번호를 돌려준다.\n");
+    expect(md).not.toMatch(/정상적인 설명|모든 클라이언트에게 개방|사전 조건/);
     expect(md).toContain(
       "  - 관찰: 실제 통제 요청 GET /users/v1/name1: 전송 시도=true, HTTP 상태=200, 응답 완료=true, 승인 판단=allowed, 결과=complete.\n",
     );
