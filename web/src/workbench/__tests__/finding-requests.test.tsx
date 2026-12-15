@@ -366,16 +366,16 @@ it("응답 칸: 받은 출력에서 그 요청 몫(구분 줄 사이)을 잘라 
     "  ]",
     "}",
   ]);
-  expect(headText(res)).toBe("응답PrettyRaw출력 전체?복사");
+  expect(headText(res)).toBe("응답PrettyRaw전체 출력?복사");
   expect(res).not.toHaveTextContent(/출력에서 자름|헤더 기록 없음/);
   expect(res.querySelector(`.${s.sc}.${s.s2}`)).toHaveTextContent("200");
   expect([...res.querySelectorAll(`.${s["rqv-jk"]}`)].map((x) => x.textContent)).toEqual(['"users"', '"username"']);
   expect(res.querySelector(`.${s["rqv-js"]}`)).toHaveTextContent('"a"');
   tab(res, "Raw");
   expect(textLines(res)).toEqual(['{"users":[{"username":"a"}]}', "HTTP_STATUS:200"]);
-  tab(res, "출력 전체");
-  expect(headText(res)).toBe("응답PrettyRaw출력 전체복사");
-  expect(res).not.toHaveTextContent("호출 1 출력 전체");
+  tab(res, "전체 출력");
+  expect(headText(res)).toBe("응답PrettyRaw전체 출력복사");
+  expect(res).not.toHaveTextContent("호출 1 전체 출력");
   expect(hits(res)).toEqual(['{"users":[{"username":"a"}]}', "HTTP_STATUS:200"]);
 });
 
@@ -410,11 +410,11 @@ it("↓ 로 다음 요청 — 고른 보기(원문 등)는 요청을 옮겨도 �
   expect(textLines(req).slice(-1)).toEqual(['{"book_title":"x","secret":"s"}']);
   // 막은 시도는 대상이 답하지 않아 상태 줄을 지어내지 않는다
   expect(textLines(res)).toEqual(["{", '  "status": "fail"', "}"]);
-  // 잘림 같은 이 요청 몫의 한계는 칸 머리가 아니라 (?) 첫 줄에 — [출력 전체]도 같다
-  expect(headText(res)).toBe("응답PrettyRaw출력 전체?복사");
+  // 잘림 같은 이 요청 몫의 한계는 칸 머리가 아니라 (?) 첫 줄에 — [전체 출력]도 같다
+  expect(headText(res)).toBe("응답PrettyRaw전체 출력?복사");
   expect(tipHead(res, "응답")).toBe("이 응답: 잘림");
-  tab(res, "출력 전체");
-  expect(headText(res)).toBe("응답PrettyRaw출력 전체?복사");
+  tab(res, "전체 출력");
+  expect(headText(res)).toBe("응답PrettyRaw전체 출력?복사");
   expect(tipHead(res, "응답")).toBe("이 응답: 잘림");
   expect(within(dialog).getByRole("complementary", { name: "자세히" })).toHaveTextContent(/전송 통제거부/);
 });
@@ -423,7 +423,7 @@ it("찾기: 칸 글에서 찾은 곳을 표시하고 수를 센다 — Enter 다
   const { dialog, rows } = openViewer();
   const res = pane(dialog, "응답");
   await waitFor(() => expect(textLines(res)[0]).toBe("HTTP 200"));
-  tab(res, "출력 전체");
+  tab(res, "전체 출력");
   const find = within(res).getByRole("searchbox", { name: "응답에서 찾기" });
   fireEvent.change(find, { target: { value: "USERS" } });
   expect(res.querySelectorAll("mark")).toHaveLength(4);
@@ -455,7 +455,7 @@ it("복사는 그 칸 글 전체를 가려서 — 화면은 그대로", async ()
   expect(copy.mock.calls[1]?.[0]).not.toContain("synthetic-cmd-token");
 });
 
-it("응답이 출력에 안 찍힌 요청(변수로 받음) · 명령에서 못 찾은 요청은 [출력 전체] · [명령]만, 까닭을 밝힌다", async () => {
+it("응답이 출력에 안 찍힌 요청(변수로 받음), 명령에서 못 찾은 요청은 [전체 출력], [명령]만, 까닭을 밝힌다", async () => {
   const e = entry();
   const ev = JSON.parse(EVIDENCE) as Record<string, unknown>;
   ev.command = [
@@ -489,7 +489,7 @@ it("응답이 출력에 안 찍힌 요청(변수로 받음) · 명령에서 못 
   fireEvent.click(rows()[1] as HTMLElement);
   expect(textLines(req)).toContain("Authorization: Bearer $TOKEN");
   expect(req.querySelector(`.${s["rqv-var"]}`)).toHaveTextContent("$TOKEN");
-  // curl 이 아닌 도구로 보낸 요청은 다시 그리지 않는다 → 명령 전체에서 그 경로가 나오는 줄 · 출력 전체
+  // curl 이 아닌 도구로 보낸 요청은 다시 그리지 않는다 → 명령 전체에서 그 경로가 나오는 줄, 전체 출력
   fireEvent.click(rows()[2] as HTMLElement);
   expect(within(req).queryByRole("group")).toBeNull();
   expect(headText(req)).toBe("요청?복사");

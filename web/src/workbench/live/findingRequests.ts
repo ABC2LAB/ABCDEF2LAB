@@ -319,7 +319,7 @@ export function pairCurls(
 
 /** 출력에서 자른 요청 하나의 응답 */
 export type ResponseCut = {
-  /** 출력 줄 범위 [start, end) — '출력 전체'에서 칠한다 */
+  /** 출력 줄 범위 [start, end) — '전체 출력' 탭에서 칠한다 */
   start: number;
   end: number;
   /** 그 범위 글 그대로 */

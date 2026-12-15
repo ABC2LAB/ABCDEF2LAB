@@ -320,7 +320,7 @@ const plainLines = (text: string, marks?: readonly boolean[]): ViewLine[] =>
   text.split("\n").map((t, i) => ({ text: t, kind: "plain", hit: marks?.[i] === true }));
 const linesText = (lines: readonly ViewLine[]) => lines.map((l) => l.text).join("\n");
 
-/** 칸 하나(요청, 응답)의 보기 갈래: Pretty / Raw / 실행 명령 또는 출력 전체. Pretty, Raw 는 버프슈트와 같은 이름(전 이름 정리 / 원문, 사용자 12/15) */
+/** 칸 하나(요청, 응답)의 보기 갈래: Pretty / Raw / 실행 명령 또는 전체 출력. Pretty, Raw 는 버프슈트와 같은 이름(전 이름 정리 / 원문, 사용자 12/15) */
 const TAB_PRETTY = "Pretty";
 const TAB_RAW = "Raw";
 const TAB_CMD = "실행 명령";
@@ -607,7 +607,8 @@ function RequestViewer({
         ? "출력에 찍히지 않음(변수 / 파일로 받음)"
         : [note, "이 요청 몫을 찾지 못함"].filter(Boolean).join(" / ");
     }
-    const whole: PaneTab = { key: "out", label: "출력 전체", lines: plainLines(out, marks), json: false, note };
+    // 탭 이름 '출력 전체' → '전체 출력'(사용자 12/15)
+    const whole: PaneTab = { key: "out", label: "전체 출력", lines: plainLines(out, marks), json: false, note };
     if (!cut) return [whole];
     const json = cut.body !== null && prettyOutput(cut.body).json;
     const base = { note: cutNote(cut, call.truncated), tip: RESPONSE_TIP };
