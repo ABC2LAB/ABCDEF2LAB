@@ -264,8 +264,9 @@ it("② AI 분석 · 심각도 근거 문장은 모두 같은 색이다 — 둘�
   for (const [, , body] of rules) expect(body).not.toMatch(/(^|[;\s])color\s*:/);
 });
 
-it("상세 보기 페이지의 요약은 해석까지 보이되 정상 동작 설명 문장은 빼고, 판정 안내 문장과 상세 보고서 칸은 없다(사용자 12/10, 12/15)", () => {
-  const summary = "A 는 B 의 책을 읽었다. 이는 소유자 검사가 없음을 의미한다. 정상적인 설명: 공개 목록일 수 있다.";
+it("상세 보기 페이지의 요약은 해석까지 보이되 정상 동작 설명, 못 본 것 문장은 빼고 문장마다 줄, 판정 안내 문장과 상세 보고서 칸은 없다(사용자 12/10, 12/15)", () => {
+  const summary =
+    "A 는 B 의 책을 읽었다. 이는 소유자 검사가 없음을 의미한다. 관찰되지 않은 점: 다른 경로에서도 같은지. 정상적인 설명: 공개 목록일 수 있다.";
   render(
     <DiagnosticEntrySections
       task="42"
@@ -274,7 +275,14 @@ it("상세 보기 페이지의 요약은 해석까지 보이되 정상 동작 �
       layout="page"
     />,
   );
-  expect(screen.getByText("A 는 B 의 책을 읽었다. 이는 소유자 검사가 없음을 의미한다.")).toBeVisible();
+  // 문장마다 한 줄(사용자 12/15 '. 다음은 줄 바꿈')
+  const sum = screen.getByRole("heading", { level: 3, name: "요약" }).parentElement as HTMLElement;
+  expect([...sum.querySelectorAll("p")].map((p) => p.textContent)).toEqual([
+    "A 는 B 의 책을 읽었다.",
+    "이는 소유자 검사가 없음을 의미한다.",
+  ]);
+  // '관찰되지 않은 점: …' 같은 못 본 것 문장은 뺀다(사용자 12/15 '이 문장 다 없애')
+  expect(screen.queryByText(/관찰되지 않은 점|다른 경로에서도/)).toBeNull();
   expect(screen.queryByText(/정상적인 설명/)).toBeNull();
   expect(screen.queryByText(/취약점 확정이 아닙니다/)).toBeNull();
   expect(screen.queryByRole("button", { name: "AI 분석 설명" })).toBeNull();
@@ -282,6 +290,17 @@ it("상세 보기 페이지의 요약은 해석까지 보이되 정상 동작 �
   expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["요약", "증거"]);
   expect(screen.queryByRole("region", { name: "상세 보고" })).toBeNull();
   expect(screen.queryByText("보고 본문")).toBeNull();
+});
+
+it("오른쪽 패널 AI 분석도 못 본 것 문장('관찰되지 않은 점', '확인하지 못한 점', '미확인 사항')은 뺀다(사용자 12/15)", () => {
+  const summary =
+    "A 는 B 의 책을 읽었다. 관찰되지 않은 점: 위조 토큰 수용 여부. 응답은 200 이다. 확인하지 못한 것: 다른 경로. 미확인 사항: 삭제 여부.";
+  render(<DiagnosticEntrySections task="42" entry={{ ...fixture(), summary }} onReload={vi.fn()} />);
+  const ai = screen.getByRole("heading", { level: 3, name: "② AI 분석" }).parentElement as HTMLElement;
+  expect([...ai.querySelectorAll("p")].map((p) => p.textContent)).toEqual([
+    "A 는 B 의 책을 읽었다.",
+    "응답은 200 이다.",
+  ]);
 });
 
 it("상세 보고는 Markdown 으로 그리되 원문 HTML · 링크 이동 · 이미지 불러오기는 하지 않고, 화면은 그대로 · 복사만 가린다", async () => {

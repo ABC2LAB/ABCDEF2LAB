@@ -85,7 +85,6 @@ import {
   ModelSentences,
   stepHeading,
   summarySentences,
-  withoutNormalNote,
 } from "./DiagnosticEntrySections";
 import { RescanButton } from "./jobSummary";
 import { AccountAuthWarning, LoginMethodMissingWarning } from "./liveAccountWarnings";
@@ -1791,11 +1790,10 @@ export function buildPocMarkdown(entries: readonly RemediationEntry[], info: Poc
       at ? `발견 시간 ${at}` : "",
     ].filter(Boolean);
     if (facts.length) out.push(facts.join(" / "), "");
-    // 요약은 관찰한 사실 문장만: 정상 동작 설명, 해석, 영향, 추측, 가능성 문장은 뺀다(사용자 12/15)
-    // 빠진 문장이 없으면 원래 글 그대로(줄바꿈, 참조형 Markdown 정의가 깨지지 않게)
-    const whole = withoutNormalNote(e.summary ?? "");
-    const kept = factSentences(e.summary ?? "");
-    const summary = kept.length === summarySentences(whole).length ? whole : kept.join(" ");
+    // 요약은 관찰한 사실 문장만: 정상 동작 설명, 못 본 것, 해석, 영향, 추측, 가능성 문장은 뺀다(사용자 12/15)
+    // 문장마다 줄을 바꾼다(사용자 12/15 '. 다음은 줄 바꿈'). 문장마다 따로 문단으로 둔다 — 한 문단 안 줄바꿈이면 참조형
+    // Markdown 정의([이름]: 주소)가 문단 글로 읽혀 주소가 보인다
+    const summary = factSentences(e.summary ?? "").join("\n\n");
     if (summary) out.push(summary, "");
     // 칸 이름은 오른쪽 상세와 같게 '요청 / 응답'(사용자 12/15 시연 영상)
     out.push("**요청 / 응답:**", "");
