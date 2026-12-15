@@ -29,6 +29,13 @@ func wordText(value string) string {
 	return out.String()
 }
 func (w *diagnosticWord) paragraph(style, text string) {
+	w.write(style, NoMiddleDot(text))
+}
+
+// rawParagraph는 실제 관찰 증거 원문처럼 글자를 바꾸면 안 되는 단락이다(가운뎃점도 그대로, nodot.go).
+func (w *diagnosticWord) rawParagraph(style, text string) { w.write(style, text) }
+
+func (w *diagnosticWord) write(style, text string) {
 	if !utf8.ValidString(text) {
 		w.err = ErrExportBlocked
 		return
@@ -357,7 +364,7 @@ func DiagnosticDOCX(input DiagnosticReport) ([]byte, error) {
 			}
 		}
 		w.paragraph("Heading3", "저장된 실제 증거")
-		w.paragraph("Code", e.Evidence)
+		w.rawParagraph("Code", e.Evidence)
 		w.paragraph("Heading2", "③ 보안 조치")
 		w.paragraph("Normal", e.Remediation)
 		if b := e.RemediationBundle; b != nil {

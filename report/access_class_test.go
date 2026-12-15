@@ -83,14 +83,14 @@ func TestAccessReviewProjectedOnceAndRendered(t *testing.T) {
 	}
 	word := string(readWord(t, doc)["word/document.xml"])
 	for _, text := range want {
-		if !strings.Contains(string(html), text) {
+		if !strings.Contains(string(html), NoMiddleDot(text)) {
 			t.Errorf("HTML에 %q 없음", text)
 		}
-		if !strings.Contains(word, text) && text != "의심(재현 검증 전)" {
+		if !strings.Contains(word, NoMiddleDot(text)) && text != "의심(재현 검증 전)" {
 			t.Errorf("DOCX에 %q 없음", text)
 		}
 	}
-	if !strings.Contains(string(html), "후보 1건 · 프로그램 확정 1건") || !strings.Contains(string(html), "후보 2건 · 프로그램 확정 0건") {
+	if !strings.Contains(string(html), NoMiddleDot("후보 1건 · 프로그램 확정 1건")) || !strings.Contains(string(html), NoMiddleDot("후보 2건 · 프로그램 확정 0건")) {
 		t.Error("HTML 분류 집계 줄이 다름")
 	}
 }
@@ -117,7 +117,7 @@ func TestAccessReviewNegativeRemainsOneCandidate(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, output := range []string{string(html), string(readWord(t, doc)["word/document.xml"])} {
-		if !strings.Contains(output, "정책상 허용 · 프로그램(E③)") || !strings.Contains(output, "최초 자동 검증") {
+		if !strings.Contains(output, NoMiddleDot("정책상 허용 · 프로그램(E③)")) || !strings.Contains(output, "최초 자동 검증") {
 			t.Fatal("현재·최초 판정 문구 누락")
 		}
 	}
@@ -256,10 +256,10 @@ func TestAccessReviewAttemptsRendered(t *testing.T) {
 		"이전 재현 검증 판정",
 		"확정 · 프로그램(E③) · 프로그램 확정 단계가 정책상 허용되지 않은 계정의 실제 접근을 확인함 (e3_confirmed) · 요청 2026-12-02 02:00:00 UTC · 후속 작업 #41 — 이후 재현 검증으로 현재 집계에서 제외",
 	} {
-		if !strings.Contains(string(html), text) {
+		if !strings.Contains(string(html), NoMiddleDot(text)) {
 			t.Errorf("HTML에 %q 없음", text)
 		}
-		if !strings.Contains(word, text) {
+		if !strings.Contains(word, NoMiddleDot(text)) {
 			t.Errorf("DOCX에 %q 없음", text)
 		}
 	}
@@ -285,7 +285,7 @@ func TestAccessReviewRecheckFailureKeepsVerdict(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := "끝났지만 대상을 다시 보지 못함 · " + text + " (" + reason + ") · 요청 2026-12-02 04:00:00 UTC · 후속 작업 #46 — 비교 조회까지 관찰한 결과가 아니라 현재 판정을 바꾸지 않음"
-		if !strings.Contains(string(html), want) {
+		if !strings.Contains(string(html), NoMiddleDot(want)) {
 			t.Errorf("%s: HTML에 %q 없음", reason, want)
 		}
 		// 결정 시도로 이전 칸에 오면 받지 않는다.
@@ -373,7 +373,7 @@ func TestAccessReviewRolesSwappedDirection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(html), "원본 관찰 방향 · 소유 계정 tester-b · 교차 계정 tester-a"+tail) ||
+	if !strings.Contains(string(html), NoMiddleDot("원본 관찰 방향 · 소유 계정 tester-b · 교차 계정 tester-a"+tail)) ||
 		strings.Contains(string(html), "원본 요청 URL 값의 주인") {
 		t.Error("보고서가 바꾼 방향을 그리지 않음")
 	}

@@ -184,7 +184,7 @@ func TestSelectedAccessReviewRequestAndEventsPostgres(t *testing.T) {
 				continue
 			}
 			for _, text := range want {
-				if !strings.Contains(response.Body.String(), text) {
+				if !strings.Contains(response.Body.String(), report.NoMiddleDot(text)) {
 					t.Fatalf("%s: report lacks %q", stage, text)
 				}
 			}

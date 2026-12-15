@@ -138,10 +138,10 @@ func TestAccessClassShownTable(t *testing.T) {
 			}
 			word := string(readWord(t, doc)["word/document.xml"])
 			for name, got := range map[string]string{"HTML": string(html), "DOCX": word} {
-				if !strings.Contains(got, c.Text) {
+				if !strings.Contains(got, NoMiddleDot(c.Text)) {
 					t.Errorf("%s에 %q 없음", name, c.Text)
 				}
-				if anonymous && strings.Contains(got, "BOLA(객체 수준 권한 위반) · 세부 IDOR(직접 객체 참조) — 재현 검증이") {
+				if anonymous && strings.Contains(got, NoMiddleDot("BOLA(객체 수준 권한 위반) · 세부 IDOR(직접 객체 참조) — 재현 검증이")) {
 					t.Errorf("%s가 인증 없이 열림 확정을 BOLA 딱지로 보임", name)
 				}
 				// 비교 방향 줄: 인증 없이 열림은 그리지 않고(#1218 재상님 확정), BOLA 결속(방향 기록 있음)은 그대로 그린다.

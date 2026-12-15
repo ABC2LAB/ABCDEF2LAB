@@ -145,11 +145,11 @@ func TestAccessReviewCancelPostgres(t *testing.T) {
 		if suffix == "&audience=internal" {
 			body := response.Body.String()
 			for _, want := range []string{"취약 의심 · 미재현(운영자가 재현 검증을 취소함)", "운영자가 재현 검증을 취소함", "새 재현 요청 없음"} {
-				if !strings.Contains(body, want) {
+				if !strings.Contains(body, report.NoMiddleDot(want)) {
 					t.Fatalf("report missing %q", want)
 				}
 			}
-			if strings.Contains(body, "확정 · 프로그램(E③)") {
+			if strings.Contains(body, report.NoMiddleDot("확정 · 프로그램(E③)")) {
 				t.Fatal("cancelled review reported as a program verdict")
 			}
 		}
