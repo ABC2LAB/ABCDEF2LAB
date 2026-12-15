@@ -1051,12 +1051,12 @@ WHERE exploration_id=$1 AND kind='intent' AND state='open'`, s.expID).Scan(&n)
 	return n, err
 }
 
-// CountRunningIntents는 이 탐색에서 Worker가 잡아 실행 중인 의도 수다. 진단 Planner가 남은 Worker 자리를 셀 때 쓴다.
-func (s *ExplorationStore) CountRunningIntents() (int, error) {
-	var n int
-	err := s.db.QueryRow(`SELECT COUNT(*) FROM exploration_nodes
-WHERE exploration_id=$1 AND kind='intent' AND state='running'`, s.expID).Scan(&n)
-	return n, err
+// CountOpenAndRunningIntents는 열린 의도 수와 실행 중 의도 수를 한 문장(한 시점)으로 센다. 진단 Planner가 쉬는 Worker가
+// 가져가고 남는 대기 의도를 셀 때 쓴다: 두 번 나눠 세면 그 사이 Worker가 의도를 잡아 같은 의도를 열림·실행 중 양쪽에 셀 수 있다.
+func (s *ExplorationStore) CountOpenAndRunningIntents() (open, running int, err error) {
+	err = s.db.QueryRow(`SELECT COUNT(*) FILTER (WHERE state='open'), COUNT(*) FILTER (WHERE state='running')
+FROM exploration_nodes WHERE exploration_id=$1 AND kind='intent'`, s.expID).Scan(&open, &running)
+	return open, running, err
 }
 
 // GetNode returns one node of this exploration by id (nil, nil if not found).

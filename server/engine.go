@@ -945,6 +945,7 @@ func (e *Engine) Run(ctx context.Context, t *Task) {
 		return
 	}
 	rt := e.registerTaskRoutines(ctx, t.ID, 1+workers)
+	t.workerSlots.Store(int32(workers))
 	e.deleteMu.RUnlock()
 	e.touch(t.ID)
 	runTaskRoutine(rt, func(loopCtx context.Context) { e.plannerLoop(loopCtx, t) })
@@ -1610,6 +1611,15 @@ func (e *Engine) runDetachedIntent(ctx context.Context, t *Task, intentID int64,
 	if node == nil || node.Kind != db.KindIntent {
 		return fmt.Errorf("intent not found")
 	}
+	// 라운드 미루기가 풀 밖 실행을 풀 Worker 자리로 세지 않게, running으로 바꾸기 전에 세고 실행이 끝난 뒤 뺀다
+	// (planner_round_defer.go). 세는 동안 DB보다 크게 잡혀 미루기 쪽이 아니라 바로 계획하는 쪽으로 틀린다.
+	t.detachedRuns.Add(1)
+	detached := true
+	defer func() {
+		if detached {
+			t.detachedRuns.Add(-1)
+		}
+	}()
 	changed, err := t.Store.CompareAndSetIntentState(intentID, "paused", "running")
 	if err != nil {
 		return err
@@ -1626,9 +1636,11 @@ func (e *Engine) runDetachedIntent(ctx context.Context, t *Task, intentID int64,
 	// reference snapshot into the intent transcript as the LLM input.
 	uid := intentID
 	e.emitActivity(t, db.Activity{NodeID: &uid, Worker: "user", Kind: "user", Summary: message, Detail: message})
-	release = false // ownership of the admission passes to the goroutine
+	release = false  // ownership of the admission passes to the goroutine
+	detached = false // 풀 밖 실행 수도 goroutine이 실행을 마친 뒤 뺀다
 	go func() {
 		defer func() {
+			t.detachedRuns.Add(-1)
 			e.decInflight(t.ID)
 			e.maybeParkControlledTask(t)
 		}()

@@ -81,6 +81,11 @@ type Task struct {
 	// a burst into one round, so several may pile up before drainTriggers() clears them.
 	trigMu          sync.Mutex
 	pendingTriggers []agent.TriggerEvent
+	// 진단 Planner 라운드 미루기(planner_round_defer.go)가 쓰는 Worker 자리 수. workerSlots는 Engine.Run이 이 작업에 띄운
+	// Worker 루프 수다(설정은 뒤에 시작하는 작업부터 바뀐다). detachedRuns는 사람 메시지로 풀 밖에서 도는 의도 수로, DB의
+	// 실행 중 의도 수에서 빼 풀 자리만 센다.
+	workerSlots  atomic.Int32
+	detachedRuns atomic.Int32
 }
 
 // taskLifecycleState is an internally consistent view of the mutable task

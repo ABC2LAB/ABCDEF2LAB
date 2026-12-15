@@ -41,30 +41,33 @@ func (t *Task) onlyDeferrableTriggers() bool {
 	return true
 }
 
-// spareOpenIntents는 쉬는 Worker가 하나씩 가져간 뒤에도 남는 열린 의도 수다. Worker가 방금 끝난 의도 다음 것을 잡기
-// 전후 어느 때 세어도 같은 값이 나오게 실행 중 의도 수로 쉬는 Worker 수를 센다.
+// spareOpenIntents는 쉬는 Worker가 하나씩 가져간 뒤에도 남는 열린 의도 수다. 쉬는 Worker 수는 실행 중 의도 수로 센다:
+// Worker가 방금 끝난 의도 다음 것을 잡기 전과 뒤에 같은 값이 나온다(잡으면 열림 -1, 실행 중 +1).
 func spareOpenIntents(open, running, workers int) int {
-	idle := max(workers-running, 0)
+	idle := max(workers-max(running, 0), 0)
 	return open - idle
 }
 
-// deferPlannerRound는 이번 깨움의 라운드를 미룰지 정한다. 진단 회차(E2 HTTP)의 의도 끝 깨움(edge)만 본다. 의도 수를 읽지
-// 못하면 미루지 않는다(계획을 거르는 쪽보다 원래대로 계획하는 쪽이 안전하다).
+// deferPlannerRound는 이번 깨움의 라운드를 미룰지 정한다. 진단 회차(E2 HTTP)의 의도 끝 깨움(edge)만 본다. 이 작업의 Worker
+// 루프 수나 의도 수를 모르면 미루지 않는다(계획을 거르는 쪽보다 원래대로 계획하는 쪽이 안전하다).
 func (e *Engine) deferPlannerRound(t *Task, src string) bool {
 	if e.e2HTTP == nil || src != "edge" || !t.onlyDeferrableTriggers() {
 		return false
 	}
-	open, err := t.Store.CountOpenIntents()
-	if err != nil {
-		log.Printf("[planner] task %s 열린 의도 수를 읽지 못해 라운드를 미루지 않음: %v", t.ID, err)
+	// 설정이 아니라 이 작업에 실제로 띄운 Worker 루프 수다(설정 변경은 뒤에 시작하는 작업부터).
+	slots := int(t.workerSlots.Load())
+	if slots <= 0 {
 		return false
 	}
-	running, err := t.Store.CountRunningIntents()
+	open, running, err := t.Store.CountOpenAndRunningIntents()
 	if err != nil {
-		log.Printf("[planner] task %s 실행 중 의도 수를 읽지 못해 라운드를 미루지 않음: %v", t.ID, err)
+		log.Printf("[planner] task %s 의도 수를 읽지 못해 라운드를 미루지 않음: %v", t.ID, err)
 		return false
 	}
-	spare := spareOpenIntents(open, running, e.m.Workers())
+	// 풀 밖(사람 메시지) 실행은 풀 자리가 아니다. DB를 센 뒤에 읽는다: 그 사이 끝난 풀 밖 실행은 자기 끝남 깨움(NotifyDone)이
+	// 남아 다음 깨움에서 다시 본다.
+	pool := running - int(t.detachedRuns.Load())
+	spare := spareOpenIntents(open, pool, slots)
 	if spare < 1 {
 		return false
 	}
