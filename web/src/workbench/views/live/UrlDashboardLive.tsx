@@ -9,7 +9,7 @@
 
 import { type ReactNode, useEffect, useState } from "react";
 
-import { endedURLRun, type URLRunSummary } from "@/lib/diagnosis/diagnosis-runs";
+import { endedURLRun, runDisplayName, type URLRunSummary } from "@/lib/diagnosis/diagnosis-runs";
 import { diagnosticOutcome } from "@/lib/diagnosis/diagnostic-results";
 import { type E2Counts, type E2Flow, getE2Flow } from "@/lib/diagnosis/e2flow";
 import type { RemediationEntry } from "@/lib/diagnosis/remediation";
@@ -392,7 +392,7 @@ function RunOption({ row, owner }: { row: URLRunSummary; owner: string | null })
   return (
     <option value={row.id}>
       {[
-        `${row.task_id ? `${row.task_id}. ` : ""}${info ? info.host : row.display_name?.trim() || row.id}`,
+        `${row.task_id ? `${row.task_id}. ` : ""}${info ? info.host : runDisplayName(row)}`,
         urlStateText(row.state),
         when ? dateTimeOf(when).slice(5, 16).replace("-", "/") : null,
       ]

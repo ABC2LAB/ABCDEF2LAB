@@ -581,12 +581,14 @@ describe("서버 목록에서 새 세션으로 기존 Job 다시 연결", () => 
     expect(posts()).toEqual([]);
   });
 
-  it("이름 없는 회차의 Job ID는 행에 한 번만 표시한다", async () => {
+  it("이름 없는 회차는 Job ID 대신 '이름 없는 점검'으로 보인다(사용자 12/15)", async () => {
     route = (url) =>
       url.pathname.endsWith("/runs") ? json(page([{ ...toRow(a), display_name: undefined }])) : undefined;
     render(<Harness />);
-    const row = await screen.findByRole("button", { name: new RegExp(a.id) });
-    expect(within(row).getAllByText(a.id)).toHaveLength(1);
+    const row = await screen.findByRole("button", { name: /이름 없는 점검/ });
+    expect(row).toHaveAttribute("data-url-run-id", a.id);
+    expect(within(row).getAllByText("이름 없는 점검")).toHaveLength(1);
+    expect(row).not.toHaveTextContent(a.id);
     expect(posts()).toEqual([]);
   });
 
@@ -598,7 +600,9 @@ describe("서버 목록에서 새 세션으로 기존 Job 다시 연결", () => 
     route = (url) => (url.pathname.endsWith("/runs") ? json(page(rows)) : undefined);
     render(<Harness initial="running" />);
     expect(await screen.findByRole("button", { name: /상태 확인 필요 \/ 결과 불명/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /job-0/ })).toBeInTheDocument();
+    // 이름 없는 점검은 서버 작업 ID 대신 '이름 없는 점검'으로 보인다(사용자 12/15)
+    expect(document.querySelector('[data-url-run-id="job-0"]')).toHaveTextContent("이름 없는 점검");
+    expect(document.querySelector('[data-url-run-id="job-0"]')).not.toHaveTextContent("job-0");
     fireEvent.click(screen.getByRole("button", { name: "테스트 이동 finished" }));
     expect(document.querySelectorAll("[data-url-run-id]")).toHaveLength(0);
   });

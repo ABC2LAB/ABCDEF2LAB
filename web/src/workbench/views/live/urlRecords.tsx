@@ -10,7 +10,7 @@
 
 import { type ReactNode, useState } from "react";
 
-import { activeURLRun, endedURLRun, type URLRunSummary } from "@/lib/diagnosis/diagnosis-runs";
+import { activeURLRun, endedURLRun, runDisplayName, type URLRunSummary } from "@/lib/diagnosis/diagnosis-runs";
 
 import { cx } from "../../lib/cx";
 import { fetchRemediation } from "../../live/api";
@@ -181,7 +181,7 @@ function RecordList({ finished }: { finished: boolean }) {
         onApprovals={() => goTo("dashboard")}
       />
     );
-  else if (picking) detail = <PickLoading title={title} name={picking.display_name?.trim() || picking.id} />;
+  else if (picking) detail = <PickLoading title={title} name={runDisplayName(picking)} />;
 
   let emptyText = finished ? "이 상태의 완료된 점검이 없습니다." : "이 상태의 점검이 없습니다.";
   if (showHidden) emptyText = "삭제한 점검이 없습니다.";

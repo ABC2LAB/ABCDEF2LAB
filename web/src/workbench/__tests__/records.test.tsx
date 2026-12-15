@@ -33,6 +33,13 @@ import { RunRow } from "../views/live/runRows";
 import { UrlDashboardLive } from "../views/live/UrlDashboardLive";
 import { recDoneKinds, recRunKind, UrlFinishedLive, UrlRunningLive } from "../views/live/urlRecords";
 
+// 점검 줄은 서버 작업 ID(prep-…)를 이름 칸에 내지 않는다(사용자 12/15). 시험은 줄의 data-url-run-id로 찾는다.
+const runRow = (id: string, scope: ParentNode = document) => scope.querySelector<HTMLElement>(`[data-url-run-id="${id}"]`);
+const getRunRow = (id: string, scope: ParentNode = document) => {
+  const el = runRow(id, scope);
+  if (!el) throw new Error(`점검 줄 ${id} 없음`);
+  return el;
+};
 const noop = () => undefined;
 const shell = (route: View, over: Partial<Shell> = {}): Shell => ({
   route,
@@ -176,7 +183,7 @@ it.each(["completed", "cancelled", "failed"] as const)("끝난(%s) 점검은 승
       <RunRow row={row} />
     </ShellContext.Provider>,
   );
-  const item = screen.getByRole("button", { name: /job-1/ });
+  const item = getRunRow("job-1");
   expect(item).toHaveTextContent(urlStateText(state));
   // 점검 완료 딱지는 초록(ok), 중지 · 실패는 회색
   const pill = within(item).getByText(urlStateText(state));
@@ -198,7 +205,7 @@ it.each([
       <RunRow row={row} />
     </ShellContext.Provider>,
   );
-  const item = screen.getByRole("button", { name: /job-1/ });
+  const item = getRunRow("job-1");
   const pill = within(item).getByText(`${urlStateText(state)} / ${label}`);
   expect(pill.className).toMatch(/wait/);
   expect(pill.className).not.toMatch(/\bok\b|_ok_/);
@@ -244,7 +251,7 @@ it.each([
       <RunRow row={row} />
     </ShellContext.Provider>,
   );
-  const item = screen.getByRole("button", { name: /job-1/ });
+  const item = getRunRow("job-1");
   expect(item).toHaveTextContent(pill);
   expect(item).toHaveTextContent(detail);
   expect(item).toHaveTextContent("확인 필요");
@@ -263,7 +270,7 @@ describe("서버 보존 목록의 상태 필터와 선택한 보고서", () => {
     expect(chip(region, "엔진 실행")).toHaveTextContent("1");
     fireEvent.click(chip(region, "상태 확인 필요"));
     expect(region.querySelectorAll("[data-url-run-id]")).toHaveLength(1);
-    expect(within(region).getByRole("button", { name: /job-3/ })).toHaveTextContent("결과 불명");
+    expect(getRunRow("job-3", region)).toHaveTextContent("결과 불명");
     expect(region).not.toHaveTextContent("목록의 승인 표시는 실행 허가를 대신하지 않습니다.");
     expect(region).not.toHaveTextContent(/target\.example|%|취약점 없음/);
     expect(api.fetchRemediation).not.toHaveBeenCalled();
@@ -275,7 +282,7 @@ describe("서버 보존 목록의 상태 필터와 선택한 보고서", () => {
   ] as const)("%s도 서버 목록에 남고 보고서를 자동 판정하지 않는다", (state) => {
     savedRows([{ ...completed, state }]);
     records(true);
-    expect(screen.getByRole("button", { name: /job-1/ })).toBeInTheDocument();
+    expect(getRunRow("job-1")).toBeInTheDocument();
     expect(api.fetchRemediation).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: /^발견 없음/ })).toBeNull();
   });
@@ -286,7 +293,7 @@ describe("서버 보존 목록의 상태 필터와 선택한 보고서", () => {
     await waitFor(() => expect(api.fetchRemediation).toHaveBeenCalledWith("42"));
     const detail = screen.getByRole("complementary", { name: "선택한 점검" });
     await waitFor(() => expect(detail).toHaveTextContent("검토 필요"));
-    const row = screen.getByRole("button", { name: /job-1/ });
+    const row = getRunRow("job-1");
     expect(row).not.toHaveTextContent(/발견 1|취약점/);
     // 패널 제목에 '발견 n건'을 적지 않는다(사용자 11/18) — 위험도 딱지 · 판정 줄이 말한다
     expect(within(detail).getByRole("heading", { level: 2 })).not.toHaveTextContent(/발견 \d+건/);
@@ -317,8 +324,9 @@ describe("서버 보존 목록의 상태 필터와 선택한 보고서", () => {
     expect(panel).not.toHaveTextContent("실제 task");
     expect(panel).toHaveTextContent(`작업#${completed.task_id}`);
     // 목록 줄은 이름(prep-…) 왼쪽에 번호만 — 아래 작은 글에 '작업 #n'을 따로 적지 않는다(사용자 11/18)
-    // 목록 줄 이름은 '42. job-1'처럼 작업 번호 + 이름(사용자 11/18)
-    const row = screen.getByRole("button", { name: new RegExp(`^작업\\s*${completed.task_id}\\.\\s*${completed.id}`) });
+    // 목록 줄 이름은 '42. 이름'처럼 작업 번호 + 이름(사용자 11/18). 이름이 없으면 서버 작업 ID 대신 '이름 없는 점검'(사용자 12/15)
+    const row = screen.getByRole("button", { name: new RegExp(`^작업\\s*${completed.task_id}\\.\\s*이름 없는 점검`) });
+    expect(row).not.toHaveTextContent(completed.id);
     expect(row).not.toHaveTextContent("작업 #");
     // 끝난 점검 줄 아래 글엔 단계(결과 저장) · 승인 상태 · 확인 필요를 적지 않는다(사용자 11/18)
     expect(row).not.toHaveTextContent(/결과 저장|승인|확인 필요/);
@@ -486,8 +494,8 @@ describe("서버 보존 목록의 상태 필터와 선택한 보고서", () => {
   it("활성 회차와 완료 회차의 목록을 구별한다", () => {
     savedRows([running, { ...completed, id: "done-1" }]);
     records(true);
-    expect(screen.queryByRole("button", { name: /job-1/ })).toBeNull();
-    expect(screen.getByRole("button", { name: /done-1/ })).toBeInTheDocument();
+    expect(runRow("job-1")).toBeNull();
+    expect(getRunRow("done-1")).toBeInTheDocument();
   });
 });
 
@@ -631,7 +639,7 @@ it("이미 열어 둔 점검을 다시 누르면 상태를 다시 읽지 않는�
   records(true);
   const epoch = useUrl.getState().selectionEpoch;
   fireEvent.click(
-    within(screen.getByRole("region", { name: "완료된 점검 목록" })).getByRole("button", { name: /job-1/ }),
+    getRunRow("job-1", screen.getByRole("region", { name: "완료된 점검 목록" })),
   );
   expect(useUrl.getState().selectionEpoch).toBe(epoch);
   expect(useUrl.getState().job?.id).toBe(completed.id);
@@ -684,7 +692,7 @@ describe("끝난 점검 삭제 (화면 목록에서만, 기록은 그대로, 202
     fireEvent.click(opener);
     fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "취소" }));
     expect(screen.queryByRole("alertdialog")).toBeNull();
-    expect(within(list()).getByRole("button", { name: /job-1/ })).toBeInTheDocument();
+    expect(getRunRow("job-1", list())).toBeInTheDocument();
   });
 
   it("삭제하면 서버에 보내지 않고 기본 목록에서만 빠지고, 건수 옆 '삭제한 점검'에서 다시 열어 보고서를 읽고 되돌린다", async () => {
@@ -694,7 +702,7 @@ describe("끝난 점검 삭제 (화면 목록에서만, 기록은 그대로, 202
     // 서버에는 아무것도 보내지 않는다(기록은 서버에 그대로)
     expect(fetchSpy).not.toHaveBeenCalled();
     fetchSpy.mockRestore();
-    expect(within(list()).queryByRole("button", { name: /job-1/ })).toBeNull();
+    expect(runRow("job-1", list())).toBeNull();
     expect(useUrl.getState().handle).toBeNull();
     expect(JSON.parse(window.localStorage.getItem(`abc2lab-hidden-runs:${catalog.ownerContext}`) ?? "[]")).toEqual([
       completed.id,
@@ -705,12 +713,12 @@ describe("끝난 점검 삭제 (화면 목록에서만, 기록은 그대로, 202
     expect(toggle.parentElement).toHaveTextContent(/^0 \/ 0건삭제한 점검 1$/);
     fireEvent.click(toggle);
     expect(hiddenToggle()).toHaveAttribute("aria-pressed", "true");
-    expect(within(list()).getByRole("button", { name: /job-1/ })).toBeInTheDocument();
+    expect(getRunRow("job-1", list())).toBeInTheDocument();
     // 점검을 고르면 화면이 다시 그려져도(byMode key) '삭제한 점검' 목록에 그대로 남는다
     cleanup();
     records(true);
     expect(hiddenToggle()).toHaveAttribute("aria-pressed", "true");
-    expect(within(list()).getByRole("button", { name: /job-1/ })).toBeInTheDocument();
+    expect(getRunRow("job-1", list())).toBeInTheDocument();
     vi.mocked(api.fetchRemediation).mockClear();
     selectSaved(completed);
     await waitFor(() => expect(api.fetchRemediation).toHaveBeenCalledWith("42"));
@@ -718,7 +726,7 @@ describe("끝난 점검 삭제 (화면 목록에서만, 기록은 그대로, 202
     expect(window.localStorage.getItem(`abc2lab-hidden-runs:${catalog.ownerContext}`)).toBe("[]");
     // 기본 목록으로 돌아가면 다시 보인다
     fireEvent.click(hiddenToggle());
-    expect(within(list()).getByRole("button", { name: /job-1/ })).toBeInTheDocument();
+    expect(getRunRow("job-1", list())).toBeInTheDocument();
     expect(within(panel()).getByRole("button", { name: "삭제" })).toBeInTheDocument();
   });
 
@@ -728,7 +736,7 @@ describe("끝난 점검 삭제 (화면 목록에서만, 기록은 그대로, 202
     });
     const { box } = openHide();
     fireEvent.click(within(box).getByRole("button", { name: "삭제" }));
-    expect(within(list()).queryByRole("button", { name: /job-1/ })).toBeNull();
+    expect(runRow("job-1", list())).toBeNull();
     setItem.mockRestore();
   });
 

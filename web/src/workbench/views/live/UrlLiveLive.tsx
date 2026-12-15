@@ -22,7 +22,7 @@ import {
 } from "react";
 
 import { ApiError } from "@/lib/diagnosis/api";
-import { activeURLRun } from "@/lib/diagnosis/diagnosis-runs";
+import { activeURLRun, runDisplayName } from "@/lib/diagnosis/diagnosis-runs";
 import { type URLDiagnosisJob, type URLDiagnosisUsage, urlPhaseLabels } from "@/lib/diagnosis/diagnosis-url";
 import {
   type DiagnosticOutcome,
@@ -182,7 +182,7 @@ export function UnfollowedActiveRuns() {
         <ul className={s["unf-runs"]}>
           {active.map((row) => (
             <li key={row.id}>
-              <span>{`${row.display_name || row.id}${row.action_required ? " / 확인 필요" : ""}`}</span>
+              <span>{`${runDisplayName(row)}${row.action_required ? " / 확인 필요" : ""}`}</span>
               <button
                 className={cx(s.btn, s.sm)}
                 type="button"

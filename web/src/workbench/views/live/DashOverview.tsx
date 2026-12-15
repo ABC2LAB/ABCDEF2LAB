@@ -15,7 +15,7 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { ApiError } from "@/lib/diagnosis/api";
-import { endedURLRun, type URLRunSummary } from "@/lib/diagnosis/diagnosis-runs";
+import { endedURLRun, runDisplayName, type URLRunSummary } from "@/lib/diagnosis/diagnosis-runs";
 import { readURLStatus, type URLDiagnosisJob } from "@/lib/diagnosis/diagnosis-url";
 import { type DiagnosticOutcome, diagnosticOutcome } from "@/lib/diagnosis/diagnostic-results";
 import { type E2Flow, getE2Flow } from "@/lib/diagnosis/e2flow";
@@ -506,7 +506,7 @@ export type TrendGroup = { key: string; host: string; cols: TrendCol[] };
 
 /** 점검의 대상 열쇠 · 이름: 주소를 읽었으면 주소, 못 읽었으면 그 점검 하나가 한 묶음 */
 const targetKey = (row: URLRunSummary, run: EndedRun | undefined) => run?.host ?? `run:${row.id}`;
-const targetName = (row: URLRunSummary, run: EndedRun | undefined) => run?.host ?? (row.display_name?.trim() || row.id);
+const targetName = (row: URLRunSummary, run: EndedRun | undefined) => run?.host ?? runDisplayName(row);
 
 /**
  * 시간 순 점검 줄을 대상별로 묶는다. 대상이 섞인 한 줄 시간 축은 막대 높낮이가 '추이'가 아니라 대상 차이로 읽혀서
@@ -1564,7 +1564,7 @@ export function DashOverview({ tabs }: { tabs?: ReactNode }) {
                     {e2Shown.map(({ row, e2 }) => (
                       <li key={row.id}>
                         <span className={s["ov-mut"]}>{monthDay(row.finished_at) ?? "—"}</span>
-                        <span className={s["ov-en"]}>{runOf(row)?.host ?? (row.display_name?.trim() || row.id)}</span>
+                        <span className={s["ov-en"]}>{runOf(row)?.host ?? runDisplayName(row)}</span>
                         <ThinBar parts={E2_PARTS.map(([k, , cls]) => ({ cls, n: e2[k] }))} max={e2Max} />
                         <span className={s["ov-ef"]}>{`허용 ${e2.allowed} / 막음 ${e2Blocked(e2)}`}</span>
                       </li>

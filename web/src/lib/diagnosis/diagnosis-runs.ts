@@ -32,6 +32,12 @@ export type URLRunSummary = Pick<
   approval_status: keyof typeof runApprovalLabels;
   action_required: boolean;
 };
+// 이름을 붙이지 않은 점검의 화면 이름. 서버 작업 ID(prep-16진)는 사람이 읽을 값이 아니라 화면에 내지 않는다(사용자 12/15
+// '해시 값은 사용자 화면에 보일 필요 없음'). 같은 이름 점검은 줄의 작업 번호 · 주소 · 시각으로 구분한다.
+export const UNNAMED_RUN = "이름 없는 점검";
+export function runDisplayName(row: { display_name?: string }): string {
+  return row.display_name?.trim() || UNNAMED_RUN;
+}
 export interface URLRunPage {
   runs: URLRunSummary[];
   snapshot: string;
