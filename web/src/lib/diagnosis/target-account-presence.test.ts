@@ -76,6 +76,23 @@ it("정확한 승인 대상의 자격이 저장된 등록 계정만 센다", asy
   });
   expect(vi.mocked(apiFetch).mock.calls[1][0]).toBe("/api/product/targets/target-1/accounts");
 });
+// 이미 점검에 쓴 자격은 새 점검이 지우고 쓰지 않으므로 세지 않는다(사용자 결정 2026-12-15). 새로 넣은 자격이 하나라도 있으면 센다
+it.each([
+  [[{ label: "tester-a", credential_configured: true, credential_used_by_inspection: true }], false],
+  [
+    [
+      { label: "tester-a", credential_configured: true, credential_used_by_inspection: true },
+      { label: "tester-b", credential_configured: true },
+    ],
+    true,
+  ],
+  [[{ label: "tester-a", credential_configured: true, credential_used_by_inspection: "true" }], true],
+] as const)("이미 점검에 쓴 자격은 새 점검 계정으로 세지 않는다(%#)", async (accounts, has) => {
+  vi.mocked(apiFetch)
+    .mockResolvedValueOnce({ target: { id: "target-1", origin: "https://target.example", state: "approved" } })
+    .mockResolvedValueOnce({ accounts });
+  expect((await readTargetAccountPresence("https://target.example/")).hasTestAccounts).toBe(has);
+});
 // #914: 자격은 저장됐는데 대상 로그인 방식이 없으면 서버가 login_method_missing: true 를 준다. 자격 있음일 때만 본다.
 // 계정 분류 폐지(2026-11-26) 뒤라 서버가 아직 싣는 classification 은 보지 않는다(real 이어도 결속되므로 같이 센다)
 it.each([

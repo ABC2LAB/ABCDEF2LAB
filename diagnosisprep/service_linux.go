@@ -411,6 +411,12 @@ func (s *Service) Call(ctx context.Context, r Request) (Response, error) {
 		if len(s.jobs) >= maxJobs {
 			return responseError(r, "capacity"), nil
 		}
+		// 새 점검은 이전 점검의 시험 계정 자격을 쓰지 않는다. Inspect가 결속을 고르기 전에 지운다.
+		if preparer, ok := s.backend.(NewInspectionPreparer); ok {
+			if err := preparer.PrepareNewInspection(ctx, r.Principal, input); err != nil {
+				return responseError(r, "unavailable"), nil
+			}
+		}
 		inspect, err := s.backend.Inspect(ctx, r.Principal, input)
 		if err != nil || !inspectionOK(inspect) {
 			return responseError(r, "unavailable"), nil

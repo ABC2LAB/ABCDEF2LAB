@@ -43,11 +43,12 @@ func TestProductAccountResponseValidation(t *testing.T) {
 	now := time.Now()
 	good := ProductAccount{Label: "tester-a", RegisteredBy: "ARTEX", RegisteredAt: now}
 	withCredential := ProductAccount{Label: "tester-b", RegisteredBy: "ARTEX", RegisteredAt: now, CredentialConfigured: true, LoginMethodMissing: true}
+	usedCredential := ProductAccount{Label: "tester-c", RegisteredBy: "ARTEX", RegisteredAt: now, CredentialConfigured: true, CredentialUsedByInspection: true}
 	request := Request{Version: Version, RequestID: "product-control", Principal: "ARTEX", Command: ProductControl, Product: &ProductRequest{Operation: "accounts", TargetID: "target-abc"}}
 	respond := func(p *ProductResponse) error {
 		return ValidateResponse(request, Response{Version: Version, RequestID: "product-control", Product: p})
 	}
-	if err := respond(&ProductResponse{Accounts: []ProductAccount{good, withCredential}}); err != nil {
+	if err := respond(&ProductResponse{Accounts: []ProductAccount{good, withCredential, usedCredential}}); err != nil {
 		t.Fatal("valid accounts rejected:", err)
 	}
 	for name, a := range map[string]ProductAccount{
@@ -55,6 +56,8 @@ func TestProductAccountResponseValidation(t *testing.T) {
 		"no registrar":                 {Label: "tester-a", RegisteredAt: now},
 		"no registered time":           {Label: "tester-a", RegisteredBy: "ARTEX"},
 		"login missing w/o credential": {Label: "tester-a", RegisteredBy: "ARTEX", RegisteredAt: now, LoginMethodMissing: true},
+		// 점검에 쓴 자격 표시는 자격이 있을 때만이다(지운 뒤 남은 표시는 형식 밖).
+		"used w/o credential": {Label: "tester-a", RegisteredBy: "ARTEX", RegisteredAt: now, CredentialUsedByInspection: true},
 	} {
 		if respond(&ProductResponse{Accounts: []ProductAccount{a}}) == nil || respond(&ProductResponse{Account: &a}) == nil {
 			t.Errorf("%s accepted", name)

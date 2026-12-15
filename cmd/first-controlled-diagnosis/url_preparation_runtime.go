@@ -135,6 +135,19 @@ func (b *urlPreparationRuntime) loadForReport(principal string, input diagnosisp
 	}
 	return nil, errPreparation
 }
+
+// PrepareNewInspection은 새 점검을 만들기 전에 같은 대상의 이전 점검 시험 계정 자격을 지운다(diagnosisprep.NewInspectionPreparer,
+// product_credential_end.go). 제품 설치가 아니면 할 일이 없다.
+func (b *urlPreparationRuntime) PrepareNewInspection(ctx context.Context, principal string, input diagnosisprep.Input) error {
+	if ctx == nil || ctx.Err() != nil {
+		return errPreparation
+	}
+	if b.product == nil {
+		return nil
+	}
+	return b.product.retirePreviousInspection(principal, input.TargetURL)
+}
+
 func (b *urlPreparationRuntime) Inspect(ctx context.Context, principal string, input diagnosisprep.Input) (diagnosisprep.Inspection, error) {
 	if ctx == nil || ctx.Err() != nil || principal != "ARTEX" {
 		return diagnosisprep.Inspection{}, errPreparation
@@ -233,7 +246,7 @@ func (b *urlPreparationRuntime) Execute(parent context.Context, execution diagno
 	}
 	if l.productTarget != nil {
 		// 대상에 묶고, 선언이 있는 대상이면 모델 단계 전에 E③ 리셋 게이트를 본다(결정 §6.1). 거절 사유는 회차의 reason_code다.
-		release, refusal := b.product.attachRun(ctx, *l.productTarget, execution.Job.ID, b.config.RunsDir, func() { stopTarget(server.ErrFirstDiagnosisTargetEnded) })
+		release, refusal := b.product.attachRun(ctx, *l.productTarget, execution.Job.ID, b.config.RunsDir, l.inspectionCredentials, func() { stopTarget(server.ErrFirstDiagnosisTargetEnded) })
 		if refusal != "" {
 			return knownFailure(refusal, true)
 		}

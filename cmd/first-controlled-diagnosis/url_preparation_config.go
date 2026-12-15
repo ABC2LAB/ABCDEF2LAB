@@ -114,6 +114,8 @@ type urlLoadedProfile struct {
 	productRegistry   *productTargetRegistry
 	// productAccounts는 이 실행에 결속한 시험 계정이다(C14). 각각이 지금도 같은 자격으로 test여야 송신을 이어 간다.
 	productAccounts []productRunAccount
+	// inspectionCredentials는 결속을 고를 때 본 대상의 저장 자격 전체(검증 전용 포함)다. 최초 회차가 그 점검의 자격으로 적는다.
+	inspectionCredentials []productBoundCredential
 	// externalTestAccounts는 외부 API 실행에 시험 계정을 결속했다는 뜻이다(초안 입력의 사전 공지·승인 진술, C14 결정 4).
 	externalTestAccounts bool
 }

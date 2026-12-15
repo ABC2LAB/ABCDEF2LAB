@@ -3,7 +3,9 @@
 //
 // ※ 계정 분류 폐지(사용자 결정 2026-11-26, CLAUDE.md 절대규칙 2 · docs/contracts/model-login-attempts.md §0): 프로그램은
 //   계정을 시험 · 실계정으로 따로 나누지 않는다. 등록 계정은 시험 계정만 넣도록 공지하고(사용자 책임), 서버는 자격이 저장된
-//   등록 계정을 회차에 결속한다(#967). 그래서 화면은 시험 표시 · 해제 · 표시 진술을 다루지 않는다. 서버가 아직 싣는
+//   등록 계정을 회차에 결속한다(#967). 자격은 점검 단위다: 그 점검의 재현 · 검증 · 이행점검은 같은 자격을 쓰고, 같은 대상에 새
+//   점검을 만들 때 서버가 이전 점검 자격을 지운다(사용자 결정 2026-12-15, 서버 목록의 credential_used_by_inspection).
+//   그래서 화면은 시험 표시 · 해제 · 표시 진술을 다루지 않는다. 서버가 아직 싣는
 //   classification · account_statement 칸은 읽지 않는다(표시 · 해제 API를 서버에서 걷는 것은 따로).
 // ※ 읽기: getProductTargets(대상 목록)·getAccounts(대상)·getTargetLogin(로그인 방식)=실 GET. 쓰기: registerAccount=실 POST,
 //   setTargetLogin(로그인 방식)·setAccountCredential(자격)=실 PUT, clearAccountCredential(그 계정 자격 철회)=실 DELETE.

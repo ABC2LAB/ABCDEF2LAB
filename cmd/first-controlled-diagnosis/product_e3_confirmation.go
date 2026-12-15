@@ -825,8 +825,10 @@ func (r *productTargetRegistry) e3RunStartRefusal(ctx context.Context, rec produ
 // attachRun은 회차를 대상에 묶고 모델 단계 전에 E③ 리셋 게이트를 본다. 대상이 바뀌었으면 target_approval_changed, 게이트가
 // 거절하면 묶음을 풀고 그 사유(e3contract.StartRefusal)를 확정 단계 결과 파일에 남긴 뒤(runsDir/<job>, 남기지 못해도 로그만)
 // 돌려준다. 호출자는 이 사유로 회차를 실패로 마감한다.
-func (p *productRuntime) attachRun(ctx context.Context, rec productTargetRecord, jobID, runsDir string, cancel context.CancelFunc) (func(), string) {
-	release, err := p.attach(rec, jobID, cancel)
+func (p *productRuntime) attachRun(ctx context.Context, rec productTargetRecord, jobID, runsDir string, credentials []productBoundCredential, cancel context.CancelFunc) (func(), string) {
+	// 결속을 고를 때 본 저장 자격을 이 점검의 자격으로 묶는 것과 같은 잠금 안에서 적는다. 재현 · 검증은 이 자격을 그대로 쓰고,
+	// 같은 대상에 새 점검을 만들 때 지운다(product_credential_end.go).
+	release, err := p.attachWith(rec, jobID, cancel, func() { p.recordInspectionCredentialsLocked(rec.Target.ID, jobID, credentials) })
 	if err != nil {
 		return nil, "target_approval_changed"
 	}

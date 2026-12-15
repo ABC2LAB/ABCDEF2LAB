@@ -134,6 +134,7 @@ func productTargetsHTTP(w http.ResponseWriter, r *http.Request, owner string, en
 //	POST /api/product/targets/{id}/accounts                   {"label": "..."} 등록
 //	PUT  /api/product/targets/{id}/accounts/{label}/credential {"username","password"} 자격 등록(값은 응답·목록에 없음)
 //	DELETE /api/product/targets/{id}/accounts/{label}/credential (본문 없음 또는 {}) 그 계정만 자격 철회(결속 사본도 지움)
+//	  ※ 같은 대상에 새 점검을 만들 때 준비 서비스가 이전 점검 자격에 같은 철회를 스스로 한다(2026-12-15, 점검 단위 자격).
 //	PUT  /api/product/targets/{id}/accounts/{label}/role       {"role":"member"|"admin"} 운영자 역할 진술
 //	DELETE /api/product/targets/{id}/accounts/{label}/role     (본문 없음 또는 {}) 역할 진술 철회
 //	PUT  /api/product/targets/{id}/accounts/{label}/verification-only    (본문 없음 또는 {}) 검증 전용 진술

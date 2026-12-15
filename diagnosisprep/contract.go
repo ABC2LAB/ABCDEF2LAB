@@ -327,6 +327,12 @@ type ClosureVerifier interface {
 	VerifyClosure(context.Context, Execution) error
 }
 
+// NewInspectionPreparer는 새 점검(최초 회차)을 만들기 직전에(Create, 멱등 재요청 제외) 불린다. 제품 설치는 같은 대상의 이전
+// 점검 시험 계정 자격을 지워, 새 점검이 운영자가 새로 넣은 자격만 결속하게 한다(사용자 결정 2026-12-15). 오류면 점검을 만들지 않는다.
+type NewInspectionPreparer interface {
+	PrepareNewInspection(context.Context, string, Input) error
+}
+
 // E2HostAdmission은 새 회차를 시작하기 전에 그 실행이 쓸 E② 감사 Host가 새 실행을 열 수 있는지 본다(2026-12-01 사용자
 // 결정). 막혀 있으면 BusyE2HostRecoveryRequired·BusyE2HostUnavailable을, 열 수 있거나 Host를 쓰지 않는 실행이면 ""를
 // 돌려준다. 읽기 전용이고 Host 상태·예약을 바꾸지 않는다.

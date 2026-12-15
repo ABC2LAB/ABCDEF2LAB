@@ -501,7 +501,7 @@ func TestProductRunStartResetGate(t *testing.T) {
 	// 리셋 게이트는 후속 E③ 검토 실행 시작 때 본다. 최초 회차는 E③ 쓰기가 없어 게이트 없이 묶인다(계약 selected-access-review §1).
 	initial := func(job string) {
 		t.Helper()
-		release, reason := p.attachRun(t.Context(), rec, job, runs, func() {})
+		release, reason := p.attachRun(t.Context(), rec, job, runs, nil, func() {})
 		if reason != "" || release == nil {
 			t.Fatalf("최초 회차가 리셋 게이트에 걸림: %q", reason)
 		}
@@ -604,7 +604,7 @@ func TestProductRunStartGateOpenWithoutWrites(t *testing.T) {
 			t.Fatalf("declare=%v 쓰기 없는 대상 게이트: %q", declare, refusal)
 		}
 		p := &productRuntime{targets: r}
-		release, reason := p.attachRun(t.Context(), rec, "job-1", t.TempDir(), func() {})
+		release, reason := p.attachRun(t.Context(), rec, "job-1", t.TempDir(), nil, func() {})
 		if reason != "" || release == nil {
 			t.Fatalf("declare=%v 쓰기 없는 대상 시작 거절: %q", declare, reason)
 		}

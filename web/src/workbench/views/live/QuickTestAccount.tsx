@@ -7,7 +7,8 @@
 //   요청 본문에만 실리고 URL · 브라우저 저장소 · 로그 · 화면에 남지 않는다. 비밀번호 관리자에 안 들어가게 form 을 쓰지 않는다.
 // ※ 대상 로그인 방식(9칸) 상자는 9칸-2a에서 뺐다(아래 그리는 자리 주석).
 // ※ 계정 분류 폐지(사용자 결정 2026-11-26): 시험 표시 · 해제 · 표시 진술은 없다. 시험 계정만 등록하라는 공지는 사용자 책임이고,
-//   서버는 자격이 저장된 등록 계정을 회차에 쓴다(#967).
+//   서버는 자격이 저장된 등록 계정을 회차에 쓴다(#967). 자격은 점검 단위다: 그 점검의 재현 · 검증 · 이행점검은 같은 자격을 쓰고,
+//   같은 대상에 새 점검을 만들 때 서버가 이전 점검 자격을 지운다(사용자 결정 2026-12-15 — 새 점검마다 새로 넣는다).
 // ※ 계정 역할(계약 multi-account-authorization §2 · §2-1, 사용자 결정 D2 2026-12-01): 칸이 곧 역할이다 — 일반 회원 A · B 칸은
 //   member(같은 권한 등급), 관리자 칸은 admin 이다. 운영자가 그 칸에 자격을 저장하면 [저장]이 칸의 역할을 지금 자격 판에 진술한다
 //   (소속 · 직급 · 세부 역할은 묻지 않는다). 자격을 바꾸면 서버가 예전 진술을 다시 확인으로 돌리고, 같은 저장이 칸의 역할을 새 자격에
@@ -330,11 +331,14 @@ export function QuickTestAccount({
       />
     </>
   );
+  // 역할 재확인 딱지는 자격이 있는데 그 자격에 역할이 아직 진술되지 않은 계정에만 붙인다
+  const reconfirmShown = (a: TargetAccount | undefined) => !!a?.roleReconfirmRequired && !!a.credentialConfigured;
   // 칸의 역할과 계정 진술이 어긋날 때만 붙는 딱지(두 모양 같음)
   const roleWarnings = (x: Slot, a: TargetAccount | undefined) => (
     <>
-      {/* 자격을 바꿔 칸의 역할이 아직 새 자격에 진술되지 않은 계정(§2-1). 자격을 이 칸에 다시 넣어야 한다. */}
-      {a?.roleReconfirmRequired ? (
+      {/* 자격을 바꿔 칸의 역할이 아직 새 자격에 진술되지 않은 계정(§2-1). 자격을 이 칸에 다시 넣어야 한다. 자격이 없는 줄(새 점검을
+          만들 때 서버가 지운 뒤 등)은 넣어 저장하면 칸의 역할이 진술되므로 딱지를 달지 않는다 */}
+      {reconfirmShown(a) ? (
         <span
           className={cx(s.tag, s.out)}
           title="자격이 바뀌어 예전 역할 확인을 새 자격에 이어 쓰지 않습니다. 자격을 이 칸에 다시 넣고 저장하면 역할을 진술합니다."
@@ -342,7 +346,7 @@ export function QuickTestAccount({
           역할 다시 확인
         </span>
       ) : null}
-      {a?.roleReconfirmRequired && a.previousRole && a.previousRole !== x.role ? (
+      {reconfirmShown(a) && a?.previousRole && a.previousRole !== x.role ? (
         <span className={cx(s.tag, s.out)} title={`이전 진술은 ${ACCOUNT_ROLE_TEXT[a.previousRole]}였습니다.`}>
           이전 역할이 이 자리와 다름
         </span>
@@ -356,7 +360,7 @@ export function QuickTestAccount({
     </>
   );
   const hasRoleWarning = (x: Slot, a: TargetAccount | undefined) =>
-    !!a?.roleReconfirmRequired || (!!a?.role && a.role !== x.role);
+    reconfirmShown(a) || (!!a?.role && a.role !== x.role);
   const foot = (
     <>
       {/* 새 점검 로그인 칸에서는 검증 전용 안내 문장을 두지 않는다(사용자 12/11 '그냥 지우면?'). 저장 때 C를 검증 전용으로 두는

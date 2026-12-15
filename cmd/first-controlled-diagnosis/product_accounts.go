@@ -105,6 +105,8 @@ const (
 	accountLoginConfig = "login_config"
 	accountCredential  = "credential"
 	// accountCredentialClear는 그 계정만 저장 자격을 철회한 줄이다(#982 이동찬 P2). 그 뒤 자격을 다시 넣기 전까지 결속하지 않는다.
+	// 운영자 철회 말고도 같은 대상에 새 점검을 만들 때 이전 점검 자격에 시스템이 같은 줄을 남긴다(행위자 system, 단계
+	// new_inspection, product_credential_end.go).
 	accountCredentialClear = "credential_clear"
 	// accountExternalConsent는 외부 API 실행의 시험 계정 동의다(감사만, 계정 상태는 바꾸지 않음).
 	accountExternalConsent = "external_consent"
@@ -169,7 +171,14 @@ func (st *productAccountState) invalidateRole() {
 // replayAccount는 저널 한 줄을 상태에 반영한다. 대상 저널을 먼저 다 읽은 뒤에 부른다.
 func (r *productTargetRegistry) replayAccount(e productAccountEvent) error {
 	rec, ok := r.records[e.TargetID]
-	if !ok || e.Actor != rec.Principal || e.At.IsZero() || e.TargetRevision < 1 || e.TargetRevision > rec.Target.Revision {
+	if !ok || e.At.IsZero() || e.TargetRevision < 1 || e.TargetRevision > rec.Target.Revision {
+		return errPreparation
+	}
+	// 새 점검 자동 철회 줄만 운영자가 아닌 시스템이 남긴다(product_credential_end.go). 단계 칸으로 운영자 줄과 가른다.
+	if e.Actor == productSystemActor && systemCredentialClearStage(e.Stage) {
+		return r.replaySystemCredentialClear(e)
+	}
+	if e.Actor != rec.Principal {
 		return errPreparation
 	}
 	// 역할 값은 역할 진술 줄에만 있다. 진술 줄은 진술할 수 있는 값만 담는다.
@@ -704,6 +713,9 @@ type productRunAccounts struct {
 	PasswordResponse string
 	Login            *diagnosisprep.TargetLogin
 	Accounts         []productRunAccount
+	// stored는 고를 때 같은 잠금 안에서 본 대상의 저장 자격 전체(검증 전용 포함, 제외한 자격 빼고)다. 최초 회차가 그 점검의
+	// 자격으로 적는다(product_credential_end.go). 결속 요약에는 들어가지 않는다.
+	stored []productBoundCredential
 }
 
 // runAccounts는 실행에 결속할 계정을 고른다: 자격 파일이 저널 해시와 같은 등록 계정이다. 로그인 방식(9칸)이 없어도
@@ -713,16 +725,17 @@ type productRunAccounts struct {
 // 디렉터리 이름에 넣는 요약(없으면 빈 값)이다. 검증 전용 계정은 고르지 않는다: 이 결속은 모델이 자격을 받는 실행(최초 회차의
 // 탐색·진단, 선택 후보 모델 검증)도 쓴다(multi-account-authorization §2-2).
 func (r *productTargetRegistry) runAccounts(rec productTargetRecord) (productRunAccounts, string, error) {
-	return r.selectRunAccounts(rec, false)
+	return r.selectRunAccounts(rec, false, nil)
 }
 
 // programRunAccounts는 모델 없는 프로그램 실행(접근통제 후속 검토·이행점검)의 결속 계정이다. runAccounts에 검증 전용 계정을
 // 더한다. 그 실행은 모델 예산이 0이라 자격이 모델 입력에 들어가지 않는다.
 func (r *productTargetRegistry) programRunAccounts(rec productTargetRecord) (productRunAccounts, string, error) {
-	return r.selectRunAccounts(rec, true)
+	return r.selectRunAccounts(rec, true, nil)
 }
 
-func (r *productTargetRegistry) selectRunAccounts(rec productTargetRecord, withVerificationOnly bool) (productRunAccounts, string, error) {
+// excluded(라벨 → 자격 해시)는 새 점검이 물린 이전 점검 자격이다. 그 자격은 고르지 않는다(product_credential_end.go).
+func (r *productTargetRegistry) selectRunAccounts(rec productTargetRecord, withVerificationOnly bool, excluded map[string]string) (productRunAccounts, string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.check() != nil {
@@ -741,7 +754,11 @@ func (r *productTargetRegistry) selectRunAccounts(rec productTargetRecord, withV
 	out := productRunAccounts{}
 	for _, label := range labels {
 		st := r.accounts[rec.Target.ID][label]
-		if !r.credentialConfigured(rec.Target.ID, st) || st.verificationOnly && !withVerificationOnly {
+		if !r.credentialConfigured(rec.Target.ID, st) || excluded[label] == st.credentialSHA256 {
+			continue
+		}
+		out.stored = append(out.stored, productBoundCredential{Label: label, CredentialSHA256: st.credentialSHA256})
+		if st.verificationOnly && !withVerificationOnly {
 			continue
 		}
 		roleRevision := uint64(0)
@@ -752,7 +769,7 @@ func (r *productTargetRegistry) selectRunAccounts(rec productTargetRecord, withV
 			credentialPath: r.credentialPath(rec.Target.ID, label)})
 	}
 	if len(out.Accounts) == 0 {
-		return productRunAccounts{}, "", nil
+		return productRunAccounts{stored: out.stored}, "", nil
 	}
 	if hasLogin {
 		login.Cookies = append([]string(nil), login.Cookies...)

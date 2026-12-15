@@ -636,6 +636,39 @@ describe("TargetAccountsLive (실 API 읽기·쓰기)", () => {
     expect(calls.every((c) => c.startsWith("GET"))).toBe(true);
   });
 
+  // 사용자 결정 2026-12-15: 회차가 끝나면 서버가 자격을 지우고 역할은 재확인 필요가 된다. 자격이 없는 줄은 다시 넣어 저장하면
+  // 칸의 역할이 진술되므로 점검마다 '역할 다시 확인' 딱지를 달지 않는다
+  it("새 점검으로 자격이 지워진 줄에는 역할 다시 확인 딱지를 달지 않는다", async () => {
+    api.mockImplementation((path: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      if (path === "/api/product/targets/t1/accounts" && method === "GET")
+        return Promise.resolve({
+          accounts: [
+            {
+              label: "owner",
+              credential_configured: false,
+              role_reconfirm_required: true,
+              previous_role: "member",
+            },
+            { label: "peer", credential_configured: true, role_reconfirm_required: true, previous_role: "member" },
+          ],
+        }) as never;
+      return Promise.reject(new Error(`unexpected ${method} ${path}`)) as never;
+    });
+    render(
+      <QuickTestAccount
+        target={{ id: "t1", origin: "https://a.example", state: "approved" }}
+        owner="owner"
+        cross="peer"
+      />,
+    );
+    const box = within(screen.getByRole("region", { name: "시험 계정" }));
+    const a = within(box.getByRole("group", { name: "계정 A" }));
+    expect(await a.findByText("자격 없음")).toBeInTheDocument();
+    expect(a.queryByText("역할 다시 확인")).toBeNull();
+    expect(within(box.getByRole("group", { name: "계정 B" })).getByText("역할 다시 확인")).toBeInTheDocument();
+  });
+
   // #972 이동찬 P2: 서버 목록은 라벨순이다. 선언이 없으면 A · B 는 등록 순서라, 뒤에 등록한 라벨 앞 계정이 A 를 빼앗지 않는다
   it("선언이 없으면 A · B 는 등록 시각 순 — 라벨순 서버 목록에서 뒤에 등록한 tester-a 가 A 를 빼앗지 않는다", async () => {
     api.mockImplementation((path: string, init?: RequestInit) => {

@@ -232,6 +232,9 @@ type ProductAccount struct {
 	RegisteredAt time.Time `json:"registered_at"`
 	// CredentialConfigured는 보호 파일에 자격이 있다는 뜻이다. 값·해시는 내보내지 않는다.
 	CredentialConfigured bool `json:"credential_configured,omitempty"`
+	// CredentialUsedByInspection은 그 자격이 이미 점검(최초 회차)에 쓰였다는 것이다. 그 점검의 재현 · 검증은 이 자격을 그대로
+	// 쓰고, 같은 대상에 새 점검을 만들 때 서버가 지운다(사용자 결정 2026-12-15). 새 점검 화면은 이 자격을 저장된 것으로 세지 않는다.
+	CredentialUsedByInspection bool `json:"credential_used_by_inspection,omitempty"`
 	// LoginMethodMissing은 자격이 등록돼 있지만 대상의 로그인 방식이 설정되지 않은 경우였다. 9칸-1부터 서버는 내지 않는다(자격이
 	// 있으면 로그인 방식 없이도 결속한다). 칸은 9칸-2에서 걷는다.
 	LoginMethodMissing bool `json:"login_method_missing,omitempty"`
@@ -422,7 +425,8 @@ func validProductAccount(a ProductAccount) bool {
 		a.VerificationOnly && (!reference.MatchString(a.VerificationOnlyStatedBy) || a.VerificationOnlyStatedAt.IsZero()) {
 		return false
 	}
-	return ValidAccountLabel(a.Label) && reference.MatchString(a.RegisteredBy) && !a.RegisteredAt.IsZero() && (!a.LoginMethodMissing || a.CredentialConfigured)
+	return ValidAccountLabel(a.Label) && reference.MatchString(a.RegisteredBy) && !a.RegisteredAt.IsZero() && (!a.LoginMethodMissing || a.CredentialConfigured) &&
+		(!a.CredentialUsedByInspection || a.CredentialConfigured)
 }
 
 func validProductRequest(r *ProductRequest) bool {

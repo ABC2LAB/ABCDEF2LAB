@@ -45,6 +45,8 @@ type productRuntime struct {
 	consentMu sync.Mutex
 	activeMu  sync.Mutex
 	active    map[string]map[string]context.CancelFunc
+	// rounds는 대상별 점검 자격 기록이다(product_credential_end.go). activeMu가 지킨다.
+	rounds []credentialRound
 }
 
 func productModels(c urlPreparationInstallation) []urlPreparationProfile {
@@ -112,6 +114,7 @@ func newProductRuntime(c urlPreparationInstallation, pin urlInputPin) (*productR
 		_ = targets.Close()
 		return nil, e
 	}
+	p.loadCredentialRounds()
 	return p, nil
 }
 func (p *productRuntime) model(id string) (urlPreparationProfile, launchConfig, server.E2HTTPFilePolicy, []urlInputPin, error) {
@@ -356,7 +359,7 @@ func (p *productRuntime) loadBindingFor(principal string, input diagnosisprep.In
 	}
 	// 운영자가 '로그인 없이 점검'을 골랐으면(WithoutTestAccounts) 계정을 고르지 않는다 — 계정 없는 대상과 같은 결속이 된다.
 	if !reportOnly && !input.WithoutTestAccounts {
-		if accounts, accountDigest, e = p.targets.selectRunAccounts(rec, program); e != nil {
+		if accounts, accountDigest, e = p.targets.selectRunAccounts(rec, program, p.retiredCredentials(rec.Target.ID)); e != nil {
 			return nil, e
 		}
 	}
@@ -581,6 +584,7 @@ func (p *productRuntime) loadBindingFor(principal string, input diagnosisprep.In
 	loaded.productTarget = &rec
 	loaded.productRegistry = p.targets
 	loaded.productAccounts = accounts.Accounts
+	loaded.inspectionCredentials = accounts.stored
 	// 외부 모델 실행에 시험 계정을 결속했으면 서버가 그 실행의 인증 준비 정책을 받도록 동의를 launch로 넘긴다.
 	loaded.externalTestAccounts = external && len(accounts.Accounts) > 0
 	// 준비 서비스는 이 판정으로 외부 모델 회차의 회차별 확인을 요구하지 않는다(위에서 동의 기록을 확인했다).
@@ -789,7 +793,9 @@ func (e productPreparationEndpoint) Call(ctx context.Context, r diagnosisprep.Re
 		case "credentials":
 			control.Credential, err = p.credential(ctx, r.Product.ProfileID)
 		case "accounts":
-			control.Accounts, err = p.targets.listAccounts(r.Principal, r.Product.TargetID)
+			if control.Accounts, err = p.targets.listAccounts(r.Principal, r.Product.TargetID); err == nil {
+				p.markInspectionCredentials(r.Product.TargetID, control.Accounts)
+			}
 		case "external_consent":
 			control.ExternalConsent, err = p.externalConsent()
 		case "external_consent_record":
@@ -895,6 +901,12 @@ func (e productPreparationEndpoint) Call(ctx context.Context, r diagnosisprep.Re
 func sameProductInstallation(a, b *urlProductInstallation) bool { return reflect.DeepEqual(a, b) }
 
 func (p *productRuntime) attach(rec productTargetRecord, id string, cancel context.CancelFunc) (func(), error) {
+	return p.attachWith(rec, id, cancel, nil)
+}
+
+// attachWith는 attach와 같고, 묶은 직후 같은 activeMu 안에서 attached를 부른다(최초 회차가 점검 자격을 적을 때, 같은 대상의 새
+// 점검 만들기가 "묶였지만 아직 안 적힘"을 보지 않게).
+func (p *productRuntime) attachWith(rec productTargetRecord, id string, cancel context.CancelFunc, attached func()) (func(), error) {
 	p.activeMu.Lock()
 	defer p.activeMu.Unlock()
 	if p.targets.current(rec) != nil {
@@ -907,7 +919,18 @@ func (p *productRuntime) attach(rec productTargetRecord, id string, cancel conte
 		p.active[rec.Target.ID] = map[string]context.CancelFunc{}
 	}
 	p.active[rec.Target.ID][id] = cancel
-	return func() { p.activeMu.Lock(); defer p.activeMu.Unlock(); delete(p.active[rec.Target.ID], id) }, nil
+	if attached != nil {
+		attached()
+	}
+	return func() {
+		p.activeMu.Lock()
+		defer p.activeMu.Unlock()
+		delete(p.active[rec.Target.ID], id)
+		// 새 점검이 물렸지만 이 실행 때문에 지우지 못한 이전 점검 자격은 대상의 마지막 실행이 풀릴 때 지운다.
+		if len(p.active[rec.Target.ID]) == 0 {
+			p.clearRetiredLocked(rec.Target.ID)
+		}
+	}, nil
 }
 
 // confirmReset은 리셋 확인을 받기 전에 그 쓰기 기록의 회차가 아직 실행 중인지 본다. 실행 중이면 확인 뒤에도 그 회차가
