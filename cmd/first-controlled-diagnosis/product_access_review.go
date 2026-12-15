@@ -106,7 +106,7 @@ func (b *urlPreparationRuntime) reviewReadiness(kind string, job *diagnosisprep.
 
 // functionReviewReadiness는 기능 수준 후보의 수직 비교(BFLA D1) 대기 사유와(없으면) 실행 입력을 만든다. 정책은 정책 확인 저널의
 // 지금 판만 쓴다(선언에 기능 정책이 없다). 정책 답이 없거나 모름이면 그 사유는 policy_unresolved로 이미 보인다. 쓰기가 없으므로
-// 쓰기 동의·리셋 가능 표시는 보지 않는다. 신원 확인 경로가 지금 선언에 있으므로 유효 선언은 필요하다.
+// 쓰기 동의·리셋 가능 표시는 보지 않는다. 신원 확인 경로는 지금 유효 선언에서, 선언이 없으면 후보별 검토 명세(계약 §4-3)에서 온다.
 func (b *urlPreparationRuntime) functionReviewReadiness(job *diagnosisprep.Job, obs *candidateAccessObservationView, candidateID int64, journal *productAccessPolicy) ([]string, *accessReviewPlan) {
 	var waiting []string
 	if job == nil || job.Scope == nil || b.product == nil || b.product.targets == nil {
@@ -117,8 +117,13 @@ func (b *urlPreparationRuntime) functionReviewReadiness(job *diagnosisprep.Job, 
 		return []string{accessWaitTargetNotApproved}, nil
 	}
 	decl, active := b.product.targets.activeDeclaration(rec)
+	var spec effectiveReviewSpec
 	if !active {
-		waiting = append(waiting, accessWaitDeclarationMissing)
+		// 선언 화면 제거(2026-12-15): 선언이 없으면 신원 확인 칸은 후보별 검토 명세다(계약 §4-3).
+		spec, _ = b.currentReviewSpec(rec, job, obs, candidateID, accessPolicyFunction)
+		if !spec.complete(accessPolicyFunction) {
+			waiting = append(waiting, accessWaitReviewSpec)
+		}
 	}
 	function := e3contract.FunctionSpec{Ref: accessReviewCandidateRef(candidateID), DataPath: "."}
 	if obs != nil {
@@ -154,6 +159,9 @@ func (b *urlPreparationRuntime) functionReviewReadiness(job *diagnosisprep.Job, 
 	member := ""
 	if active && containsString(members, decl.OwnerAccountLabel) {
 		member = decl.OwnerAccountLabel
+	} else if !active && obs != nil && containsString(members, obs.AccountLabel) {
+		// 검토 명세 경로는 후보 관찰을 만든 계정이 일반 회원이면 그 계정을 일반 사용자 쪽으로 쓴다(그 계정이 실제로 부른 기능이다).
+		member = obs.AccountLabel
 	} else if len(members) > 0 {
 		member = members[0]
 	}
@@ -162,6 +170,13 @@ func (b *urlPreparationRuntime) functionReviewReadiness(job *diagnosisprep.Job, 
 	}
 	if len(waiting) != 0 || journal == nil || journal.Structured.MemberAccess != "deny" || !journal.ReadOnly {
 		return waiting, nil
+	}
+	if !active {
+		synth, ok := reviewSpecDeclaration(rec, spec, accessPolicyFunction, "", candidateID, "", "")
+		if !ok {
+			return []string{accessWaitReviewSpec}, nil
+		}
+		decl = synth
 	}
 	digest := accessDeclarationDigest(decl)
 	if digest == "" {
@@ -218,10 +233,10 @@ func (b *urlPreparationRuntime) accessReviewReadiness(job *diagnosisprep.Job, ob
 	if !approved {
 		return []string{accessWaitTargetNotApproved}, nil
 	}
-	decl, active := b.product.targets.activeDeclaration(rec)
-	var matched []e3contract.TypeDeclaration
-	if active && obs != nil && obs.Method == "GET" && obs.Template != "" {
-		matched = declaredReadTypes(decl.Types, obs)
+	decl, matched, active := b.objectDeclarationMatched(rec, obs)
+	if !active {
+		// 선언이 없거나 선언 종류가 후보와 맞지 않으면 후보별 검토 명세 경로다(계약 §4-3, 2026-12-15 선언 화면 제거).
+		return b.specObjectReviewReadiness(job, rec, obs, candidateID, journal)
 	}
 	// 읽기 기반 수평 확정(R1, 계약 §4-1): 맞는 종류가 소유자 칸을 선언했고 관찰이 그 조회 틀의 정확한 객체 경로 GET이면, 표식을
 	// 만들지 않고 그 기존 객체를 읽기만 해서 비교한다. 쓰기가 없으므로 쓰기 동의·리셋 가능 표시를 보지 않는다.
@@ -230,10 +245,7 @@ func (b *urlPreparationRuntime) accessReviewReadiness(job *diagnosisprep.Job, ob
 		// 표식 생성은 상태 변경이다: 쓰기 동의·리셋 가능 표시가 있는 소유·폐기 가능 환경에서만 돈다(계약 §4).
 		waiting = append(waiting, accessWaitWriteConsent)
 	}
-	if !active {
-		waiting = append(waiting, accessWaitDeclarationMissing)
-	}
-	if active && object.Ref == "" && (len(matched) != 1 || !matched[0].Confirmable()) {
+	if object.Ref == "" && (len(matched) != 1 || !matched[0].Confirmable()) {
 		waiting = append(waiting, accessWaitDeclarationType)
 	}
 	switch {
@@ -250,14 +262,12 @@ func (b *urlPreparationRuntime) accessReviewReadiness(job *diagnosisprep.Job, ob
 		// 고르지 않고 운영자 답을 기다린다(§5 첫째 방어).
 		waiting = append(waiting, accessWaitAnonymousOpenPolicy)
 	}
-	if active {
-		for _, label := range []string{decl.OwnerAccountLabel, decl.CrossAccountLabel} {
-			role, _, reconfirm, ok := b.product.targets.accountRoleState(rec.Target.ID, label)
-			// D2·D5: 같은 등급 확인은 선언 칸만으로 받지 않고, 지금 자격 판에 두 계정 모두 일반 회원으로 진술돼 있어야 한다.
-			if label == "" || decl.OwnerAccountLabel == decl.CrossAccountLabel || !ok || reconfirm || role != "member" {
-				waiting = append(waiting, accessWaitAccountsUnconfirmed)
-				break
-			}
+	for _, label := range []string{decl.OwnerAccountLabel, decl.CrossAccountLabel} {
+		role, _, reconfirm, ok := b.product.targets.accountRoleState(rec.Target.ID, label)
+		// D2·D5: 같은 등급 확인은 선언 칸만으로 받지 않고, 지금 자격 판에 두 계정 모두 일반 회원으로 진술돼 있어야 한다.
+		if label == "" || decl.OwnerAccountLabel == decl.CrossAccountLabel || !ok || reconfirm || role != "member" {
+			waiting = append(waiting, accessWaitAccountsUnconfirmed)
+			break
 		}
 	}
 	if len(waiting) != 0 || obs == nil || obs.Template == "" || journal != nil && journal.Choice == "unknown" {
@@ -288,6 +298,112 @@ func (b *urlPreparationRuntime) accessReviewReadiness(job *diagnosisprep.Job, ob
 	}
 	plan.applied.ReadDirection, plan.applied.OwnerAccountLabel, plan.applied.CrossAccountLabel = string(direction), owner, cross
 	return nil, plan
+}
+
+// objectDeclarationMatched는 객체 수준 후보가 선언 경로(이전 호환)인지다: 지금 유효 선언이 있고 그 종류 하나 이상이 관찰과 맞는다.
+// 아니면(선언 없음·맞는 종류 없음) 후보별 검토 명세 경로다(계약 §4-3).
+func (b *urlPreparationRuntime) objectDeclarationMatched(rec productTargetRecord, obs *candidateAccessObservationView) (e3contract.Declaration, []e3contract.TypeDeclaration, bool) {
+	decl, active := b.product.targets.activeDeclaration(rec)
+	if !active {
+		return e3contract.Declaration{}, nil, false
+	}
+	if obs == nil || obs.Method != "GET" || obs.Template == "" {
+		// 조회 관찰이 아니면 어느 경로로도 읽기 비교가 열리지 않는다. 선언이 있으면 지금처럼 선언 경로의 종류 불일치로 남긴다.
+		return decl, nil, true
+	}
+	matched := declaredReadTypes(decl.Types, obs)
+	return decl, matched, len(matched) != 0
+}
+
+// specObjectReviewReadiness는 선언 없이 후보별 검토 명세(계약 §4-3)로 도는 객체 수준 읽기 비교(R1)의 대기 사유와 실행 입력이다.
+// 정책은 정책 저널의 운영자 답만 쓴다(선언 재사용 없음). 명세로 한 종류짜리 선언을 합성하고, 그 뒤 동결·E② 목적 규칙·E③ 실행·
+// 감독자 대조는 선언 경로와 같다. 표식(쓰기) 확정은 이 경로로 열지 않는다.
+func (b *urlPreparationRuntime) specObjectReviewReadiness(job *diagnosisprep.Job, rec productTargetRecord, obs *candidateAccessObservationView, candidateID int64, journal *productAccessPolicy) ([]string, *accessReviewPlan) {
+	var waiting []string
+	if journal != nil && journal.Choice != "unknown" && journal.Structured.ExpectedAccess != "owner_only" {
+		waiting = append(waiting, accessWaitPolicyNotOwnerOnly)
+	}
+	if obs == nil || obs.Method != "GET" || obs.Template == "" {
+		return append(waiting, accessWaitReviewSpec), nil
+	}
+	spec, _ := b.currentReviewSpec(rec, job, obs, candidateID, accessPolicyObject)
+	if !spec.complete(accessPolicyObject) {
+		waiting = append(waiting, accessWaitReviewSpec)
+	}
+	_, members := b.product.targets.verticalAccountLabels(rec.Target.ID)
+	roles := reviewSpecRolesFor(obs, spec.ownerAccount, members)
+	if !roles.ok {
+		waiting = append(waiting, accessWaitAccountsUnconfirmed)
+	}
+	if len(waiting) != 0 || journal == nil || journal.Choice == "unknown" {
+		return waiting, nil
+	}
+	decl, ok := reviewSpecDeclaration(rec, spec, accessPolicyObject, obs.Path, candidateID, roles.declOwner, roles.declCross)
+	if !ok {
+		return []string{accessWaitReviewSpec}, nil
+	}
+	// 명세 조회 틀로 관찰한 그 객체를 고른다(쓰기 없음). 틀이 관찰과 맞지 않으면 명세를 다시 묻는다.
+	object := readComparableObject(decl.Types, obs, candidateID)
+	digest := accessDeclarationDigest(decl)
+	if object.Ref == "" || digest == "" {
+		return []string{accessWaitReviewSpec}, nil
+	}
+	plan := &accessReviewPlan{kind: accessPolicyObject, record: rec, declaration: decl, declarationDigest: digest, policyDigest: journal.Digest,
+		candidate: e3contract.Candidate{Ref: accessReviewCandidateRef(candidateID), Method: obs.Method, PathPattern: decl.Types[0].Read.PathTemplate},
+		object:    object, direction: roles.direction, owner: roles.owner, cross: roles.cross,
+		applied: appliedOperatorPolicy(report.AccessClassBOLA, true, job, candidateID, journal)}
+	plan.applied.ReadDirection, plan.applied.OwnerAccountLabel, plan.applied.CrossAccountLabel = string(roles.direction), roles.owner, roles.cross
+	return nil, plan
+}
+
+// reviewSpecRoles는 검토 명세 경로의 선언 짝(A·B)과 실행 역할이다.
+type reviewSpecRoles struct {
+	declOwner, declCross string
+	direction            e3contract.ReadDirection
+	owner, cross         string
+	ok                   bool
+}
+
+// reviewSpecRolesFor는 검토 명세 경로의 계정 짝을 고른다. 짝은 지금 자격 판 일반 회원 진술 계정(이름순)에서만 고른다(D2·D5).
+// 선언 짝의 A는 후보 관찰을 만든 계정(회원일 때), B는 다른 회원이다 — 객체 주인이 알려진 회원(모델 제안 대조에서 소유자 값이 그
+// 계정 저장 신원과 같았음, 아니면 원본 관찰의 값 주인 기록 하나)이면 그 계정을 B로 두고 관찰 방향(소유 = 그 계정, 교차 = 요청
+// 계정)으로 돈다. 주인을 모르면 선언 방향(A가 소유)이다. 주인 판단은 역할 고르기에만 쓰고, 소유 근거는 실행 때 E③가 확인한다.
+func reviewSpecRolesFor(obs *candidateAccessObservationView, ownerAccount string, members []string) reviewSpecRoles {
+	member := func(label string) bool { return label != "" && containsString(members, label) }
+	other := func(not string) string {
+		for _, m := range members {
+			if m != not {
+				return m
+			}
+		}
+		return ""
+	}
+	requester, known := "", ""
+	if obs != nil && member(obs.AccountLabel) {
+		requester = obs.AccountLabel
+	}
+	switch {
+	case member(ownerAccount):
+		known = ownerAccount
+	case obs != nil && len(obs.valueOwners) == 1 && member(obs.valueOwners[0]):
+		known = obs.valueOwners[0]
+	}
+	var r reviewSpecRoles
+	switch {
+	case requester != "" && known != "" && known != requester:
+		r = reviewSpecRoles{declOwner: requester, declCross: known, direction: e3contract.ReadDirectionObservation, owner: known, cross: requester}
+	case requester != "":
+		r = reviewSpecRoles{declOwner: requester, declCross: other(requester), direction: e3contract.ReadDirectionDeclaration}
+	case known != "":
+		r = reviewSpecRoles{declOwner: known, declCross: other(known), direction: e3contract.ReadDirectionDeclaration}
+	case len(members) >= 2:
+		r = reviewSpecRoles{declOwner: members[0], declCross: members[1], direction: e3contract.ReadDirectionDeclaration}
+	}
+	if r.direction == e3contract.ReadDirectionDeclaration {
+		r.owner, r.cross = r.declOwner, r.declCross
+	}
+	r.ok = r.declOwner != "" && r.declCross != "" && r.declOwner != r.declCross
+	return r
 }
 
 // readReviewRoles는 읽기 기반 비교(R1)의 소유·교차 계정을 정한다(결정안 §1). 원본 관찰의 값 주인 기록이 계정 하나이고, 그 계정과

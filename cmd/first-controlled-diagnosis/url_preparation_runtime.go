@@ -49,6 +49,12 @@ type urlPreparationRuntime struct {
 	candidateWG      sync.WaitGroup
 	followupWorkers  map[int64]context.CancelFunc
 	followupWG       sync.WaitGroup
+	// reviewSpecProposing·reviewSpecFailed는 검토 명세 모델 제안의 진행 중·실패 표시다(메모리 전용, 계약 selected-access-review §4-3).
+	reviewSpecMu        sync.Mutex
+	reviewSpecProposing map[reviewSpecKey]bool
+	reviewSpecFailed    map[reviewSpecKey]bool
+	// reviewSpecChoiceCache는 검토 명세 선택지(원래 회차 신원 후보 경로·원본 응답 칸 경로)다. 끝난 회차 기록이라 바뀌지 않는다.
+	reviewSpecChoiceCache map[string]reviewSpecChoices
 }
 
 func newURLPreparationRuntime(ctx context.Context, path string) (*urlPreparationRuntime, error) {
@@ -1071,6 +1077,11 @@ func (b *urlPreparationRuntime) ServeHTTP(w http.ResponseWriter, r *http.Request
 	// 후보별 접근통제 정책 확인(계약 access-policy-confirmation §6): 후보·원본 관찰·실행 결속·대상 정책을 함께 읽는다.
 	if candidate, ok := candidateAccessPolicyRoute(r.URL.Path); ok {
 		b.serveCandidateAccessPolicy(w, r, auth.Job, candidate)
+		return
+	}
+	// 후보별 검토 명세 운영자 답(계약 selected-access-review §4-3): 정책 확인과 같은 작업 결속·후보 관찰을 읽는다.
+	if candidate, ok := candidateAccessReviewSpecRoute(r.URL.Path); ok {
+		b.serveCandidateAccessReviewSpec(w, r, auth.Job, candidate)
 		return
 	}
 	// 작업대 실데이터(통제 정책·전송 통제 흐름)는 실행 결속 디렉터리에서 직접 읽는다(계약 workbench-live-data §3·§4).

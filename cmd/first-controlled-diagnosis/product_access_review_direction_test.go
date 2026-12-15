@@ -124,14 +124,15 @@ func TestReadPlanAccounts(t *testing.T) {
 
 // 결정안 §3·§4 보류(지금 동작을 고정하는 회귀, §8-4). 값 주인 기록은 종류 맞춤·정책 범위를 넓히지 않는다.
 func TestWordIDMatchingRegressionWithValueOwnerRecord(t *testing.T) {
-	// 표식 종류만 선언 + 낱말 ID 관찰 + 값 주인 기록 → 종류에 맞지 않는다.
+	// 표식 종류만 선언 + 낱말 ID 관찰 + 값 주인 기록 → 종류에 맞지 않는다. 맞는 선언 종류가 없으면 2026-12-15부터 후보별 검토
+	// 명세 경로라(계약 selected-access-review §4-3) 명세가 없는 동안 계획 없이 review_spec_needed로 기다린다.
 	b, job, _, _ := directionTestRuntime(t, declarationTestInput())
 	for _, path := range []string{"/app/notes/noteAlpha", "/app/notes/featured"} {
 		obs := directionObs(path, "tester-a", "tester-b")
 		if obs.Template != path {
 			t.Fatalf("틀 추정이 바뀜(시험 전제): %s → %s", path, obs.Template)
 		}
-		if w, plan := b.accessReviewReadiness(job, obs, 7, nil); plan != nil || !containsAll(w, accessWaitDeclarationType) {
+		if w, plan := b.accessReviewReadiness(job, obs, 7, nil); plan != nil || !containsAll(w, accessWaitReviewSpec) {
 			t.Fatalf("%s: 표식 종류로 맞춤 %v %+v", path, w, plan)
 		}
 	}

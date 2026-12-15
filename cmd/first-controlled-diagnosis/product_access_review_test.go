@@ -33,7 +33,8 @@ func TestAccessReviewReadiness(t *testing.T) {
 		t.Helper()
 		return b.accessReviewReadiness(job, o, 7, journal)
 	}
-	if w, plan := waitFor(obs, nil); plan != nil || !containsAll(w, accessWaitDeclarationMissing) {
+	// 선언이 없으면 후보별 검토 명세 경로다(계약 §4-3): 명세·역할 진술이 없는 동안 계획 없이 기다린다.
+	if w, plan := waitFor(obs, nil); plan != nil || !containsAll(w, accessWaitReviewSpec) || containsAll(w, accessWaitDeclarationMissing) {
 		t.Fatalf("no declaration: %v %v", w, plan)
 	}
 	if _, err := r.putDeclaration("ARTEX", target.ID, target.Revision, declarationTestInput()); err != nil {
@@ -64,7 +65,8 @@ func TestAccessReviewReadiness(t *testing.T) {
 	if !b.accessReviewPlanCurrent(job, obs, 7, plan) {
 		t.Fatal("unchanged plan rejected")
 	}
-	if w, plan := waitFor(&candidateAccessObservationView{Method: "GET", Path: "/app/posts/5", Template: "/app/posts/{id}"}, nil); plan != nil || !containsAll(w, accessWaitDeclarationType) {
+	// 선언 종류와 맞지 않는 후보는 검토 명세 경로로 기다린다(계약 §4-3, 선언 재사용 없음).
+	if w, plan := waitFor(&candidateAccessObservationView{Method: "GET", Path: "/app/posts/5", Template: "/app/posts/{id}"}, nil); plan != nil || !containsAll(w, accessWaitReviewSpec) {
 		t.Fatalf("unmatched type: %v", w)
 	}
 	if w, plan := waitFor(&candidateAccessObservationView{Method: "DELETE", Path: "/app/notes/5", Template: "/app/notes/{id}"}, nil); plan != nil || !containsAll(w, accessWaitDeclarationType) {
@@ -235,7 +237,7 @@ func TestFunctionReviewReadiness(t *testing.T) {
 		t.Helper()
 		return b.reviewReadiness(accessPolicyFunction, job, o, 11, journal)
 	}
-	if w, plan := waitFor(obs, nil); plan != nil || !containsAll(w, accessWaitDeclarationMissing, accessWaitAdminMissing, accessWaitAccountsUnconfirmed) {
+	if w, plan := waitFor(obs, nil); plan != nil || !containsAll(w, accessWaitReviewSpec, accessWaitAdminMissing, accessWaitAccountsUnconfirmed) {
 		t.Fatalf("no declaration or roles: %v %v", w, plan)
 	}
 	if _, err := r.putDeclaration("ARTEX", target.ID, target.Revision, declarationTestInput()); err != nil {

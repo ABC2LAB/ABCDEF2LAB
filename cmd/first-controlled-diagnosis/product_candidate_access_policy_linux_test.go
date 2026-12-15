@@ -136,9 +136,11 @@ func TestCandidateAccessPolicyView(t *testing.T) {
 	if o := v.Observation; o == nil || o.Path != "/api/Orders/5" || o.AccountLabel != "tester-b" || o.AccountRole != "member" || o.StatusCode != 200 {
 		t.Fatalf("observation: %+v", v.Observation)
 	}
-	// 객체 수준 후보의 남은 것은 후속 검토 대기 사유다(선언 없음). 정책 질문은 고른 뒤에만 화면에 보인다(selected-access-review §6).
-	if v.VerificationReady || !containsAll(v.Missing, accessMissingPolicy, accessWaitDeclarationMissing) || containsAll(v.Missing, accessMissingFollowup) {
-		t.Fatalf("readiness: %+v", v)
+	// 객체 수준 후보의 남은 것은 후속 검토 대기 사유다(선언 없음 → 검토 명세 대기, selected-access-review §4-3). 정책 질문은 고른
+	// 뒤에만 화면에 보인다(§6). 명세 상태는 운영자 답 필요이고 신원·객체 질문을 낸다.
+	if v.VerificationReady || !containsAll(v.Missing, accessMissingPolicy, accessWaitReviewSpec) || containsAll(v.Missing, accessMissingFollowup) ||
+		v.ReviewSpec == nil || v.ReviewSpec.Status != reviewSpecStatusNeedsAnswer || len(v.ReviewSpec.Questions) != 2 {
+		t.Fatalf("readiness: %+v %+v", v, v.ReviewSpec)
 	}
 	// 모름 → policy_unknown(질문은 그대로, 확정 근거 아님)
 	src := accessPolicySource{TaskID: "9", CandidateID: 1, EvidenceDigest: strings.Repeat("d", 64), CallRef: "call-1"}
@@ -157,7 +159,7 @@ func TestCandidateAccessPolicyView(t *testing.T) {
 	if v.Status != accessStatusAvailable || v.Policy == nil || !v.Policy.Reused || v.Policy.Structured.ExpectedAccess != "owner_only" {
 		t.Fatalf("reuse: %+v", v)
 	}
-	if containsAll(v.Missing, accessMissingPolicy) || !containsAll(v.Missing, accessWaitDeclarationMissing) || v.VerificationReady {
+	if containsAll(v.Missing, accessMissingPolicy) || !containsAll(v.Missing, accessWaitReviewSpec) || v.VerificationReady {
 		t.Fatalf("missing after owner_only: %+v", v.Missing)
 	}
 	// 기능 수준 후보는 다른 범위라 질문이 따로 뜨고, 수직 비교(D1) 준비 조건을 따로 본다: 가변 조각 경로는 관찰한 구체 경로 그대로

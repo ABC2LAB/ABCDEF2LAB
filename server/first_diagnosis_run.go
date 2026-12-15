@@ -228,7 +228,8 @@ func saveDiagnosisRunRecordGoal(ctx context.Context, pool *sql.DB, task int64, s
 }
 
 // saveDiagnosisRunRecordDeclared는 saveDiagnosisRunRecordGoal에 회차 시작 때 받은 선언 객체 조회 틀(objectPaths)을 더한다. 짝이
-// 없는 객체 수준 후보의 주장 요청은 그 틀에 맞아 객체 ID가 뽑힐 때만 원본으로 고른다(최민준 리뷰 2026-12-09). 틀이 없으면 고르지 않는다.
+// 없는 객체 수준 후보의 주장 요청은 그 틀에 맞아 객체 ID가 뽑힐 때만 원본으로 고른다(최민준 리뷰 2026-12-09). 틀이 없으면 관찰 틀
+// 대체 맞춤(claimedObjectPath, 2026-12-15)이다.
 func saveDiagnosisRunRecordDeclared(ctx context.Context, pool *sql.DB, task int64, state requestApprovalRunState, model *llmpolicy.OpenRouterUsage, result *diagnosis.RunResult, goal *diagnosisGoalDigests, objectPaths []string, trusted ...[]e2runner.TrustedResult) error {
 	if ctx == nil || pool == nil || task <= 0 || !validDiagnosisRun(state) || !validDiagnosisRunResult(state, result) {
 		return ErrFirstDiagnosisOutcome
@@ -271,7 +272,7 @@ func saveDiagnosisRunRecordDeclared(ctx context.Context, pool *sql.DB, task int6
 			// 검토가 확인). 기능 수준: 객체 수준 후보가 없는 호출에서 주장과 같은 귀속 2xx 요청(역할 정책은 후속 검토가 확인). 못 고르면
 			// 그 호출은 지금처럼 저장하지 않는다.
 			picks := candidateverify.SelectedEvidenceAttempts(candidates, trusted[0], candidateObjectLevel, candidateverify.FunctionLevelCandidate,
-				candidateverify.DeclaredObjectPath(objectPaths))
+				claimedObjectPath(objectPaths))
 			noCrossReference = candidateverify.CrossAccountReferenceAbsent(candidates, trusted[0], picks, candidateObjectLevel)
 			functionClaim = candidateverify.FunctionClaimUnavailable(candidates, trusted[0], picks, candidateObjectLevel, candidateverify.FunctionLevelCandidate)
 			preparationGap = candidateverify.PreparationGaps(candidates, trusted[0], picks, candidateObjectLevel, candidateverify.FunctionLevelCandidate)
@@ -569,4 +570,14 @@ func (s *FirstDiagnosisSupervisor) goalDigests() *diagnosisGoalDigests {
 	}
 	copy := *s.goal
 	return &copy
+}
+
+// claimedObjectPath는 짝이 없는 객체 수준 후보의 주장 요청을 고를 경로 판단이다(계약 access-policy-confirmation §2). 선언 경로 ID
+// 조회 틀이 있으면 그 틀이고, 없으면(2026-12-15 선언 화면 제거 — 선언 없는 대상) 주장 경로의 관찰 틀에 식별자 모양 조각이 정확히
+// 하나일 때다. 낱말 ID·고정 경로는 고르지 않는다(짝 고르기는 그대로). 고른 요청은 후속 검토의 비교 대상일 뿐 소유 근거가 아니다.
+func claimedObjectPath(objectPaths []string) func(string) bool {
+	if declared := candidateverify.DeclaredObjectPath(objectPaths); declared != nil {
+		return declared
+	}
+	return func(path string) bool { return strings.Count(AccessPolicyTemplate(path), "{id}") == 1 }
 }

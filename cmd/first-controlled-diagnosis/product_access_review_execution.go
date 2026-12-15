@@ -139,6 +139,15 @@ func (b *urlPreparationRuntime) executeAccessReview(ctx context.Context, request
 	}
 	body, _ := b.candidateAccessView(job, read)
 	obs := b.candidateAccessObservation(job, read)
+	if !body.VerificationReady && obs != nil && containsString(body.Missing, accessWaitReviewSpec) && body.ReviewSpec != nil &&
+		(body.ReviewSpec.Proposal == nil || body.ReviewSpec.Proposal.State == reviewRejectModelUnavailable) {
+		// 선언 없이 도는 후속 검토의 기술 칸을 모델에 한 번 묻는다(계약 §4-3). 제안은 저장 응답과 대조해 맞는 칸만 받고, 못 받은
+		// 칸은 운영자 질문으로 남는다. 모델을 못 써도 대기는 그대로다(송신 없음).
+		if err := b.proposeAccessReviewSpec(ctx, pool, requestID, ownerReq, job, read, body.Kind, obs); err != nil {
+			log.Printf("[access-review] 요청 %d 검토 명세 제안 없음(운영자 질문으로 대기)", requestID)
+		}
+		body, _ = b.candidateAccessView(job, read)
+	}
 	if !body.VerificationReady || obs == nil {
 		// 대기는 판정이 아니다. 선택 기록(step 1)은 그대로 두고, 정책 답변·조건 변경 뒤 다시 예약한다.
 		return body.Missing, nil

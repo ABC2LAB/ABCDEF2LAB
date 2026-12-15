@@ -80,6 +80,11 @@ func TestManagementBridgeRouteClosure(t *testing.T) {
 		{"GET", "/api/tasks/42/candidates/7/access-policy?x=1", false},
 		{"GET", "/api/tasks/42/candidates/x/access-policy", false},
 		{"POST", "/api/tasks/42/candidates/7/access-policy/extra", false},
+		// 검토 명세 운영자 답(계약 selected-access-review §4-3): POST만.
+		{"POST", "/api/tasks/42/candidates/7/access-review-spec", true},
+		{"GET", "/api/tasks/42/candidates/7/access-review-spec", false},
+		{"POST", "/api/tasks/42/candidates/7/access-review-spec?x=1", false},
+		{"POST", "/api/tasks/42/candidates/07/access-review-spec", false},
 		{"GET", "/api/tasks/42/accounts", false},
 		{"GET", "/api/report/diagnostic?task=42&audience=internal&download=1", true},
 		{"GET", "/api/report/diagnostic?task=42&audience=internal&format=docx", true},

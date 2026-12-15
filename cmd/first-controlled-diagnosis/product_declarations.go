@@ -162,18 +162,7 @@ func declarationScopeField(rec productTargetRecord, d e3contract.Declaration) st
 	for _, m := range rec.Target.Methods {
 		methods[m] = true
 	}
-	within := func(p string) bool {
-		v, err := diagnosisprep.CanonicalInput(diagnosisprep.Input{TargetURL: rec.Target.Origin + p, ProfileID: "target"})
-		if err != nil || v.TargetURL != rec.Target.Origin+p {
-			return false
-		}
-		for _, prefix := range rec.Target.PathPrefixes {
-			if urlPathWithin(p, prefix) {
-				return true
-			}
-		}
-		return false
-	}
+	within := func(p string) bool { return targetPathWithin(rec, p) }
 	if !methods["GET"] || !within(d.Identity.Path) {
 		return "identity.path"
 	}
@@ -200,4 +189,18 @@ func declarationScopeField(rec productTargetRecord, d e3contract.Declaration) st
 		}
 	}
 	return ""
+}
+
+// targetPathWithin은 경로가 대상 승인 범위(정준 경로, 승인 경로 접두) 안인지다. 선언 저장·검토 명세 답이 같은 규칙을 쓴다.
+func targetPathWithin(rec productTargetRecord, p string) bool {
+	v, err := diagnosisprep.CanonicalInput(diagnosisprep.Input{TargetURL: rec.Target.Origin + p, ProfileID: "target"})
+	if err != nil || v.TargetURL != rec.Target.Origin+p {
+		return false
+	}
+	for _, prefix := range rec.Target.PathPrefixes {
+		if urlPathWithin(p, prefix) {
+			return true
+		}
+	}
+	return false
 }

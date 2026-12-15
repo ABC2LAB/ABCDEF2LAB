@@ -39,14 +39,24 @@ func (b *urlPreparationRuntime) issue(l *urlLoadedProfile, jobID string, actual 
 }
 
 // issueAccessReview는 운영자가 고른 접근통제 후보 하나의 후속 E③ 검토 실행 권위를 발급한다(계약 selected-access-review §4·§5).
-// 최초 회차와 달리 지금 대상 판의 유효 선언을 동결하고 E③ 목적 규칙·몫을 싣는다. 선언이 없으면 발급하지 않는다. 기능 수준 후보
-// (BFLA D1)는 수평 생성·조회 규칙 대신 신원·고른 기능 GET 규칙만 싣는다.
+// 최초 회차와 달리 계획의 선언(선언 경로면 지금 유효 선언, 검토 명세 경로면 명세로 합성한 선언 — §4-3)을 동결하고 E③ 목적 규칙·
+// 몫을 싣는다. 계획 선언이 지금 대상 판·승인 범위와 맞지 않으면 발급하지 않는다. 표식(쓰기) 확정은 지금 유효 선언이 있고 계획
+// 선언이 바로 그 선언일 때만이다. 기능 수준 후보(BFLA D1)는 수평 생성·조회 규칙 대신 신원·고른 기능 GET 규칙만 싣는다.
 func (b *urlPreparationRuntime) issueAccessReview(l *urlLoadedProfile, jobID string, actual server.FirstDiagnosisPreparedTask, plan *accessReviewPlan) (launchConfig, error) {
 	if l == nil || l.productTarget == nil || l.productRegistry == nil || l.productConnection == nil || l.policy.Workflow != nil || plan == nil {
 		return launchConfig{}, errPreparation
 	}
-	if _, active := l.productRegistry.activeDeclaration(*l.productTarget); !active {
+	rec := *l.productTarget
+	if plan.declaration.Validate() != nil || plan.declaration.TargetRef != rec.Target.ID ||
+		plan.declaration.TargetApprovalRevision != targetApprovalRevision(rec.Target.Revision) ||
+		declarationScopeField(rec, plan.declaration) != "" || accessDeclarationDigest(plan.declaration) != plan.declarationDigest {
 		return launchConfig{}, errPreparation
+	}
+	if plan.kind != accessPolicyFunction && plan.object.Ref == "" {
+		active, ok := l.productRegistry.activeDeclaration(rec)
+		if !ok || accessDeclarationDigest(active) != plan.declarationDigest {
+			return launchConfig{}, errPreparation
+		}
 	}
 	if plan.kind == accessPolicyFunction {
 		return b.issueForPurpose(l, jobID, actual, issueFunctionReviewRun, "", plan)
@@ -54,7 +64,7 @@ func (b *urlPreparationRuntime) issueAccessReview(l *urlLoadedProfile, jobID str
 	if plan.object.Ref != "" {
 		return b.issueForPurpose(l, jobID, actual, issueObjectReviewRun, "", plan)
 	}
-	return b.issueForPurpose(l, jobID, actual, issueAccessReviewRun, "", nil)
+	return b.issueForPurpose(l, jobID, actual, issueAccessReviewRun, "", plan)
 }
 
 // issueSelectedCandidate mints a fresh E② authority for an approved non-IDOR
@@ -210,7 +220,13 @@ func (b *urlPreparationRuntime) issueForPurpose(l *urlLoadedProfile, jobID strin
 		}
 	}
 	if purpose.reviewPurpose() && l.productTarget != nil && l.productRegistry != nil {
-		if declaration, active := l.productRegistry.activeDeclaration(*l.productTarget); active {
+		declaration, active := l.productRegistry.activeDeclaration(*l.productTarget)
+		if function != nil {
+			// 준비 조건이 고른 계획 선언을 그대로 동결한다(검토 명세 경로는 합성 선언, 계약 selected-access-review §4-3). 실행 결속
+			// 행·감독자 대조의 선언 digest가 이 동결본과 같다(checkAccessReviewAuthority).
+			declaration, active = function.declaration, true
+		}
+		if active {
 			e3Declaration, e3Declared = declaration, true
 			frozen, frozenPolicy, err := freezeDeclaration(declaration, jobID, policy.ValidFrom, policy.ValidUntil,
 				l.productTarget.Target.ApprovedAt, l.productTarget.Target.ExpiresAt)

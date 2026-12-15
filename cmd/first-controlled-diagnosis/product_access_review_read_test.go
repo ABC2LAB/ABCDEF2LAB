@@ -324,9 +324,9 @@ func TestObjectReadDeclaredTemplateMatchesWordAndEncodedIDs(t *testing.T) {
 	if got := declaredReadTypes(append(in.Types, numeric, numeric), numericObs); len(got) != 2 || readComparableObject(got, numericObs, 9).Ref != "" {
 		t.Fatalf("같은 고정 조회 종류 둘을 하나로 선택: %+v", got)
 	}
-	// 위험 인코딩 조각·쿼리가 붙은 경로 ID 요청은 묶지 않는다.
+	// 위험 인코딩 조각·쿼리가 붙은 경로 ID 요청은 선언 종류로 묶지 않는다(맞는 종류가 없어 검토 명세 경로로 기다린다, §4-3).
 	for _, obs := range []*candidateAccessObservationView{observed("/app/orders/a%2fb", ""), observed("/app/orders/orderAlpha", "x=1", "x"), observed("/app/orders/a/b", "")} {
-		if w, plan := b.accessReviewReadiness(job, obs, 9, nil); plan != nil || !containsAll(w, accessWaitDeclarationType) {
+		if w, plan := b.accessReviewReadiness(job, obs, 9, nil); plan != nil || !containsAll(w, accessWaitReviewSpec) {
 			t.Fatalf("%s?%s: %v %+v", obs.Path, obs.query, w, plan)
 		}
 	}

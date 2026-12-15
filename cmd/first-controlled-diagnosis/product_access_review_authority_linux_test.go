@@ -60,7 +60,7 @@ func issuedAccessReviewLaunch(t *testing.T) (launchConfig, transmit.Scope, strin
 	if err := loaded.prepareTargetConnection(t.Context(), nil, job); err != nil {
 		t.Fatal(err)
 	}
-	plan := &accessReviewPlan{kind: accessPolicyObject}
+	plan := activeDeclarationPlan(loaded)
 	if _, reason := openAccessReviewFor(&loaded.policy, plan, *loaded.productTarget); reason != "" {
 		t.Fatalf("사전 승인 원본을 열지 못함: %s", reason)
 	}

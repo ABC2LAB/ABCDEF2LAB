@@ -101,6 +101,10 @@ type candidateAccessObservationView struct {
 	// valueOwners는 원본 관찰의 값 주인 기록(url_value_account_refs)을 원래 회차 결속 계정 판으로 푼 라벨이다(결정안 §1). 풀리지
 	// 않은 판은 빈 라벨로 남는다. 읽기 비교의 역할을 고르는 데만 쓰고 소유 근거가 아니다. 화면 응답에는 싣지 않는다.
 	valueOwners []string
+	// attemptRef는 원본 관찰의 시도 ID다(검토 명세 대조·선택지가 원래 회차 기록을 읽는 열쇠). 화면 응답에는 싣지 않는다.
+	attemptRef string
+	// evidenceDigest는 후보 근거 digest다(검토 명세 키, 계약 selected-access-review §4-3). 화면 응답에는 싣지 않는다(본문 evidence_digest와 같다).
+	evidenceDigest string
 	// declarationPublic는 이 후보의 현재 판정 근거 시도가 선언 재사용 정책으로 돌아 세션 없는 요청에도 열림으로 끝났다는 뜻이다
 	// (server.CandidateAccessObservation.DeclarationPublicResponse). 화면 응답에는 싣지 않고 대기 사유로만 보인다.
 	declarationPublic bool
@@ -141,6 +145,9 @@ type candidateAccessPolicyBody struct {
 	// 값이다(호출 공유·주장 요청 없음·응답 실패·계정 귀속 없음, candidateverify.PreparationGaps, 작업 73 A3). 상태와 질문·준비
 	// 조건은 바꾸지 않는다: 운영자가 다음에 무엇을 볼지 알게 하는 설명이다. 모르면 빠진다.
 	ObservationGap string `json:"observation_gap,omitempty"`
+	// ReviewSpec은 선언 없이 도는 후속 검토의 후보별 검토 명세 상태다(계약 selected-access-review §4-3, access-policy-confirmation §6).
+	// 객체·기능 수준이고 조회(GET) 관찰이 있는 후보에만 있다. 선언 경로(이전 호환)면 status=declaration이다.
+	ReviewSpec *candidateReviewSpecView `json:"review_spec,omitempty"`
 }
 
 func (b *urlPreparationRuntime) serveCandidateAccessPolicy(w http.ResponseWriter, r *http.Request, job *diagnosisprep.Job, candidateID int64) {
@@ -323,11 +330,20 @@ func (b *urlPreparationRuntime) candidateAccessView(job *diagnosisprep.Job, read
 	if err == nil && ok {
 		journal = &policy
 	}
+	declared := false
+	if rec, approved := b.product.targets.approvedRecord("ARTEX", job.Scope.TargetRef); approved {
+		if out.Kind == accessPolicyFunction {
+			_, declared = b.product.targets.activeDeclaration(rec)
+		} else {
+			_, _, declared = b.objectDeclarationMatched(rec, obs)
+		}
+	}
 	if out.Kind == accessPolicyFunction {
 		waiting, _ = b.functionReviewReadiness(job, obs, c.ID, journal)
 	} else {
 		waiting, _ = b.accessReviewReadiness(job, obs, c.ID, journal)
-		if journal == nil && err == nil && !containsString(waiting, accessWaitDeclarationMissing) && !containsString(waiting, accessWaitDeclarationType) &&
+		// 선언 재사용은 선언 경로(지금 유효 선언의 종류가 관찰과 맞음)에서만이다. 검토 명세 경로는 운영자 정책 답만 쓴다(§4-3).
+		if journal == nil && err == nil && declared && !containsString(waiting, accessWaitDeclarationType) &&
 			!containsString(waiting, accessWaitAnonymousOpenPolicy) {
 			// 정책 저널에 답이 없어도 지금 선언의 맞는 종류가 owner_only면 그 확인을 재사용하고 다시 묻지 않는다(계약 selected-access-review §3).
 			decl := b.declarationFor(job)
@@ -345,6 +361,7 @@ func (b *urlPreparationRuntime) candidateAccessView(job *diagnosisprep.Job, read
 		out.Missing = append(out.Missing, accessMissingRole)
 	}
 	out.Missing = append(out.Missing, waiting...)
+	out.ReviewSpec = b.reviewSpecViewFor(job, obs, c.ID, out.Kind, declared)
 	// 요청 계정 역할 재확인은 후속 비교 입력이 아니다(수평은 선언의 소유·교차 계정, 수직은 관리자·일반 사용자 진술 계정으로 돈다).
 	// 표시만 하고 막지 않는다.
 	out.VerificationReady = !containsString(out.Missing, accessMissingPolicy) && len(waiting) == 0
@@ -401,7 +418,7 @@ func (b *urlPreparationRuntime) candidateAccessObservation(job *diagnosisprep.Jo
 	o := read.Original.Source.Observation
 	view := &candidateAccessObservationView{Method: o.Method, AuthContext: o.RequestAuthContext, StatusCode: o.StatusCode,
 		queryKeys: append([]string(nil), o.RequestQueryKeys...), dataPaths: functionDataPathsOf(read.Original.ResponseEvidence),
-		declarationPublic: read.DeclarationPublicResponse}
+		declarationPublic: read.DeclarationPublicResponse, evidenceDigest: read.Candidate.EvidenceDigest, attemptRef: o.AttemptRef}
 	binding, err := openRunBinding(b.config.RunsDir, job.ID)
 	if err != nil {
 		return view
@@ -462,4 +479,125 @@ func functionDataPathsOf(ev *candidateverify.SelectedResponseEvidence) []string 
 		out = out[:maxFunctionDataPaths]
 	}
 	return out
+}
+
+// candidateAccessReviewSpecRoute는 경로가 검토 명세 답 API인지와 후보 번호다(계약 access-policy-confirmation §6).
+func candidateAccessReviewSpecRoute(path string) (int64, bool) {
+	tail, ok := strings.CutPrefix(path, "/api/tasks/")
+	if !ok {
+		return 0, false
+	}
+	parts := strings.Split(tail, "/")
+	if len(parts) != 4 || parts[1] != "candidates" || parts[3] != "access-review-spec" {
+		return 0, false
+	}
+	id, err := strconv.ParseInt(parts[2], 10, 64)
+	if err != nil || id <= 0 || strconv.FormatInt(id, 10) != parts[2] {
+		return 0, false
+	}
+	return id, true
+}
+
+// serveCandidateAccessReviewSpec은 검토 명세 운영자 답을 받는다(POST만). 답은 후보·근거 digest에 묶인 운영자 진술로 남고, 송신
+// 승인이 아니다: 고른 후속 검토가 선택 대기 중이고 준비 조건이 다 차면 다시 예약할 뿐이다. 응답은 정책 확인 조회와 같은 모양이다.
+//
+//	POST /api/tasks/{task}/candidates/{candidate}/access-review-spec
+//	     {"evidence_digest","identity"?:{path,subject_id_path},"object"?:{read_path_template?,id_query?,owner_path,owner_only_fields}}
+func (b *urlPreparationRuntime) serveCandidateAccessReviewSpec(w http.ResponseWriter, r *http.Request, job *diagnosisprep.Job, candidateID int64) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodPost {
+		writeAccessPolicyError(w, http.StatusMethodNotAllowed, "invalid_access_review_spec")
+		return
+	}
+	if job == nil || job.Scope == nil || job.Scope.TargetRef == "" || b.product == nil || b.product.targets == nil {
+		writeAccessPolicyError(w, http.StatusConflict, "access_policy_target_unavailable")
+		return
+	}
+	var input struct {
+		EvidenceDigest string              `json:"evidence_digest"`
+		Identity       *reviewSpecIdentity `json:"identity,omitempty"`
+		Object         *reviewSpecObject   `json:"object,omitempty"`
+	}
+	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	raw, readErr := io.ReadAll(http.MaxBytesReader(w, r.Body, 8<<10))
+	if err != nil || media != "application/json" || readErr != nil || r.URL.RawQuery != "" || e2config.StrictJSON(raw, &input) != nil ||
+		!urlDigestValid(input.EvidenceDigest) || input.Identity == nil && input.Object == nil {
+		writeAccessPolicyError(w, http.StatusBadRequest, "invalid_access_review_spec")
+		return
+	}
+	if input.Object != nil {
+		fields := append([]string{}, input.Object.OwnerOnlyFields...)
+		sort.Strings(fields)
+		input.Object.OwnerOnlyFields = fields
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	task, err := strconv.ParseInt(job.TaskID, 10, 64)
+	if err != nil {
+		writeAccessPolicyError(w, http.StatusBadRequest, "invalid_access_review_spec")
+		return
+	}
+	pool, err := b.candidateDatabase(ctx)
+	if err != nil {
+		writeAccessPolicyError(w, http.StatusServiceUnavailable, "access_policy_storage_unavailable")
+		return
+	}
+	defer pool.Close()
+	read, found, err := server.ReadCandidateAccessObservation(ctx, pool, task, candidateID)
+	switch {
+	case err != nil:
+		log.Print("[access-review-spec] 후보 관찰을 읽지 못함")
+		writeAccessPolicyError(w, http.StatusServiceUnavailable, "access_policy_storage_unavailable")
+		return
+	case !found:
+		writeAccessPolicyError(w, http.StatusNotFound, "candidate_not_found")
+		return
+	}
+	view, scope := b.candidateAccessView(job, read)
+	switch {
+	case input.EvidenceDigest != read.Candidate.EvidenceDigest:
+		writeAccessPolicyError(w, http.StatusConflict, "candidate_evidence_changed")
+		return
+	case scope == nil || view.ReviewSpec == nil || view.ReviewSpec.Status == reviewSpecStatusDeclaration || view.Observation == nil:
+		writeAccessPolicyError(w, http.StatusConflict, "access_review_spec_not_applicable")
+		return
+	}
+	rec, ok := b.product.targets.approvedRecord("ARTEX", job.Scope.TargetRef)
+	if !ok {
+		writeAccessPolicyError(w, http.StatusConflict, "target_not_approved")
+		return
+	}
+	obs := view.Observation
+	stored := reviewStoredRun{identities: map[string]map[string]reviewStoredResponse{}}
+	if input.Object != nil {
+		stored = readReviewStoredRun(ctx, b.config.RunsDir, job.ID, obs.attemptRef)
+	}
+	if !validateReviewAnswer(view.Kind, input.Identity, input.Object, stored, obs) ||
+		!reviewSpecAnswerInScope(rec, input.Identity, input.Object, obs.Path) {
+		writeAccessPolicyError(w, http.StatusBadRequest, "invalid_access_review_spec")
+		return
+	}
+	_, err = b.product.targets.putAccessReviewSpec("ARTEX", rec.Target.ID, productAccessReviewSpec{Kind: view.Kind, Entry: reviewSpecEntryAnswer,
+		Identity: input.Identity, Object: input.Object, Source: accessPolicySource{TaskID: job.TaskID, CandidateID: read.Candidate.ID,
+			EvidenceDigest: read.Candidate.EvidenceDigest, CallRef: read.Candidate.CallRef}})
+	switch {
+	case errors.Is(err, errAccessReviewSpecInvalid):
+		writeAccessPolicyError(w, http.StatusBadRequest, "invalid_access_review_spec")
+		return
+	case err != nil && (err.Error() == "target_not_approved" || err.Error() == "target_not_found"):
+		writeAccessPolicyError(w, http.StatusConflict, err.Error())
+		return
+	case err != nil:
+		writeAccessPolicyError(w, http.StatusServiceUnavailable, "access_policy_storage_unavailable")
+		return
+	}
+	view, _ = b.candidateAccessView(job, read)
+	// 이 후보를 골라 둔 후속 검토(선택 대기)가 있으면 다시 예약한다. 고르지 않은 후보는 행이 없어 아무것도 시작되지 않는다.
+	if view.VerificationReady {
+		b.scheduleAccessReviewForCandidate(ctx, pool, task, candidateID)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(view); err != nil {
+		logLiveWriteError(r, "access-review-spec", err)
+	}
 }

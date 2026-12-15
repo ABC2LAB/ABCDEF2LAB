@@ -140,8 +140,10 @@ func managementLiveViewTask(r *http.Request) (string, bool) {
 	}
 	parts := strings.Split(tail, "/")
 	// 후보별 접근통제 정책 확인(계약 access-policy-confirmation §6): 조회(GET)와 운영자 답(POST, JSON 본문)만, 조회 조건 없음.
-	if len(parts) == 4 && parts[1] == "candidates" && parts[3] == "access-policy" && managementCandidateID.MatchString(parts[2]) &&
-		(r.Method == http.MethodGet || r.Method == http.MethodPost) {
+	// 검토 명세 운영자 답(계약 selected-access-review §4-3)은 POST만이다(상태는 정책 확인 조회가 함께 낸다).
+	if len(parts) == 4 && parts[1] == "candidates" && managementCandidateID.MatchString(parts[2]) &&
+		(parts[3] == "access-policy" && (r.Method == http.MethodGet || r.Method == http.MethodPost) ||
+			parts[3] == "access-review-spec" && r.Method == http.MethodPost) {
 		n, err := strconv.ParseInt(parts[0], 10, 64)
 		if err != nil || n <= 0 || strconv.FormatInt(n, 10) != parts[0] || r.URL.RawQuery != "" {
 			return "", false

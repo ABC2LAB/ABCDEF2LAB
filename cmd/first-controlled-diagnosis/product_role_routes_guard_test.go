@@ -76,6 +76,7 @@ var productRouteExclusions = map[string]string{
 	// DB 권한은 일반 실행 역할 검사(CheckFirstDiagnosisHTTPRuntimeDatabase)와 실제·합성 회차가 본다.
 	"control":                           "작업 일시정지·재개: 실행 중 엔진 제어",
 	"access-policy":                     "후보 정책 확인: 준비 서비스 handler가 설치 DSN 파일로 연 product_runtime 연결을 써 경로째 못 부름 — SQL은 '후보 정책 확인 판독(준비 서비스)' 단계가 같은 역할로 부름",
+	"access-review-spec":                "후보 검토 명세 답: 정책 확인과 같은 준비 서비스 handler·DSN 연결(후보 관찰 판독 SQL 같음, DB 쓰기 없음 — 답은 보호 저널) — SQL은 '후보 정책 확인 판독(준비 서비스)' 단계가 같은 역할로 부름",
 	"account-coverage":                  "계정별 진단 현황: 실행 결속 디렉터리 파일, DB 없음",
 	"control-policy":                    "통제 정책: 실행 결속 디렉터리 파일(liveDataView), DB 없음",
 	"e2-flow":                           "전송 통제 흐름: 실행 결속 디렉터리·Host 저널 파일, DB 없음",
