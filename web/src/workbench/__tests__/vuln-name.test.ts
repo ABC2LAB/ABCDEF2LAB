@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { vulnShortNames } from "../live/vulnName";
 
-describe("취약점 유형 짧은 이름(사용자 12/15 — IDOR 이면 IDOR, XSS 면 XSS)", () => {
+describe("취약점 유형 짧은 이름(사용자 12/15 — IDOR 이면 IDOR, XSS 면 XSS, 한글 말고 영어 표준 이름)", () => {
   it("저장된 실제 점검에서 모델이 적은 유형 글을 짧은 이름 하나로", () => {
     const cases: [string, string][] = [
       ["Insecure Direct Object Reference (IDOR)", "IDOR"],
@@ -13,8 +13,8 @@ describe("취약점 유형 짧은 이름(사용자 12/15 — IDOR 이면 IDOR, X
       // 접근통제 안의 IDOR 는 IDOR 로
       ["Broken Access Control - Insecure Direct Object Reference", "IDOR"],
       ["Broken Access Control / IDOR", "IDOR"],
-      ["Broken Access Control", "접근통제 미흡"],
-      ["broken_access_control", "접근통제 미흡"],
+      ["Broken Access Control", "Broken Access Control"],
+      ["broken_access_control", "Broken Access Control"],
       ["Stored Cross-Site Scripting (XSS)", "XSS"],
       ["Stored Cross-site Scripting (XSS) - Community Posts", "XSS"],
       ["Stored XSS", "XSS"],
@@ -23,17 +23,17 @@ describe("취약점 유형 짧은 이름(사용자 12/15 — IDOR 이면 IDOR, X
       // 함께 적힌 CORS 설정보다 CSRF 가 먼저
       ["CSRF (Cross-Site Request Forgery) + Misconfigured CORS", "CSRF"],
       ["ssrf", "SSRF"],
-      ["SQL Injection", "SQL 인젝션"],
-      ["open_redirect", "오픈 리다이렉트"],
-      ["Sensitive Information Exposure", "정보 노출"],
-      ["sensitive_data_exposure", "정보 노출"],
-      ["Information Exposure", "정보 노출"],
-      ["Security Misconfiguration", "보안 설정 오류"],
-      ["security_misconfiguration", "보안 설정 오류"],
-      ["Security Misconfiguration - Wildcard CORS", "보안 설정 오류"],
-      ["Missing Security Headers", "보안 설정 오류"],
-      ["Broken Authentication", "취약한 인증"],
-      ["Mass Assignment", "대량 할당"],
+      ["SQL Injection", "SQL Injection"],
+      ["open_redirect", "Open Redirect"],
+      ["Sensitive Information Exposure", "Sensitive Data Exposure"],
+      ["sensitive_data_exposure", "Sensitive Data Exposure"],
+      ["Information Exposure", "Sensitive Data Exposure"],
+      ["Security Misconfiguration", "Security Misconfiguration"],
+      ["security_misconfiguration", "Security Misconfiguration"],
+      ["Security Misconfiguration - Wildcard CORS", "Security Misconfiguration"],
+      ["Missing Security Headers", "Security Misconfiguration"],
+      ["Broken Authentication", "Broken Authentication"],
+      ["Mass Assignment", "Mass Assignment"],
     ];
     for (const [raw, name] of cases) expect([raw, vulnShortNames(raw)]).toEqual([raw, [name]]);
   });
@@ -43,7 +43,7 @@ describe("취약점 유형 짧은 이름(사용자 12/15 — IDOR 이면 IDOR, X
       vulnShortNames(
         "CWE-200 (Sensitive Information Exposure), CWE-287 (Improper Authentication), CWE-209 (Error Message Information Leak)",
       ),
-    ).toEqual(["정보 노출", "취약한 인증"]);
+    ).toEqual(["Sensitive Data Exposure", "Broken Authentication"]);
   });
 
   it("표에 없는 글은 지어내지 않고 모델 글 그대로 둔다", () => {
