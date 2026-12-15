@@ -371,7 +371,9 @@ describe("범위 확인", () => {
     expect(getPill).not.toHaveAttribute("aria-current");
     const write = within(insp).getByRole("checkbox", { name: "PUT /api/users/2 점검에 포함" });
     expect(write).not.toBeChecked();
-    expect(within(insp).getByText("제외")).toBeInTheDocument();
+    // 아직 안 넣은 데이터 변경 경로는 '제외'가 아니라 '승인 필요'(사용자 12/15 — 막힌 경로처럼 보였다)
+    expect(within(insp).getByText("승인 필요")).toBeInTheDocument();
+    expect(within(insp).queryByText("제외")).toBeNull();
     fireEvent.click(write);
     expect(write).toBeChecked();
     expect(within(insp).getByText("포함 / 보낼 때 승인")).toBeInTheDocument();

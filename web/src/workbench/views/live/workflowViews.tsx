@@ -1666,8 +1666,12 @@ function ScopeSelection({ flow, head }: { flow: WorkflowSnapshot; head: (start: 
     setGroup: (rows, on) => setMany(rows, on),
     dropped,
   };
-  /** 경로 딱지 (시안 scopeTag): 빠진 경로는 제외, 넣은 경로는 자동 포함 · 포함 · 보낼 때 승인. */
+  /**
+   * 경로 딱지 (시안 scopeTag): 고를 수 없거나 뺀 경로는 제외, 넣은 경로는 자동 포함 · 포함 / 보낼 때 승인. 데이터를 바꾸는
+   * 경로를 아직 안 넣었으면 '제외'가 아니라 '승인 필요'(가운데 알약 '승인', 위 거르기 '승인 필요'와 같은 말 — 사용자 12/15)
+   */
   const tag = (e: WorkflowEndpoint) => {
+    if (eligible(e) && !isOn(e) && e.change === "possible") return <span className={cx(s.tag, s.ap)}>승인 필요</span>;
     if (!eligible(e) || !isOn(e)) return <span className={cx(s.tag, s.ex)}>제외</span>;
     if (e.change === "possible") return <span className={cx(s.tag, s.ap)}>포함 / 보낼 때 승인</span>;
     return <span className={cx(s.tag, s.in)}>자동 포함</span>;
