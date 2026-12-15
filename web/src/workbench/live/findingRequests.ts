@@ -23,6 +23,17 @@ export function stepTitleOf(step: Pick<ReproductionStep, "title">): string | nul
 const STEP_OBS =
   /^실제 통제 요청 \S+ .+?: 전송 시도=(true|false), HTTP 상태=(\d+), 응답 완료=(true|false), 승인 판단=([A-Za-z_]+), 결과=([A-Za-z_]+)\./;
 export type StepObs = { sent: boolean; status: number; complete: boolean; decision: string; result: string };
+/** 서버 관찰 글 끝에 늘 붙는 맺음 문장. 요청마다 되풀이돼 화면 글에서는 뺀다(사용자 12/15 시연 영상) */
+const OBS_DISCLAIMER = /\s*이 관찰만으로 취약점이나 구현 기술을 확정하지 않는다\.?/g;
+/** 화면과 보고서에 보일 관찰 글: 맺음 문장을 뺀 서버 글 그대로 */
+export const observationText = (text: string) => text.replace(OBS_DISCLAIMER, "").trim();
+/** 사전 조건 기본 글('미확인: …')은 되풀이만 해서 두지 않는다(요청 보기 12/09, 보고서와 복사 글 12/15 사용자) */
+const UNKNOWN_PREREQ = /^미확인/;
+/** 보일 사전 조건: 비었거나 '미확인 …'이면 null */
+export function knownPrereq(text: string | null | undefined): string | null {
+  const t = text?.trim();
+  return t && !UNKNOWN_PREREQ.test(t) ? t : null;
+}
 export function stepObsOf(text: string): StepObs | null {
   const m = STEP_OBS.exec(text);
   if (!m) return null;

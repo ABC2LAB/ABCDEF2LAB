@@ -5,7 +5,7 @@
 
 import { Fragment, type ReactNode } from "react";
 
-import { type URLDiagnosisJob, urlReasonLabel } from "@/lib/diagnosis/diagnosis-url";
+import { URL_SERVICE_UNAVAILABLE_TEXT, type URLDiagnosisJob, urlReasonLabel } from "@/lib/diagnosis/diagnosis-url";
 
 import { cx } from "../../lib/cx";
 import { useNow } from "../../live/parts";
@@ -226,8 +226,11 @@ export function UrlFacts({ job }: { job: URLDiagnosisJob }) {
   );
 }
 
-/** 오류 글 · 결과 불명 · 재전송 금지 안내 (팀 화면과 같은 뜻). */
-export function UrlNotices() {
+/**
+ * 오류 글, 결과 불명, 재전송 금지 안내 (팀 화면과 같은 뜻). quiet 이면(새 점검, 사용자 12/15) 준비 서비스 503 글과 재전송 안내
+ * 줄을 띄우지 않는다 — 다른 오류 글(바쁨 까닭, 승인 필요 등)은 그대로
+ */
+export function UrlNotices({ quiet = false }: { quiet?: boolean } = {}) {
   const error = useUrl((st) => st.error);
   const uncertain = useUrl((st) => st.uncertain);
   const handle = useUrl((st) => st.handle);
@@ -235,13 +238,13 @@ export function UrlNotices() {
   const bound = !!handle?.startKey || !!handle?.bindingLocked;
   return (
     <>
-      {error ? (
+      {error && !(quiet && error === URL_SERVICE_UNAVAILABLE_TEXT) ? (
         <div className={cx(s.note, s.warn)} role="alert">
           <Icon name="alert" />
           <span>{error}</span>
         </div>
       ) : null}
-      {uncertain || (bound && job?.state === "ready") ? (
+      {!quiet && (uncertain || (bound && job?.state === "ready")) ? (
         <p className={s.help}>
           시작 / 모델 호출을 자동으로 다시 보내지 않습니다. 같은 진단의 상태를 다시 조회하세요. 미확인은 미실행을 뜻하지
           않습니다.

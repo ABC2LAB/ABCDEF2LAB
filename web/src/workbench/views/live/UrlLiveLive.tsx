@@ -49,6 +49,7 @@ import {
 } from "../../live/diagnosticCandidates";
 import type { E2RequestRow } from "../../live/e2Requests";
 import { clearFindingPick, pickFinding, usePickedFinding } from "../../live/findingPick";
+import { knownPrereq, observationText } from "../../live/findingRequests";
 import {
   approvalCounts,
   clockOf,
@@ -82,10 +83,10 @@ import {
   ModelSentences,
   stepHeading,
   summarySentences,
+  withoutNormalNote,
 } from "./DiagnosticEntrySections";
 import { RescanButton } from "./jobSummary";
 import { AccountAuthWarning, LoginMethodMissingWarning } from "./liveAccountWarnings";
-import { PriceCapsLine } from "./PriceCapsLine";
 import { ProductVerdictReport, productConfirmationSummary, useProductVerdicts } from "./productVerdictViews";
 import { useReportFollowup } from "./remediationFollowupView";
 import { ReportReadError } from "./runRows";
@@ -112,7 +113,7 @@ import {
   useUrlHost,
 } from "./urlParts";
 import { VerdictDetailCard } from "./VerdictDetailCard";
-import { crawlPct, PauseButton, useStopConfirm, WorkflowNotice, WorkflowReport } from "./workflowViews";
+import { crawlPct, PauseButton, useStopConfirm, WorkflowNotice } from "./workflowViews";
 
 /** 보고서 위치의 상위 화면 (작업대 / 끝난 점검 / 주소 / 보고서) */
 const FINISHED = { href: "#finished", label: "점검 완료" };
@@ -458,13 +459,8 @@ function LiveCandidates({
           ) : null}
         </div>
       ) : null}
-      <p className={s.help}>
-        {`점검 중에 저장된 검증 전 취약점입니다(모두 검토 필요). 등급은 Worker 가 붙인 값이라 확정이 아니고, 확정 여부는 점검이 끝난 뒤 보고서의 판정에서 봅니다.${
-          page?.truncated
-            ? ` 취약점이 많아 최근 ${page.returned}건만 받았고, 위 집계도 받은 ${page.returned}건 기준입니다.`
-            : ""
-        }`}
-      </p>
+      {/* 목록 밑 안내 문장(검증 전 / 등급은 확정 아님 / 일부만 받음)은 두지 않는다(사용자 12/15). 줄마다 '검토 필요', 집계 띠 앞
+          '검토 필요'가 남고, 일부만 받았으면 머리 수가 '최근 n건만 표시 / 전체 수 미상'이다 */}
       {lead}
       {body}
     </section>
@@ -512,7 +508,8 @@ function TokenChips({ u, bound = true }: { u: URLDiagnosisUsage; bound?: boolean
   );
   return (
     <>
-      {chip("입", u.input_tokens)} {chip("출", u.output_tokens)}
+      {/* '입' / '출' 대신 '입력' / '출력'(사용자 12/15) */}
+      {chip("입력", u.input_tokens)} {chip("출력", u.output_tokens)}
       {bound && u.unknown_usage_calls ? <span> (최대)</span> : null}
     </>
   );
@@ -744,7 +741,7 @@ export function UrlLiveLive() {
   const liveInspRef = useScrollTopOnChange<HTMLElement>(picked ?? (apShown ? "approvals" : null));
   let inspLabel = "진행 요약";
   if (picked) inspLabel = "취약점 상세";
-  else if (apShown) inspLabel = "처리된 승인 요청";
+  else if (apShown) inspLabel = "승인 요청 완료";
   const runEnded = !job || URL_ENDED_STATES.includes(job.state);
   // 같은 자료로 후보 줄에 취약점 이름도 붙인다(사용자 11/24). 그래서 고른 동안만이 아니라 후보가 있으면 읽고, 새 후보가
   // 오면 바로 다시 읽는다(그 사이엔 쉬었다가)
@@ -1076,13 +1073,10 @@ export function UrlLiveLive() {
               <div className={s["vi-back"]}>
                 <BackButton to="진행 요약" onClick={() => setApTask(null)} />
               </div>
+              {/* 점검 중엔 제목 '요청 완료 n'을 두지 않는다(사용자 12/15: 가운데 버튼과 거르기 수에 이미 있음) */}
               <InspHead
                 eyebrow={<span className={s.host}>{host}</span>}
-                title={
-                  ended
-                    ? `승인 기록 ${savedAp.data?.approvals.length ?? 0}`
-                    : `처리된 요청 ${a.rows.filter((r) => r.state !== "pending").length}`
-                }
+                title={ended ? `승인 기록 ${savedAp.data?.approvals.length ?? 0}` : null}
               />
               {ended && job.task_id ? (
                 <SavedApprovalHistory rows={savedAp.data?.approvals ?? []} task={job.task_id} />
@@ -1311,7 +1305,7 @@ export function prettyEvidence(raw: string): string {
 
 type Format = "html" | "docx";
 /** 내려받는 동안 버튼 글 (Word 는 어느 파일인지 남긴다). */
-const busyText = (label: string, format: Format) => (format === "docx" ? `${label} 내려받는 중…` : "내려받는 중…");
+const busyText = (label: string, format: Format) => (format === "docx" ? `${label} 다운로드 중…` : "다운로드 중…");
 
 /** 보고서 파일 내려받기: 같은 저장 자료로 만든 종합 HTML · Word. 보고서는 내부 상세 하나라(공유용 사본 없음, DLP 폐기 ⑥-2a)
  * 버튼 이름에 공개 범위를 붙이지 않는다. */
@@ -1345,26 +1339,18 @@ export function Download({ taskId }: { taskId: string }) {
       {st.busy === format ? busyText(label, format) : label}
     </button>
   );
+  // 따로 된 '다운로드' 칸 대신 보고서 머리의 [복사] 옆에 버튼만 붙인다(사용자 12/15). 안내 문장은 뺐다
   return (
-    <section className={s.sec} aria-labelledby="rvDlH">
-      <div className={s.sh}>
-        <h2 id="rvDlH">내려받기</h2>
-      </div>
-      <div className={s.acts}>
+    <>
+      <fieldset className={s["poc-dl"]} aria-label="다운로드">
         {btn("html", "HTML 보고서", true)}
         {btn("docx", "Word 보고서")}
-      </div>
+      </fieldset>
       {st.err ? <ReportReadError error={st.err} /> : null}
       {st.done ? (
-        <p className={s.help} role="status">
-          {`${st.done === "docx" ? "Word" : "HTML"} 보고서 파일을 저장했습니다.`}
-        </p>
+        <span role="status">{`${st.done === "docx" ? "Word" : "HTML"} 보고서 파일을 저장했습니다.`}</span>
       ) : null}
-      <p className={s.help}>
-        종합 HTML / Word 보고서를 같은 저장 자료로 만듭니다. 보고서는 대상 응답과 시험 계정 자격 / 세션 값을 가리지
-        않습니다(내부 담당자용). 외부로 보내기 전에 검토하세요.
-      </p>
-    </section>
+    </>
   );
 }
 
@@ -1443,8 +1429,8 @@ export function FindingDetail({
         {/* 검토 필요 후보의 선택 검증(#950) — 선택 검증 대상이거나 기록이 있을 때만, 보고서에서만 */}
         {verify ? <SelectedVerificationCard taskId={taskId} entryId={e.entry_id} /> : null}
         {entrySeverity(e) && e.severity_source === "worker_estimate" ? (
-          <Isec t="심각도 근거 / 모델 제안">
-            {/* AI 분석과 같게 근거는 문장마다(사용자 12/09). 'CVSS 점수가 아님' 안내 문장 · CVSS 문장은 뺐다(사용자 12/10) */}
+          <Isec t="심각도 근거">
+            {/* 칸 이름은 '심각도 근거'만('/ 모델 제안' 뺌, 사용자 12/15). AI 분석과 같게 근거는 문장마다(사용자 12/09). 'CVSS 점수가 아님' 안내 문장, CVSS 문장은 뺐다(사용자 12/10) */}
             <ModelSentences parts={severityPanelSentences(e.severity_rationale ?? "")} />
           </Isec>
         ) : null}
@@ -1507,29 +1493,36 @@ function FixSaveRow({ e, save }: { e: RemediationEntry; save: FixSave }) {
     }
   };
   let body: ReactNode;
-  if (saved) body = <span className={cx(s.tag, s.in)}>대상에 넣음</span>;
+  // 넣은 뒤엔 '대상에 넣음' 딱지 대신 [점검]이 눌린 모양으로 남는다(사용자 12/15) — 다시 누를 일은 없어 꺼 둔다.
+  // 누르면 '넣는 중' 글 없이 바로 눌린 모양이 되고(사용자 12/15), 실패하면 다시 누를 수 있는 [점검]으로 돌아온다
+  if (saved || busy)
+    body = (
+      <button className={cx(s.btn, s.sm, s["fix-on"])} type="button" aria-pressed="true" disabled>
+        점검
+      </button>
+    );
   else if (!e.available) body = <span title={e.unavailable_reason}>넣을 수 없음</span>;
   else {
-    let label = record ? "다시 넣기" : "대상에 넣기";
-    if (busy) label = "넣는 중…";
+    // 처음 넣는 버튼 이름은 '점검'(사용자 12/15, 하는 일은 그대로 이행점검 대상에 넣기)
     body = (
       <button
         className={cx(s.btn, s.sm)}
         type="button"
-        disabled={busy}
         title="이 취약점을 이행점검 대상에 넣어요. 같은 대상을 다시 점검하면 [이행점검] 탭에서 고쳐졌는지 견줄 수 있어요."
         onClick={() => void run()}
       >
-        {label}
+        {record ? "다시 넣기" : "점검"}
       </button>
     );
   }
+  // 줄은 위에 붙여 맞춘다: 버튼이 맨 위, 근거 바뀜 / 실패 글은 그 밑에 쌓여 글이 생기거나 없어져도 버튼이 제자리다
+  // (사용자 12/15 — 가운데 맞춤이라 '넣지 못했어요' 글이 뜨면 버튼이 위로 올라갔다)
   return (
-    <div>
+    <div className={s["fix-row"]}>
       <dt>이행점검</dt>
       <dd className={s["fix-save"]}>
-        {record?.stale ? <span className={s.help}>넣은 뒤 점검 근거가 바뀜</span> : null}
         {body}
+        {record?.stale ? <span className={s.help}>넣은 뒤 점검 근거가 바뀜</span> : null}
         {error ? (
           <span className={s.err} role="alert">
             {error}
@@ -1672,7 +1665,7 @@ export function FindingPage({
           <VerdictDetailCard taskId={taskId} entryId={e.entry_id} />
           <SelectedVerificationCard taskId={taskId} entryId={e.entry_id} />
           {entrySeverity(e) && e.severity_source === "worker_estimate" ? (
-            <Isec t="심각도 근거 / 모델 제안">
+            <Isec t="심각도 근거">
               <p>{e.severity_rationale ?? ""}</p>
             </Isec>
           ) : null}
@@ -1762,10 +1755,7 @@ export function buildPocMarkdown(entries: readonly RemediationEntry[], info: Poc
   const list = entries.filter((e) => diagnosticOutcome(e) !== "negative");
   const count = (o: DiagnosticOutcome) => list.filter((e) => diagnosticOutcome(e) === o).length;
   const out: string[] = [`# 취약점 점검 보고서: ${mdInline(info.targetUrl ?? "대상 미확인")}`, ""];
-  out.push(
-    "승인한 대상 안에서 전송 통제(E②)를 거쳐 보낸 요청과 저장된 결과로 만든 문서입니다. '검토 필요'는 확정이 아니며, 판정은 저장된 E③ 근거만 따릅니다.",
-    "",
-  );
+  // 제목 밑 안내 문장은 뺐다(사용자 12/15 시연 영상)
   if (info.mode) out.push(`- **점검 방식**: ${mdInline(info.mode)}`);
   if (info.model) out.push(`- **모델**: ${mdInline(info.model)}`);
   if (info.excluded) out.push(`- **제외 경로**: ${mdInline(info.excluded)}`);
@@ -1795,18 +1785,24 @@ export function buildPocMarkdown(entries: readonly RemediationEntry[], info: Poc
       at ? `발견 시간 ${at}` : "",
     ].filter(Boolean);
     if (facts.length) out.push(facts.join(" / "), "");
-    if (e.summary) out.push(e.summary, "");
-    out.push("**요청 시도 / 응답 관찰:**", "");
+    // 모델이 끝에 붙인 '정상적인 설명: …' 문장은 뺀다(사용자 12/15 시연 영상)
+    const summary = withoutNormalNote(e.summary ?? "");
+    if (summary) out.push(summary, "");
+    // 칸 이름은 오른쪽 상세와 같게 '요청 / 응답'(사용자 12/15 시연 영상)
+    out.push("**요청 / 응답:**", "");
     if (e.source_load_failed)
       out.push("근거 불러오기 실패. 현재 결속을 확인할 수 없어 재현 단계를 제공하지 않습니다.", "");
     else if (e.steps?.length) {
       for (const st of e.steps) {
         out.push(`- **${mdInline(stepHeading(st))}** — ${mdInline(`${st.method} ${st.path || "비민감 경로 미기록"}`)}`);
-        if (st.prerequisites) out.push(`  - 사전 조건: ${mdInline(st.prerequisites)}`);
-        if (st.observation) out.push(`  - 관찰: ${mdInline(st.observation)}`);
+        // '사전 조건: 미확인: …'은 요청마다 되풀이만 해 뺀다(사용자 12/15)
+        const prereq = knownPrereq(st.prerequisites);
+        if (prereq) out.push(`  - 사전 조건: ${mdInline(prereq)}`);
+        const obs = observationText(st.observation ?? "");
+        if (obs) out.push(`  - 관찰: ${mdInline(obs)}`);
         if (st.truncated) out.push("  - 이 단계의 관측이 잘렸습니다.");
       }
-      if (e.steps_truncated) out.push("", "실행 관측이 잘렸습니다. 전체 재현 절차로 해석하지 마세요.");
+      // 실행 관측 잘림 안내 문장은 뺐다(사용자 12/15, 오른쪽 상세와 같게)
       out.push("");
     } else out.push("구조화된 실제 재현 단계 미확보. 실행하지 않은 절차를 만들지 않습니다.", "");
     out.push(e.evidence ? mdFence(prettyEvidence(e.evidence)) : "저장된 증거 본문 없음", "");
@@ -1816,7 +1812,16 @@ export function buildPocMarkdown(entries: readonly RemediationEntry[], info: Poc
 }
 
 /** 보고서 탭: 점검 보고서 (ARTEX 모양 — 문서 아이콘 · 제목, [복사], 테두리 상자 안 스크롤). 화면은 가리지 않고, 복사만 그려진 글을 가린다. */
-function PocReport({ entries, info }: { entries: readonly RemediationEntry[]; info: PocInfo }) {
+function PocReport({
+  entries,
+  info,
+  download,
+}: {
+  entries: readonly RemediationEntry[];
+  info: PocInfo;
+  /** [복사] 옆에 붙일 다운로드 버튼(사용자 12/15) */
+  download?: ReactNode;
+}) {
   const box = useRef<HTMLDivElement>(null);
   const [msg, setMsg] = useState("");
   // 원문 Markdown 이 아니라 그려진 글을 가려서 복사한다: 클립보드는 화면 밖(팀 채팅 · 이슈)으로 나가므로 가리고(#975 이동찬 P2),
@@ -1843,6 +1848,7 @@ function PocReport({ entries, info }: { entries: readonly RemediationEntry[]; in
           <Icon name="copy" />
           복사
         </button>
+        {download}
         {msg ? <span role="status">{msg}</span> : null}
       </div>
       <div ref={box} className={s.pocbox}>
@@ -2124,6 +2130,7 @@ export function UrlReportLive() {
     else if (mode === "user_approval_v1") modeText = "사용자 승인";
     docBody = (
       <PocReport
+        download={<Download taskId={taskId} />}
         entries={sorted}
         info={{
           targetUrl: job.input.target_url,
@@ -2203,20 +2210,21 @@ export function UrlReportLive() {
   const startShort = job.started_at ? dateTimeOf(job.started_at).slice(5, 16).replace("-", "/") : null;
   const endShort = job.finished_at ? dateTimeOf(job.finished_at).slice(5, 16).replace("-", "/") : null;
   const durationSec = runDurationSec(job);
-  // 머리 메타는 모델 · 토큰 한 줄(사용자 11/30). 시작 · 종료 · 소요는 아래 회차 요약 줄에 있다. 그 밑에 단가 상한 한 줄
-  // (사용자 12/03 — 점검 진행 화면 위쪽 안내에서 옮김, 기록이 있는 외부 API 점검만)
+  // 머리 메타는 모델 줄, 토큰 줄 두 줄(사용자 12/15 — 11/30 엔 한 줄). 시작 / 종료 / 소요는 아래 회차 요약 줄에 있다.
+  // 그 밑의 단가 상한 한 줄은 뺐다(사용자 12/15 '단가 상한 나온 거 다 지워')
   const meta = (
     <>
-      <span className={s["vh-meta-ln"]}>
-        {profile ? (
+      {profile ? (
+        <span className={s["vh-meta-ln"]}>
           <span>
             모델 <b>{`${profile.model_label} / ${profile.model?.external_transfer ? "외부" : "로컬"}`}</b>
           </span>
-        ) : null}
-        {/* 머리 줄은 토큰(입 · 출)에서 끝낸다(사용자 11/19 — 길어서 '모델 사용량' → '토큰', 요청 수는 두지 않음) */}
+        </span>
+      ) : null}
+      <span className={s["vh-meta-ln"]}>
+        {/* 머리는 토큰(입력 / 출력)에서 끝낸다(사용자 11/19 — 길어서 '모델 사용량' → '토큰', 요청 수는 두지 않음) */}
         <span title={usage ? tokenExact(usage) : undefined}>토큰 {usage ? <TokenChips u={usage} /> : <b>—</b>}</span>
       </span>
-      {taskId ? <PriceCapsLine taskId={String(taskId)} ready={g.reportReadable} /> : null}
     </>
   );
 
@@ -2355,8 +2363,7 @@ export function UrlReportLive() {
                 style={{ display: tab === "doc" ? "flex" : undefined, flexDirection: "column", gap: 26 }}
               >
                 {docBody}
-                <Download taskId={taskId} />
-                <WorkflowReport />
+                {/* 다운로드는 보고서 머리의 [복사] 옆으로 올렸고, 밑의 '탐색 / 선택 범위' 칸은 뺐다(사용자 12/15) */}
               </div>
               <div role="tabpanel" id="rp-approvals" aria-label="승인 기록" hidden={tab !== "approvals"}>
                 {tab === "approvals" ? (

@@ -36,6 +36,7 @@ import { parseFollowup } from "../live/remediationFollowup";
 import { resetUrlRuns, useUrlRuns } from "../live/urlRunList";
 import { type Shell, ShellContext } from "../shell";
 import { useReportFollowup } from "../views/live/remediationFollowupView";
+import s from "../workbench.module.css";
 
 const noop = () => undefined;
 const settle = () => act(() => new Promise((r) => setTimeout(r, 0)));
@@ -428,8 +429,14 @@ describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당�
     render(<Harness entries={[candidate]} productEntries={[]} />);
     const table = await screen.findByRole("region", { name: "프로그램 재현 조치" });
     await waitFor(() => expect(within(table).getAllByRole("button")).toHaveLength(1));
-    expect(within(table).getByRole("button")).toHaveTextContent("E③ 확정");
+    expect(within(table).getByRole("button")).toHaveTextContent("확정");
+    // 판정은 위 담당자 표와 같은 판정 딱지, 줄 끝 ›(사용자 12/15, OFFen 이행점검처럼)
+    expect(within(table).getByText("확정")).toHaveClass(s.vd);
+    expect(within(table).getByRole("button").querySelector(`.${s["fu-go"]}`)).not.toBeNull();
     expect(screen.queryByText(/프로그램 재현 대상이 아닌 조치/)).toBeNull();
+    // 표 머리는 '원래 판정' 대신 '판정'(사용자 12/15)
+    expect(within(table).getByText("판정")).toBeInTheDocument();
+    expect(within(table).queryByText("원래 판정")).toBeNull();
   });
 
   it("제품 확정 행이 조치 자료에 없으면 product-verdict 줄을 두지 않는다", async () => {
@@ -446,7 +453,7 @@ describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당�
     const table = await screen.findByRole("region", { name: "프로그램 재현 조치" });
     await waitFor(() => expect(screen.getByText(/프로그램 재현 대상이 아닌 조치 2건/)).toBeInTheDocument());
     expect(within(table).queryByRole("button")).toBeNull();
-    expect(within(table).queryByText("E③ 확정")).toBeNull();
+    expect(within(table).queryByText("확정")).toBeNull();
   });
 
   it("조치 자료를 읽기 전에는 대상 여부를 정하지 않는다", async () => {
@@ -507,12 +514,21 @@ describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당�
     const table = await screen.findByRole("region", { name: "프로그램 재현 조치" });
     await waitFor(() => expect(within(table).getAllByRole("button")).toHaveLength(1));
     const row = within(table).getByRole("button");
-    expect(row).toHaveTextContent(/제품 확정 원본 제목.*bola.*GET \/api\/orders\/\{id\}.*요청 전/);
-    expect(row).toHaveTextContent("E③ 확정");
-    expect(within(row).getAllByText("—")).toHaveLength(2); // 제품 위험도와 아직 없는 사유
+    expect(row).toHaveTextContent(/제품 확정 원본 제목.*GET \/api\/orders\/\{id\}.*요청 전/);
+    // 유형 줄은 뺐다(12/15) — 위 담당자 표처럼 제목과 요청 두 줄, 유형은 오른쪽 패널에
+    expect(row).not.toHaveTextContent("bola");
+    expect(row).toHaveTextContent("확정");
+    expect(within(row).getAllByText("—")).toHaveLength(1); // 제품 위험도만 — 사유(까닭) 칸은 뺐다(사용자 12/15)
+    // 두 표 칸 맞춤(사용자 12/15): 처리 상태도 위 표 결과 칸처럼 칸 가운데, 위험도 '—'도 칸 가운데
+    expect(within(row).getByText("요청 전").parentElement).toHaveClass(s["fu-cc"]);
+    expect(within(row).getAllByText("—")[0]?.parentElement).toHaveClass(s["fu-sevc"]);
     expect(screen.getByText(/프로그램 재현 대상이 아닌 조치 1건/)).toBeInTheDocument();
-    expect(screen.getByText(/표식 기반 확정과 읽기 기반\(객체 조회\) 확정을 자동 재현해요/)).toBeInTheDocument();
-    expect(screen.getByText(/대시보드 '조치 완료'에 넣지 않아요/)).toBeInTheDocument();
+    // 설명 글은 (?) 안(사용자 12/15 — 화면 글 줄이기). 누르면 보인다
+    const how = screen.getByText(/표식 기반 확정과 읽기 기반\(객체 조회\) 확정을 자동 재현해요/);
+    expect(how).not.toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "프로그램 재현 설명" }));
+    expect(how).toBeVisible();
+    expect(how).toHaveTextContent(/대시보드 '조치 완료'에 넣지 않아요/);
     // 담당자 표 쪽(뒤 회차 없음)과 탭 수는 그대로
     expect(screen.getByText(/이 대상으로 뒤에 돌린 점검이 없어요/)).toBeInTheDocument();
     expect(screen.getByText("탭 수 2")).toBeInTheDocument();
@@ -532,20 +548,83 @@ describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당�
 
     const plan = await within(panel).findByRole("heading", { name: "계획 확인" });
     const planBox = plan.parentElement as HTMLElement;
-    expect(planBox).toHaveTextContent(/최대 10건 \/ 다시 보내기 없음/);
-    expect(planBox).toHaveTextContent("10초");
+    // 계획 카드(시연 화면용, 12/15): 대상 요청 / 다시 보내기 / 요청당 제한 / 승인 기한 네 칸
+    const fact = (k: string) => within(planBox).getByText(k).closest("li");
+    expect(fact("대상 요청")).toHaveTextContent("최대 10건");
+    expect(fact("다시 보내기")).toHaveTextContent("없음");
+    expect(fact("요청당 제한")).toHaveTextContent("10초");
+    expect(fact("승인 기한")).toHaveTextContent(/^승인 기한\d\d\/\d\d \d\d:\d\d$/);
+    // 단계 줄: 요청, 계획은 지난 단계(✓), 지금은 승인
+    const steps = within(panel).getByRole("list", { name: "프로그램 재현 단계" });
+    const step = (k: string) => within(steps).getByText(k).closest("li");
+    expect(step("요청")).toHaveClass(s["fu-step-done"]);
+    expect(step("계획")).toHaveClass(s["fu-step-done"]);
+    expect(step("승인")).toHaveAttribute("aria-current", "step");
+    expect(step("결과")).toHaveClass(s["fu-step-todo"]);
     expect(within(row.closest("section") as HTMLElement).getByText("승인 대기")).toBeInTheDocument();
     fireEvent.click(within(planBox).getByRole("button", { name: "승인하고 실행" }));
-    expect(await within(panel).findByText("프로그램: 다시 재현됨")).toBeInTheDocument();
+    expect(await within(panel).findByText("프로그램: 미해결")).toBeInTheDocument();
     expect(within(panel).getByText("끝남")).toBeInTheDocument();
+    // 결과 카드는 결과 색(다시 재현됨 = 빨강)과 아이콘, 단계 줄은 다 지남. 지난 '승인했어요' 안내는 접는다
+    expect(within(panel).getByText("프로그램: 미해결").closest(`.${s["fu-out"]}`)).toHaveClass(s["fu-out-reproduced"]);
+    expect(within(panel).getByText("프로그램: 미해결").closest(`.${s["fu-out"]}`)?.querySelector("svg")).not.toBeNull();
+    for (const k of ["요청", "계획", "승인", "실행", "결과"])
+      expect(
+        within(within(panel).getByRole("list", { name: "프로그램 재현 단계" }))
+          .getByText(k)
+          .closest("li"),
+      ).toHaveClass(s["fu-step-done"]);
+    expect(panel).not.toHaveTextContent("승인했어요");
     expect(JSON.parse(String(posts("/approve")[0]?.[1]?.body))).toEqual({ plan_digest: D("e") });
     expect(panel).toHaveTextContent("여전히 보여요");
     expect(panel).toHaveTextContent("#77");
     expect(panel).toHaveTextContent("담당자 판정을 바꾸지 않아요");
+    // 비교할 회차 고르기는 없앴다(사용자 12/15) — 없는 칸을 고르라고 하지 않는다
+    expect(panel).not.toHaveTextContent("비교할 회차");
     // 끝난 요청 뒤에는 새로 요청할 수 있고, 표 줄도 결과로 바뀐다
     expect(within(panel).getByRole("button", { name: "새로 요청" })).toBeEnabled();
-    expect(within(table).getByRole("button")).toHaveTextContent("프로그램: 다시 재현됨");
+    expect(within(table).getByRole("button")).toHaveTextContent("프로그램: 미해결");
     expect(screen.getByText("탭 수 2")).toBeInTheDocument();
+  });
+
+  it("끝나지 않은 요청이 있으면 탭 맨 위에 진행 줄을 띄우고, 누르면 그 조치 패널을 연다(사용자 12/15, OFFen 이행점검처럼)", async () => {
+    serve({ list: () => [request("awaiting_approval", { plan: { ...PLAN, expires_at: "2099-01-01T00:00:00Z" } })] });
+    render(<Harness />);
+    const line = await screen.findByRole("region", { name: "프로그램 재현 진행" });
+    expect(line).toHaveTextContent(/프로그램 재현 진행 중.*승인 대기 1건/);
+    // 맨 위(담당자 표 쪽 안내보다 먼저)
+    const body = screen.getByRole("tabpanel", { name: "이행점검" });
+    expect(body.querySelector(`.${s["fu-wrap"]}`)?.firstElementChild).toBe(line);
+    fireEvent.click(within(line).getByRole("button", { name: /계획 확인/ }));
+    const panel = screen.getByRole("complementary", { name: "이행점검 상세" });
+    expect(within(panel).getByRole("heading", { name: "제품 확정 원본 제목" })).toBeInTheDocument();
+    expect(within(panel).getByRole("button", { name: "승인하고 실행" })).toBeEnabled();
+  });
+
+  it("끝난 요청이나 승인 기한이 지난 계획만 있으면 진행 줄이 없다", async () => {
+    let list: unknown[] = [request("awaiting_approval", { plan: { ...PLAN, expires_at: "2000-01-01T00:00:00Z" } })];
+    serve({ list: () => list });
+    const { unmount } = render(<Harness />);
+    await screen.findByRole("region", { name: "프로그램 재현 조치" });
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("region", { name: "프로그램 재현 조치" })).getByText("승인 대기"),
+      ).toBeInTheDocument(),
+    );
+    expect(screen.queryByRole("region", { name: "프로그램 재현 진행" })).toBeNull();
+    unmount();
+    list = [
+      request("rejected", {
+        latest: { step: 3, state: "rejected", reason: "operator_rejected", at: "2026-12-03T01:02:00Z" },
+      }),
+    ];
+    render(<Harness />);
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("region", { name: "프로그램 재현 조치" })).getByText("거절함"),
+      ).toBeInTheDocument(),
+    );
+    expect(screen.queryByRole("region", { name: "프로그램 재현 진행" })).toBeNull();
   });
 
   it("계획을 못 세우면(409 scope_changed) 다시 등록 안내를 보이고, 남은 요청은 [계획 다시 세우기]로 이어 간다(팀 결정 8B)", async () => {
@@ -569,8 +648,11 @@ describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당�
     const panel = screen.getByRole("complementary", { name: "이행점검 상세" });
     fireEvent.click(within(panel).getByRole("button", { name: "프로그램으로 다시 확인" }));
     expect(await within(panel).findByRole("alert")).toHaveTextContent(/대상 승인 만료.*다시 등록/);
-    // 서버는 계획 실패 까닭을 사건으로 남기지 않아, 다시 읽은 '요청함' 줄에는 까닭 대신 다시 세우라는 안내가 남는다
-    await waitFor(() => expect(within(table).getByRole("button")).toHaveTextContent("계획을 아직 못 세웠어요"));
+    // 서버는 계획 실패 까닭을 사건으로 남기지 않아, 다시 읽은 '요청함'은 까닭 대신 다시 세우라는 안내가 패널에 남는다.
+    // 표에는 까닭 칸이 없다(사용자 12/15)
+    await waitFor(() => expect(panel).toHaveTextContent("계획을 아직 못 세웠어요"));
+    expect(within(table).getByRole("button")).not.toHaveTextContent("계획을 아직 못 세웠어요");
+    expect(table.querySelector(`.${s["fu-th"]}`)).not.toHaveTextContent("까닭");
     const again = await within(panel).findByRole("button", { name: "계획 다시 세우기" });
     expect(within(panel).queryByRole("button", { name: "승인하고 실행" })).toBeNull();
     fireEvent.click(again);
@@ -649,15 +731,48 @@ describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당�
     fireEvent.click(within(program).getByRole("button"));
     const panel = screen.getByRole("complementary", { name: "이행점검 상세" });
     expect(within(panel).getByText("프로그램 재현 / 담당자 판정과 별도")).toBeInTheDocument();
+    // 패널 글은 낱말 중간에서 꺾지 않는 칸(12/15)
+    expect(within(panel).getByRole("region", { name: /^프로그램 재현 / })).toHaveClass(s["fu-panel"]);
     const review = await screen.findByRole("region", { name: "조치별 이행점검 결과" });
     fireEvent.click(within(review).getAllByRole("button")[0] as HTMLElement);
     await settle();
     expect(within(panel).queryByText("프로그램 재현 / 담당자 판정과 별도")).toBeNull();
-    expect(within(panel).getByText("이행점검 / 후속 #50 기준")).toBeInTheDocument();
+    expect(within(panel).getByText("이행점검")).toBeInTheDocument();
     // 다시 프로그램 줄을 누르면 프로그램 패널(담당자 표의 고른 줄은 풀린다)
     fireEvent.click(within(program).getByRole("button"));
     expect(within(panel).getByText("프로그램 재현 / 담당자 판정과 별도")).toBeInTheDocument();
     expect(within(review).getAllByRole("button")[0]).not.toHaveAttribute("aria-current");
+  });
+
+  it("담당자 표에서도 제품 E③ 확정 조치의 판정은 다른 확정 줄과 같은 '확정' 딱지(사용자 12/15 — '—'로 비우지 않고, 'E③' 이름은 안 보임)", async () => {
+    useUrlRuns.setState({
+      owner: "o",
+      page: { snapshot: D("c"), limit: 25, more: false, runs: [summary("50")] },
+    });
+    serve({ list: () => [] });
+    render(<Harness />);
+    const review = await screen.findByRole("region", { name: "조치별 이행점검 결과" });
+    const row = within(review).getByRole("button", { name: /다른 계정 주문 조회/ });
+    expect(within(row).getByText("확정")).toHaveClass(s.vd);
+    // 원래 보고서에 없는 일반 조치는 그대로 '—'
+    expect(within(review).getByRole("button", { name: /검색어 반사/ })).not.toHaveTextContent("확정");
+    // 이행점검 탭 어디에도 'E③'이라는 이름은 안 보인다: 두 표 판정 칸, 프로그램 재현 표 밑 글(사용자 12/15)
+    const program = await screen.findByRole("region", { name: "프로그램 재현 조치" });
+    expect(within(program).getByText("확정")).toHaveClass(s.vd);
+    expect(review).not.toHaveTextContent("E③");
+    expect(program).not.toHaveTextContent("E③");
+    expect(document.body).not.toHaveTextContent(/E③ 확정 조치만/);
+  });
+
+  it("확정을 확인하지 못한 제품 행은 담당자 표에서도 '확정'으로 올리지 않는다", async () => {
+    useUrlRuns.setState({
+      owner: "o",
+      page: { snapshot: D("c"), limit: 25, more: false, runs: [summary("50")] },
+    });
+    serve({ list: () => [] });
+    render(<Harness productEntries={[{ ...PRODUCT_ENTRIES[0], outcome: "unknown" } as ProductRemediationEntry]} />);
+    const review = await screen.findByRole("region", { name: "조치별 이행점검 결과" });
+    expect(within(review).getByRole("button", { name: /다른 계정 주문 조회/ })).not.toHaveTextContent("확정");
   });
 
   it("접수 응답을 못 받고 다시 누르면 같은 키로, 그 접수가 목록에 끝난 요청으로 보이면 새 키로 보낸다", async () => {

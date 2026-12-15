@@ -234,13 +234,22 @@ def fill_new_scan(page: Page, plan: dict, scan: dict, st: Step) -> None:
     if page.get_by_role("button", name="새로 입력").count():
         page.get_by_role("button", name="새로 입력").click()
         page.wait_for_timeout(1500)
-    page.get_by_role("textbox", name="점검할 사이트 주소").fill(plan["target_url"])
+    page.get_by_role("textbox", name="사이트 주소").fill(plan["target_url"])
     page.get_by_role("textbox", name="점검 이름 (선택)").fill(scan["name"])
     page.wait_for_timeout(3000)
     page.get_by_role("button", name="다음", exact=True).click()
     page.wait_for_timeout(2500)
     page.get_by_role("radio", name=re.compile("^" + scan["mode"])).check()
-    page.get_by_role("textbox", name="제외 경로 / 선택").fill("\n".join(plan["exclusions"]))
+    page.get_by_role("textbox", name="제외 경로", exact=True).fill("\n".join(plan["exclusions"]))
+    # 로그인 칸 기본은 '로그인 없이 점검'이다(2026-12-15). 시험 계정을 넣은 회차는 '로그인해서 점검'을 직접 고른다
+    # (안 고르면 시험 계정 없이 돈다)
+    if plan.get("accounts"):
+        auth = page.get_by_role("radio", name="로그인해서 점검", exact=True)
+        if auth.count():
+            auth.first.check()
+            st.note("로그인해서 점검 고름" + ("" if auth.first.is_checked() else "(안 골라짐)"))
+        else:
+            st.note("로그인 여부 칸 없음")
     # 외부 모델 회차의 시험 계정 외부 전송 동의(external_test_accounts). 이 칸은 '승인 범위 확인' 전에만 보인다(1차 첫 시도에서
     # 놓쳐 시험 계정 없이 돌았다 — 2026-11-21). 대상에 시험 계정이 있고 서버 진술 문장을 받았을 때만 나온다.
     ext_radio = page.get_by_role("radio", name="외부 API")
@@ -254,13 +263,13 @@ def fill_new_scan(page: Page, plan: dict, scan: dict, st: Step) -> None:
     else:
         st.note("시험 계정 외부 전송 동의 칸 없음")
     st.state_flags = {"external": external, "consented": consented}
-    # 시작 확인 두 칸(#866: 제외 경로 검토·복사본/백업). 둘 다 체크해야 '승인 범위 확인'이 켜진다. 리허설 대상(VAmPI)은
-    # 매번 새로 띄운 연습 대상이고 제외 경로를 넣었으므로 운영자 확인을 대신 체크한다.
-    for label in ("GET으로 상태가 바뀌는 주소를 확인해", "점검 대상이 복사본"):
+    # 권한 확인 한 줄(12/15, 전엔 #866 시작 확인 두 칸: 제외 경로 검토, 복사본/백업). 체크해야 '승인 범위 확인'이 켜진다.
+    # 리허설 대상(VAmPI)은 매번 새로 띄운 연습 대상이라 운영자 확인을 대신 체크한다.
+    for label in ("이 대상에 모의 점검을 수행할 권한이",):
         box = page.get_by_role("checkbox", name=re.compile(label))
         if box.count():
             box.first.check()
-            st.note(f"시작 확인 체크: {label}")
+            st.note(f"권한 확인 체크: {label}")
     page.get_by_role("button", name="승인 범위 확인", exact=True).click()
     page.wait_for_timeout(5000)
 
@@ -321,11 +330,11 @@ def read_candidates(page: Page, state: dict, tag: str) -> None:
 
 
 def verdict_text(page: Page, scan_name: str | None = None) -> dict:
-    """보고서의 '제품 확정 단계 판정'과 지도의 '제품 확정 단계 표' 글. 이 브라우저가 이어 보는 점검이 없으면(다른 실행·
+    """보고서의 '재현 검증 결과'(전 이름 '제품 확정 단계 판정')와 지도의 '제품 확정 단계 표' 글. 이 브라우저가 이어 보는 점검이 없으면(다른 실행,
     브라우저 재시작 뒤) 끝난 점검 목록에서 그 점검 이름 줄을 눌러 다시 연다."""
     out = {"reopened": False}
     goto(page, "#report", 5000)
-    if scan_name and page.get_by_role("region", name="제품 확정 단계 판정").count() == 0:
+    if scan_name and page.get_by_role("region", name="재현 검증 결과").count() == 0:
         # F14b(#853): 이어 보는 점검이 없으면 레일 '끝난 점검'에 서버 끝난 점검 수와 목록 안내가 보여야 한다
         rail = page.get_by_role("complementary", name="주 메뉴")
         out["rail_unfollowed_ended"] = re.sub(r"\s+", " ", rail.inner_text()) if rail.count() else ""
@@ -336,7 +345,7 @@ def verdict_text(page: Page, scan_name: str | None = None) -> dict:
             page.wait_for_timeout(3000)
             out["reopened"] = True
         goto(page, "#report", 5000)
-    sec = page.get_by_role("region", name="제품 확정 단계 판정")
+    sec = page.get_by_role("region", name="재현 검증 결과")
     out["report"] = re.sub(r"\s+", " ", sec.inner_text()) if sec.count() else ""
     goto(page, "#accessmap", 5000)
     sec = page.get_by_role("region", name="제품 확정 단계 표")
@@ -401,7 +410,7 @@ def drive_approval_scan(page: Page, rec: Recorder, plan: dict, limit_s: int, res
             seen_running = True
             read_candidates(page, rec.state, "scan3")
             goto(page, "#live", 2000)
-        blocks = page.locator('[class*="decide"]').filter(has=page.get_by_role("button", name="승인하고 보내기"))
+        blocks = page.locator('[class*="decide"]').filter(has=page.get_by_role("button", name="승인", exact=True))
         if blocks.count():
             # F13: '승인 필요로 보류' 칸의 설명이 실제 대기 요청 메서드로 쓰였는지 보려고, 대기 중인 요청 메서드와 그 칸 글을 같이 남긴다
             cell = page.locator('[class*="cell"]').filter(has_text="승인 필요로 보류")
@@ -428,7 +437,7 @@ def drive_approval_scan(page: Page, rec: Recorder, plan: dict, limit_s: int, res
             else:
                 action = "deny"
             rec.shot(f"20-approval-{len(log['decisions']) + 1}-before")
-            btn = b.get_by_role("button", name="승인하고 보내기" if action == "allow" else "거부", exact=True)
+            btn = b.get_by_role("button", name="승인" if action == "allow" else "거부", exact=True)
             if btn.count() == 0:
                 break  # 목록이 그새 바뀜 — 다시 읽는다(1차: 여기서 20초 기다리다 예외로 승인 처리가 끊김)
             if not btn.first.is_enabled():
@@ -476,12 +485,11 @@ def run_steps(page: Page, rec: Recorder, plan: dict, values: dict, wanted: set[s
     if want("2"):
         with Step(rec, "2", "대상 등록(화면)", "등록되고 소유 확인 TXT 이름·값이 보인다. 쓰기 동의 문구가 실제 집행과 같다") as st:
             goto(page, "#new")
-            page.get_by_role("textbox", name="점검할 사이트 주소").fill(plan["target_url"])
+            page.get_by_role("textbox", name="사이트 주소").fill(plan["target_url"])
             page.wait_for_timeout(2500)
-            # 11/24 화면 개편(#920·#922): '대상 등록하기' 대신 'URL 인증'을 펼치고, 경로·근거·유효 시간 칸 없이
-            # 동의 두 칸(#targetAttest·#targetReversible)만 있다. 승인 경로는 입력한 주소의 경로다.
-            page.get_by_role("button", name="URL 인증").click()
-            page.wait_for_timeout(1500)
+            # 11/24 화면 개편(#920, #922): 경로, 근거, 유효 시간 칸 없이 동의 두 칸(#targetAttest, #targetReversible)만 있다.
+            # 승인 경로는 입력한 주소의 경로다. 12/15 부터 권한 확인 줄(#targetAttest)은 오른쪽 약관 동의 맨 위에 늘 있고,
+            # '사이트 주소' 줄 오른쪽 끝 'URL 인증'을 누르면 바로 등록한다(전엔 '대상 등록').
             page.locator("#targetAttest").check()
             consent = page.locator("label:has(#targetReversible)").inner_text()
             for text in plan["consent_must_have"]:
@@ -492,7 +500,7 @@ def run_steps(page: Page, rec: Recorder, plan: dict, values: dict, wanted: set[s
             if plan["reversible"]:
                 page.locator("#targetReversible").check()
             rec.shot("2-form")
-            page.get_by_role("button", name="대상 등록", exact=True).click()
+            page.get_by_role("button", name="URL 인증", exact=True).click()
             page.wait_for_timeout(3000)
             name = page.locator("#targetChallengeName").inner_text(timeout=10000).strip()
             value = page.locator("#targetChallengeValue").inner_text().strip()
@@ -509,11 +517,9 @@ def run_steps(page: Page, rec: Recorder, plan: dict, values: dict, wanted: set[s
     if want("4"):
         with Step(rec, "4", "대상 승인(화면 'TXT 레코드 확인')", "승인됨, 승인된 대상 줄에 경로·메서드·상한") as st:
             goto(page, "#new")
-            page.get_by_role("textbox", name="점검할 사이트 주소").fill(plan["target_url"])
+            page.get_by_role("textbox", name="사이트 주소").fill(plan["target_url"])
             page.wait_for_timeout(2500)
-            if not page.get_by_role("button", name="TXT 레코드 확인").count() and page.get_by_role("button", name="URL 인증").count():
-                page.get_by_role("button", name="URL 인증").click()
-                page.wait_for_timeout(1500)
+            # 등록한 대상은 주소 밑에 TXT 레코드와 'TXT 레코드 확인'이 바로 나온다('URL 인증'은 새로 등록하니 누르지 않는다)
             page.get_by_role("button", name="TXT 레코드 확인").click()
             page.wait_for_timeout(8000)
             text = main_text(page)
@@ -790,7 +796,7 @@ def run_steps(page: Page, rec: Recorder, plan: dict, values: dict, wanted: set[s
                 if page.get_by_role("button", name="새로 입력").count():
                     page.get_by_role("button", name="새로 입력").click()
                     page.wait_for_timeout(1500)
-                page.get_by_role("textbox", name="점검할 사이트 주소").fill(plan["target_url"])
+                page.get_by_role("textbox", name="사이트 주소").fill(plan["target_url"])
                 page.wait_for_timeout(3500)
                 box = page.get_by_role("region", name="대상 리셋 확인")
                 st.note("리셋 상자: " + re.sub(r"\s+", " ", box.inner_text())[:300])

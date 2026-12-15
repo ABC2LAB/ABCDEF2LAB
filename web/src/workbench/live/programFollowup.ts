@@ -227,11 +227,14 @@ export const PROGRAM_STATE_TEXT: Readonly<Record<ProgramState, string>> = {
   expired: "기한 지남",
 };
 
-/** 프로그램 결과 이름 — 담당자 판정(수정 확인 · 다시 관찰됨 · 확인 불가)과 섞어 읽히지 않게 '프로그램'을 붙여 보인다 */
+/**
+ * 프로그램 결과 이름 — 담당자 판정과 같은 말(해결 / 미해결 / 판단보류, 사용자 12/15)에 '프로그램'을 붙여 담당자 판정과 섞어
+ * 읽히지 않게 한다. 처음엔 고쳐짐 / 다시 재현됨 / 확인 못 함
+ */
 export const PROGRAM_OUTCOME_TEXT: Readonly<Record<ProgramOutcome, string>> = {
-  fixed: "프로그램: 고쳐짐",
-  reproduced: "프로그램: 다시 재현됨",
-  inconclusive: "프로그램: 확인 못 함",
+  fixed: "프로그램: 해결",
+  reproduced: "프로그램: 미해결",
+  inconclusive: "프로그램: 판단보류",
 };
 
 /** 고정 사유 · 오류 코드 → 사람이 읽는 글. 모르는 코드는 코드 그대로 보인다(뜻을 지어내지 않는다) */
@@ -280,10 +283,10 @@ const PROGRAM_REASON_TEXT: Readonly<Record<string, string>> = {
   followup_execution_timeout: "후속 실행이 제한 시간 안에 끝나지 않아 멈췄어요. 보낸 요청은 다시 보내지 않아요",
   followup_execution_cancelled:
     "후속 실행이 중지됐어요. 보내는 중이던 요청은 끊겨 결과를 알 수 없고, 다시 보내지 않아요",
-  followup_original_unavailable: "이 조치는 프로그램 재현 입력이 아니에요(E③ 확정 항목의 저장한 조치만 돼요)",
+  followup_original_unavailable: "이 조치는 프로그램 재현 입력이 아니에요(확정 항목의 저장한 조치만 돼요)",
   // ConfirmedEntries 밖의 항목은 서버가 먼저 409 followup_original_unavailable로 거절한다.
   // 이 코드는 요청 JSON 자체가 잘못된 경우(400)의 안내다.
-  invalid_followup_request: "서버가 이 조치를 프로그램 재현 요청으로 받지 않았어요(E③ 확정 항목만 돼요)",
+  invalid_followup_request: "서버가 이 조치를 프로그램 재현 요청으로 받지 않았어요(확정 항목만 돼요)",
   followup_original_changed: "원래 보고서 / 조치가 바뀌었어요. 다시 읽은 뒤 요청해 주세요",
   diagnosis_not_completed: "원래 점검이 아직 끝나지 않았어요",
   followup_request_conflict: "같은 조치의 다른 요청이 진행 중이에요",

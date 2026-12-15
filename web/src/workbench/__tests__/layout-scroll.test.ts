@@ -5,6 +5,38 @@ import { join } from "node:path";
 
 const css = readFileSync(join(__dirname, "../workbench.module.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
 
+it("승인 요청 줄의 메서드 + 경로는 한 줄로 다 보이고, 남는 폭은 계획 글이 먼저 내준다(사용자 12/15 — 경로가 세 줄로 꺾임)", () => {
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)];
+  const ruleOf = (sel: string) =>
+    rules.find(([, s]) => s.split(",").some((one) => one.replace(/\s+/g, " ").trim() === sel))?.[2] ?? "";
+  const path = ruleOf(".apq-row .p");
+  expect(path).toMatch(/white-space:\s*nowrap/);
+  expect(path).toMatch(/text-overflow:\s*ellipsis/);
+  expect(path).not.toMatch(/overflow-wrap:\s*anywhere/);
+  // 계획 글은 폭 0 에서 시작해 남는 자리만 쓴다(긴 계획 글이 경로를 밀어 꺾지 않게)
+  expect(ruleOf(".apq-plan")).toMatch(/flex:\s*1 1 0(?:px|%)?\s*;/);
+  for (const sel of [".apq-row > .m", ".apq-row > .tag", ".apq-at"]) expect(ruleOf(sel)).toMatch(/flex:\s*none/);
+});
+it("전송 통제 흐름 결과 딱지는 같은 폭, 글자 가운데(사용자 12/15 — 보냄과 자동 차단 크기 맞춤)", () => {
+  const rule = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, sel]) => sel.trim() === ".ef-res > .tag");
+  expect(rule?.[2]).toMatch(/width:\s*80px/);
+  expect(rule?.[2]).toMatch(/justify-content:\s*center/);
+  expect(rule?.[2]).toMatch(/flex:\s*none/);
+});
+it("취약점 상태 카드 이행점검 줄은 위에 붙여 맞춘다 — 실패 글이 버튼 밑에 생겨도 버튼이 위로 올라가지 않는다(사용자 12/15)", () => {
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)];
+  const row = rules.find(([, sel]) => sel.trim() === ".frows > div.fix-row");
+  expect(row?.[2]).toMatch(/align-items:\s*flex-start/);
+  // 이름 줄 높이 = 작은 버튼 높이(.btn.sm 28px)라 첫 줄은 가운데로 보인다
+  const dt = rules.find(([, sel]) => sel.trim() === ".frows > div.fix-row > dt");
+  expect(dt?.[2]).toMatch(/line-height:\s*28px/);
+});
+it("전송 통제 흐름 오른쪽 패널 제목은 띄어쓰기 없는 긴 경로도 줄을 바꾼다(사용자 12/15 — 옆으로 튀어나옴)", () => {
+  const rule = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, sel]) => sel.trim() === ".ef-title");
+  expect(rule?.[2]).toMatch(/overflow-wrap:\s*anywhere/);
+  expect(rule?.[2]).toMatch(/word-break:\s*break-all/);
+});
+
 it("본문 칸(.vm)은 스크롤 막대 자리를 늘 비워 둔다 — 내용 길이가 바뀌어도 폭이 그대로(자산 탐색 기록 보기 전환이 좌우로 흔들림, 사용자 11/30)", () => {
   const vm = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, sel]) => sel.trim() === ".vm");
   expect(vm?.[2]).toMatch(/scrollbar-gutter:\s*stable/);
@@ -86,4 +118,49 @@ it("헤더 / 본문 칸의 이유 글이 칸 첫 줄이면 위 여백이 없다 
   const rule = (sel: string) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, s]) => s.trim() === sel)?.[2] ?? "";
   expect(rule(".cb-why")).toMatch(/margin-top:\s*4px/);
   expect(rule(".cb-none > .cb-why")).toMatch(/margin-top:\s*0(px)?\s*;/);
+});
+
+it("새 점검 제목은 두 단 폼의 단 폭으로 가운데 여백을 셈한다 — 옛 한 단 폭(760px)으로 세면 제목이 폼 왼쪽 끝보다 밀렸다(사용자 12/15)", () => {
+  const two = css.match(/@container \(min-width: 680px\) \{\s*\.nform > \* \{\s*max-width:\s*(\d+)px;/);
+  expect(two?.[1]).toBeTruthy();
+  const head = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(
+    ([, sel, body]) => sel.trim() === '.app .view[data-view="new"] .vh' && /padding-left/.test(body),
+  );
+  const col = head?.[2].match(/- 56px - (\d+)px\) \/ 2/);
+  expect(col?.[1]).toBe(two?.[1]);
+});
+
+it("'사이트 주소' 줄 오른쪽 끝 [URL 인증]은 작은 버튼이고, 줄을 버튼 높이로 잡아 인증되어 사라져도 밑 칸이 그대로다. 폭은 주소 칸에 맞춘다(사용자 12/15)", () => {
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)];
+  // 쉼표로 묶인 선택자 중 하나가 sel 인 규칙
+  const ruleOf = (sel: string) =>
+    rules.find(([, s]) => s.split(",").some((one) => one.replace(/\s+/g, " ").trim() === sel))?.[2] ?? "";
+  const height = (body: string) => Number(/(?:^|;)\s*height:\s*(\d+)px/.exec(body)?.[1] ?? Number.NaN);
+  const minHeight = (body: string) => Number(/(?:^|;)\s*min-height:\s*(\d+)px/.exec(body)?.[1] ?? Number.NaN);
+  const fontSize = (body: string) => Number(/(?:^|;)\s*font-size:\s*([\d.]+)px/.exec(body)?.[1] ?? Number.NaN);
+  const button = ruleOf(".lblrow-act > .consent-slot > .btn");
+  // 다른 작은 버튼(.btn.sm)과 같은 크기, 줄 오른쪽 끝
+  expect(height(button)).toBe(28);
+  expect(height(button)).toBe(height(ruleOf(".btn.sm")));
+  expect(fontSize(button)).toBe(fontSize(ruleOf(".btn.sm")));
+  expect(button).toMatch(/margin-left:\s*auto/);
+  // 줄 높이는 처음부터 버튼 높이 — 버튼이 사라져도(인증됨 / TXT 대기) 줄 높이가 같다
+  expect(minHeight(ruleOf(".lblrow-act"))).toBe(height(button));
+  // 폭은 주소 칸과 같아 버튼 오른쪽 끝이 주소 칸 오른쪽 끝에 맞는다
+  expect(ruleOf(".nform .lblrow-act")).toMatch(/max-width:\s*var\(--field-w\)/);
+  expect(ruleOf(".nform .inp")).toMatch(/max-width:\s*var\(--field-w\)/);
+  // 섹션 제목 줄, 주소 칸 줄엔 더는 그리지 않는다. 다른 칸 이름 줄(.lblrow)은 딱지 높이 그대로
+  expect(ruleOf(".fsec-hact > .consent-slot > .btn")).toBe("");
+  expect(ruleOf(".nform .urlrow > .consent-slot > .btn")).toBe("");
+  expect(ruleOf(".lblrow .btn")).toBe("");
+  expect(minHeight(ruleOf(".lblrow"))).toBe(22);
+});
+
+it("승인된 대상 줄([승인 철회])은 주소 칸에서 8px 떨어진다 — 미인증 줄은 그대로 붙어 있다(사용자 12/15 '살짝 아래로')", () => {
+  const rule = (sel: string) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, s]) => s.trim() === sel)?.[2] ?? "";
+  const gap = (body: string) => Number(/(?:^|;)\s*gap:\s*(\d+)px/.exec(body)?.[1] ?? Number.NaN);
+  const top = (body: string) => Number(/(?:^|;)\s*margin-top:\s*(-?\d+)px/.exec(body)?.[1] ?? Number.NaN);
+  const groupGap = gap(rule(".fgrp.fgrid .fsec-b"));
+  expect(groupGap + top(rule(".tgt.tgt-ok"))).toBe(8);
+  expect(groupGap + top(rule(".tgt"))).toBe(0);
 });

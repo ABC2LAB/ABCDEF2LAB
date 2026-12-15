@@ -19,6 +19,7 @@ import {
   pocCopyText,
   stepHeading,
   summarySentences,
+  withoutNormalNote,
 } from "../views/live/DiagnosticEntrySections";
 import s from "../workbench.module.css";
 import { MARKUP_HIDDEN_SECRETS } from "./mask-fixtures";
@@ -123,7 +124,7 @@ it("shows two sections in order and never offers remediation generation or promp
   // 검증 방식 · 실행 · 단계별 근거 ID 같은 기록 값('기술 정보')은 화면에 두지 않는다(사용자 11/19 — 내부 사본에 남음)
   expect(screen.queryByText("기술 정보")).toBeNull();
   expect(screen.queryByText(/e3_structured|owner-proof/)).toBeNull();
-  // 요청은 요약(요청 수 · 결과별 수)과 [요청 보기]만 — 요청 줄 · 캡처 안내는 창에서(사용자 12/09 요청 보기)
+  // 요청은 요약(요청 수)과 [요청 보기]만 — 요청 줄, 캡처 안내는 창에서(사용자 12/09 요청 보기)
   expect(screen.getByRole("region", { name: "요청 요약" })).toHaveTextContent(/요청 1개/);
   expect(screen.getByRole("button", { name: "요청 보기" })).toBeVisible();
   expect(screen.queryByText(/스크린샷 미확보/)).toBeNull();
@@ -263,12 +264,24 @@ it("② AI 분석 · 심각도 근거 문장은 모두 같은 색이다 — 둘�
   for (const [, , body] of rules) expect(body).not.toMatch(/(^|[;\s])color\s*:/);
 });
 
-it("상세 보기 페이지의 요약은 그대로 — 해석 · 정상 동작 설명까지 다 보이고, 판정 안내 문장은 없다(사용자 12/10)", () => {
+it("상세 보기 페이지의 요약은 해석까지 보이되 정상 동작 설명 문장은 빼고, 판정 안내 문장과 상세 보고서 칸은 없다(사용자 12/10, 12/15)", () => {
   const summary = "A 는 B 의 책을 읽었다. 이는 소유자 검사가 없음을 의미한다. 정상적인 설명: 공개 목록일 수 있다.";
-  render(<DiagnosticEntrySections task="42" entry={{ ...fixture(), summary }} onReload={vi.fn()} layout="page" />);
-  expect(screen.getByText(summary)).toBeVisible();
+  render(
+    <DiagnosticEntrySections
+      task="42"
+      entry={{ ...fixture(), summary, report: "## 재현\n\n보고 본문" }}
+      onReload={vi.fn()}
+      layout="page"
+    />,
+  );
+  expect(screen.getByText("A 는 B 의 책을 읽었다. 이는 소유자 검사가 없음을 의미한다.")).toBeVisible();
+  expect(screen.queryByText(/정상적인 설명/)).toBeNull();
   expect(screen.queryByText(/취약점 확정이 아닙니다/)).toBeNull();
   expect(screen.queryByRole("button", { name: "AI 분석 설명" })).toBeNull();
+  // 요약 밑엔 PoC 칸만(사용자 12/15)
+  expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["요약", "증거"]);
+  expect(screen.queryByRole("region", { name: "상세 보고" })).toBeNull();
+  expect(screen.queryByText("보고 본문")).toBeNull();
 });
 
 it("상세 보고는 Markdown 으로 그리되 원문 HTML · 링크 이동 · 이미지 불러오기는 하지 않고, 화면은 그대로 · 복사만 가린다", async () => {
@@ -366,7 +379,7 @@ it.each([
   renderPanel(entry);
   expect(screen.getByRole("heading", { name: "② AI 분석" })).toBeVisible();
   // ① 은 E②가 기록한 시도와 관찰이며 미송신·응답 없음도 포함할 수 있다.
-  expect(screen.getByRole("heading", { name: "① 요청 시도 / 응답 관찰" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "① 요청 / 응답" })).toBeVisible();
   expect(screen.queryByText(/① 확인된 취약점/)).not.toBeInTheDocument();
   // 상세 보고는 ARTEX 발견 상세처럼 카드에 펼쳐 둔다(높이를 묶은 상자) — 저장된 글 그대로 보인다
   expect(
@@ -376,6 +389,50 @@ it.each([
   expect(screen.getByText(/실제 도구 출력이 잘렸습니다/)).toBeVisible();
 });
 
+it("요약 끝 정상 동작 설명 문장('정상적인 설명:', '정상 동작 가정:', '정상 동작:')만 뺀다 (사용자 12/15)", () => {
+  expect(
+    withoutNormalNote("A 가 열린다. 정상적인 설명: 디버깅용이지만 현재는 모든 클라이언트에게 개방되어 있다."),
+  ).toBe("A 가 열린다.");
+  expect(withoutNormalNote("B 를 읽었다. 정상 동작 가정: 403 또는 404를 반환해야 함.")).toBe("B 를 읽었다.");
+  expect(withoutNormalNote("C 를 읽었다. 정상 동작: 자기 주문만 조회 가능해야 함.")).toBe("C 를 읽었다.");
+  // 판본 표기의 점에서 끊지 않고, 머리말 없는 '정상 동작'은 그대로
+  expect(withoutNormalNote("D. 정상적인 설명: Python/3.11.15 가 보임. E")).toBe("D. E");
+  expect(withoutNormalNote("정상 동작을 확인했다.")).toBe("정상 동작을 확인했다.");
+  // '정상적인 동작 …', '일반적인 …'으로 여는 문장도 그 문장만(가운데 있어도) 뺀다(사용자 12/15)
+  expect(
+    withoutNormalNote(
+      "A 를 읽을 수 있음. 정상적인 동작이라면 각 사용자는 자신의 소유 서적만 접근 가능해야 함. 또한 B 가 노출됨.",
+    ),
+  ).toBe("A 를 읽을 수 있음. 또한 B 가 노출됨.");
+  expect(
+    withoutNormalNote("C 가능함. 일반적인 JSON API라면 script 실행은 제한되지만, DOM XSS 벡터가 될 수 있음."),
+  ).toBe("C 가능함.");
+  expect(withoutNormalNote("D 는 일반적인 경우와 다르다. 끝.")).toBe("D 는 일반적인 경우와 다르다. 끝.");
+});
+
+it("복사 글: '사전 조건: 미확인 …'은 넣지 않는다 (사용자 12/15)", () => {
+  const entry = fixture();
+  const step = entry.steps?.[0];
+  if (!step) throw new Error("fixture step");
+  const text = pocCopyText({
+    ...entry,
+    steps: [{ ...step, prerequisites: "미확인: 저장소와 승인된 비민감 근거에서 확인 필요" }],
+  });
+  expect(text).not.toContain("사전 조건");
+  expect(pocCopyText({ ...entry, steps: [{ ...step, prerequisites: "계정 A 로그인" }] })).toContain(
+    "사전 조건: 계정 A 로그인",
+  );
+});
+
+it("① 칸: 이름은 '요청 / 응답', 실행 관측이 잘려도 잘림 안내 문장은 두지 않는다 (사용자 12/15 시연 영상)", () => {
+  renderPanel({ ...fixture(), steps_truncated: true });
+  const head = screen.getByRole("heading", { name: "① 요청 / 응답" });
+  expect(head).toBeVisible();
+  expect(screen.queryByRole("heading", { name: /요청 시도|응답 관찰/ })).toBeNull();
+  expect(head.parentElement).not.toHaveTextContent("실행 관측이 잘렸습니다");
+  expect(screen.getByRole("button", { name: "요청 보기" })).toBeVisible();
+});
+
 it("거부된 E② 시도를 실제 송신·응답으로 표시하지 않는다", () => {
   const entry = fixture();
   const step = entry.steps?.[0];
@@ -383,20 +440,25 @@ it("거부된 E② 시도를 실제 송신·응답으로 표시하지 않는다"
   entry.outcome = "review";
   entry.steps = [{ ...step, path: "/api/me", observation: "전송 시도=false, HTTP 상태=0, 응답 완료=false" }];
   const panel = renderPanel(entry);
-  expect(screen.getByRole("heading", { name: "① 요청 시도 / 응답 관찰" })).toBeVisible();
-  expect(screen.getByRole("list", { name: "결과별 수" })).toHaveTextContent(/^결과 모름1$/);
+  expect(screen.getByRole("heading", { name: "① 요청 / 응답" })).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "요청 보기" }));
   const dialog = screen.getByRole("dialog", { name: "요청 보기" });
+  // 결과는 패널(결과별 수는 12/15 뺌)이 아니라 창 표의 상태 칸에
+  expect(within(dialog).getByRole("navigation", { name: "요청 1개" })).toHaveTextContent("결과 모름");
   expect(within(dialog).getByText("전송 시도=false, HTTP 상태=0, 응답 완료=false")).toBeVisible();
   expect(screen.queryByText(/실제 요청\/응답|실제로 보내고/)).toBeNull();
   panel.unmount();
 
   render(<DiagnosticEntrySections task="42" entry={entry} onReload={vi.fn()} layout="page" />);
-  expect(screen.getByText(/전송되지 않았거나 응답이 없는 시도도 포함/)).toBeVisible();
+  // 증거 칸 안내 문장은 뺐다(사용자 12/15)
+  expect(screen.queryByText(/전송되지 않았거나 응답이 없는 시도도 포함/)).toBeNull();
   expect(screen.getByRole("region", { name: "요청 요약" })).toHaveTextContent(/요청 1개/);
   expect(screen.queryByText(/실제 요청\/응답|실제로 보내고/)).toBeNull();
-  expect(pocCopyText(entry)).toContain("요청 시도 / 응답 관찰:");
+  expect(pocCopyText(entry)).toContain("요청 / 응답:");
   expect(pocCopyText(entry)).not.toContain("실제 요청 / 응답:");
+  // 복사 글도 화면처럼: 칸 이름 '요청 / 응답', 실행 관측이 잘려도 잘림 안내 문장 없음(사용자 12/15)
+  const cut = pocCopyText({ ...entry, steps_truncated: true });
+  expect(cut).not.toMatch(/요청 시도|응답 관찰|실행 관측이 잘렸습니다/);
 });
 
 it("요청 단계가 있으면 증거 원문 칸 대신 요청 보기, 단계가 없으면 증거 원문 그대로 (사용자 12/09)", () => {

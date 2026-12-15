@@ -8,7 +8,7 @@ import { type ReactNode, useState } from "react";
 
 import { ApiError } from "@/lib/diagnosis/api";
 import { endedURLRun, type URLRunSummary } from "@/lib/diagnosis/diagnosis-runs";
-import { diagnosticOutcome, diagnosticOutcomeLabels } from "@/lib/diagnosis/diagnostic-results";
+import { diagnosticOutcome } from "@/lib/diagnosis/diagnostic-results";
 import type { ProductRemediationEntry, RemediationEntry } from "@/lib/diagnosis/remediation";
 import { entrySeverity, entrySeverityLabel } from "@/lib/diagnosis/severity";
 
@@ -35,19 +35,23 @@ import {
   STATE_TEXT,
   saveFollowupReview,
 } from "../../live/remediationFollowup";
+import { urlHost } from "../../live/urlMap";
 import { useUrlRuns } from "../../live/urlRunList";
 import { type Poll, usePoll } from "../../live/usePoll";
+import { Icon } from "../../ui/icons";
 import { CloseInspButton, Isec, Kv } from "../../ui/parts";
 import s from "../../workbench.module.css";
-import { ProgramPanel, ProgramSection, useProgramFollowups } from "./programFollowupView";
+import { ProgramPanel, ProgramRunLine, ProgramSection, useProgramFollowups } from "./programFollowupView";
+import { StateIcon, VerdictTag } from "./verdictTag";
 
 /** 물어볼 뒤 회차 수(최근 것부터). 목록엔 대상이 없어 서버에 묻고, 다른 대상은 서버가 보고서를 읽기 전에 409 로 돌려준다 */
 const MAX_LATER_RUNS = 20;
 
+/** 결과 딱지 색: 판단보류는 OFFen 이행점검의 '판정 불가'처럼 주황(사용자 12/15) — 미점검(회색)과 갈린다 */
 const RESULT_TONE: Readonly<Record<FollowupState, string>> = {
   fixed: "in",
   reproduced: "deny",
-  inconclusive: "out",
+  inconclusive: "ap",
   pending: "ex",
 };
 const when = (iso?: string) => (iso ? dateTimeOf(iso).slice(5, 16).replace("-", "/") : "");
@@ -56,6 +60,17 @@ const stateCount = (p: FollowupPage, st: FollowupState) => p.items.filter((i) =>
 const SEV_ORDER = ["crit", "hi", "mid", "lo"];
 
 type Later = { row: URLRunSummary; page: FollowupPage | null; error: unknown };
+
+/**
+ * 표 '판정' 칸: 원래 보고서의 판정 딱지. 제품 E③ 확정 조치는 취약점 목록 줄이 없어 '—'로 비던 것을 다른 확정 줄과 같은 '확정'으로
+ * 보인다(프로그램 재현 표와 같게, 사용자 12/15 — 'E③ 확정'이라는 이름은 화면에 안 보인다). 확정을 확인하지 못한 제품 행(outcome
+ * unknown)은 올리지 않는다(규칙 5)
+ */
+function VerdictCell({ e, product }: { e?: RemediationEntry; product?: ProductRemediationEntry }) {
+  if (e) return <VerdictTag o={diagnosticOutcome(e)} />;
+  if (product?.outcome === "confirmed") return <VerdictTag o="confirmed" />;
+  return <span className={s.help}>—</span>;
+}
 
 /** 원래 보고서의 조치 목록(뒤 회차 없이). 탭을 둘지 정한다 */
 function useFollowupBase(task: string, enabled: boolean): Poll<FollowupPage> {
@@ -100,68 +115,57 @@ function useLater(source: string, enabled: boolean): Poll<Later[]> & { rows: URL
   return { ...poll, rows };
 }
 
-/** 이유 칸: '아직 판정하지 않음'은 '판정 전'과 같은 말이라 두지 않는다 */
+/** 패널 이유 칸: '미판정'은 아래 '마지막 판정'의 '판정 전'과 같은 말이라 두지 않는다 */
 const shownReason = (i: FollowupItem) => !!i.reason && !(i.reason === "no_linked_review" && !i.review);
 
-/** 표 '판정 근거' 칸: 저장된 판정은 담당자 · 판본 · 시각(+ 까닭), 판정 없는 조치는 까닭(같은 말 '아직 판정하지 않음'은 뺌) */
+/**
+ * 표 '판정 근거' 칸: 저장된 판정은 담당자 / 시각(+ 까닭), 판정 없는 조치는 까닭. 판본은 오른쪽 패널 '마지막 판정'에만 둔다
+ * (사용자 12/15, OFFen 이행점검처럼 까닭과 시각만). 아직 판정하지 않은 조치도 '—' 대신
+ * '미판정'을 적는다(사용자 12/15, 처음엔 OFFen 이행점검처럼 '아직 판정하지 않음')
+ */
 function basisText(i: FollowupItem): string {
   const parts = [
-    shownReason(i) ? reasonText(i.reason as string) : null,
-    i.review ? `${i.review.reviewer} / 판본 ${i.review.revision} / ${when(i.review.reviewed_at)}` : null,
+    i.reason ? reasonText(i.reason) : null,
+    i.review ? `${i.review.reviewer} / ${when(i.review.reviewed_at)}` : null,
   ].filter(Boolean);
   return parts.length ? parts.join(" / ") : "—";
 }
 
 /**
- * 종결 현황(사용자 11/30): 조치 n건 기준으로 수정 확인 · 다시 관찰됨 · 확인 불가 · 판정 전을 쌓은 막대 하나와 '% 종결'.
- * 종결 = 수정 확인 / 전체 — 다시 관찰됨 · 확인 불가는 아직 닫히지 않은 조치다
+ * 종결 현황(사용자 11/30): 조치마다 해결 / 미해결 / 판단보류 / 미점검을 쌓은 막대 하나와 '%'.
+ * % = 해결 / 전체 — 미해결, 판단보류는 아직 닫히지 않은 조치다. 제목 '종결 현황'과 % 옆 '종결' 글자는 뺐고,
+ * '조치 n건 기준 / 비교 회차 #n' 줄 대신 비교한 점검의 주소만 둔다(사용자 12/15 — 레일 점검 줄처럼 주소, 괄호 붙은 점검 이름은
+ * 쓰지 않는다. 조치 수는 아래 '전체 n'과 같다). 서버는 같은 대상끼리만 비교하므로 원래 점검 주소(target_url)와 같다
  */
-function ClosureBar({ page, run }: { page: FollowupPage; run: string }) {
+function ClosureBar({ page, name }: { page: FollowupPage; name: string }) {
   const total = page.items.length;
   const fixed = stateCount(page, "fixed");
   const pct = total ? Math.round((fixed / total) * 100) : 0;
   return (
     <section className={s["fu-close"]} aria-label="종결 현황">
+      {/* 시연 화면용 요약(12/15): 왼쪽 주소와 큰 %, 오른쪽 결과마다 아이콘 붙은 숫자 칸(범례를 겸함), 밑에 칸 색 그대로 막대 */}
       <div className={s["fu-close-h"]}>
-        <b>종결 현황</b>
-        <span className={s.help}>{`조치 ${total}건 기준 / 비교 회차 #${run}`}</span>
-        <span className={s["fu-pct"]}>
-          <b>{`${pct}%`}</b> 종결
-        </span>
+        <b className={s["fu-close-t"]}>{name}</b>
+        <span className={s["fu-pct"]}>{`${pct}%`}</span>
       </div>
+      <ul className={s["fu-stats"]}>
+        {FOLLOWUP_STATES.map((st) => (
+          <li key={st} className={s[`fu-stat-${st}`]}>
+            <span className={s["fu-sic"]}>
+              <StateIcon st={st} />
+            </span>
+            <span className={s["fu-stat-l"]}>{STATE_TEXT[st]}</span>
+            <b className={s["fu-stat-n"]}>{stateCount(page, st)}</b>
+          </li>
+        ))}
+      </ul>
       <div className={s["fu-bar"]} aria-hidden="true">
         {FOLLOWUP_STATES.map((st) => {
           const n = stateCount(page, st);
           return n ? <span key={st} className={s[`fu-seg-${st}`]} style={{ flexGrow: n }} /> : null;
         })}
       </div>
-      <ul className={s["fu-legend"]}>
-        {FOLLOWUP_STATES.map((st) => (
-          <li key={st}>
-            <i className={cx(s["fu-dot"], s[`fu-seg-${st}`])} aria-hidden="true" />
-            <span>{STATE_TEXT[st]}</span>
-            <b className={s["fu-legend-n"]}>{stateCount(page, st)}</b>
-          </li>
-        ))}
-      </ul>
     </section>
-  );
-}
-
-/** 판정 근거로 잇지 않은 뒤 점검 발견(서버 additional). 0건이면 '추가 발견 0건'(계약) — 제목은 접어 둔다 */
-function AdditionalFindings({ page }: { page: FollowupPage }) {
-  if (!page.additional.length) return <p className={s.help}>추가 발견 0건</p>;
-  const all = [...page.current.findings, ...page.general.findings];
-  return (
-    <details className={s["fu-more"]}>
-      <summary>{`추가 발견 ${page.additional.length}건`}</summary>
-      <p className={s.help}>판정 근거로 잇지 않은 뒤 점검 발견이에요.</p>
-      <ul className={s["fu-list"]}>
-        {page.additional.map((a) => (
-          <li key={`${a.task_id}:${a.entry_id}`}>{all.find((f) => f.entry_id === a.entry_id)?.title ?? a.entry_id}</li>
-        ))}
-      </ul>
-    </details>
   );
 }
 
@@ -180,6 +184,9 @@ function FollowupPanel({
   onSaved: (p: FollowupPage) => void;
 }) {
   const evidence = evidenceFor(item, page.current);
+  const kinds = [...new Set(item.original_requests.map((r) => r.vuln_class).filter(Boolean))].join(", ");
+  // 지금 결과는 표와 같은 상태로: 판정 전 조치를 서버 값(inconclusive) 그대로 '판단보류'로 보이지 않는다(절대규칙 5)
+  const state = followupState(item);
   // 담당자가 직접 고르게 미리 고르지 않는다 — 저장된 판정이 아직 유효하면 그 판정, 근거가 하나뿐이면 그 근거만 채운다
   const kept = item.review && item.reason !== "review_evidence_changed";
   const [result, setResult] = useState<FollowupResult | null>(kept ? item.result : null);
@@ -246,10 +253,10 @@ function FollowupPanel({
       .finally(() => setBusy(false));
   };
   return (
-    <section aria-label={`이행점검 ${item.title}`}>
+    <section className={s["fu-panel"]} aria-label={`이행점검 ${item.title}`}>
       <div className={s["vi-head"]}>
         <div>
-          <div className={s.eyebrow}>{`이행점검 / 후속 #${current} 기준`}</div>
+          <div className={s.eyebrow}>이행점검</div>
           <h2>{item.title}</h2>
         </div>
         <CloseInspButton label="이행점검 상세" />
@@ -259,34 +266,31 @@ function FollowupPanel({
           rows={[
             [
               "결과",
-              <span key="r" className={cx(s.tag, s[RESULT_TONE[item.result]])}>
-                {RESULT_TEXT[item.result]}
+              <span key="r" className={cx(s.tag, s[RESULT_TONE[state]])}>
+                <StateIcon st={state} />
+                {STATE_TEXT[state]}
               </span>,
             ],
             ...(shownReason(item) ? ([["이유", reasonText(item.reason as string)]] as [string, ReactNode][]) : []),
-            [
-              "마지막 판정",
-              item.review
-                ? `판본 ${item.review.revision} / ${item.review.reviewer} / ${when(item.review.reviewed_at)}`
-                : "판정 전",
-            ],
+            ["마지막 판정", item.review ? `${item.review.reviewer} / ${when(item.review.reviewed_at)}` : "판정 전"],
           ]}
         />
       </Isec>
-      <Isec t="원래 조치">
+      {/* 패널 아래 칸 이름(사용자 12/15 '말 고쳐'): 원래 조치 → 처음 점검 → 점검, 그 안은 '원래'를 되풀이하지 않는다 */}
+      <Isec t="점검">
         <Kv
           rows={[
-            ["원래 관찰", item.original_observation || "—"],
+            // 유형은 요청 줄 끝에 붙이지 않고 따로(12/15) — 좁은 패널에서 '/ idor'가 글자 중간에서 꺾이던 것
+            ...(kinds ? ([["취약점 유형", kinds]] as [string, ReactNode][]) : []),
+            ["관찰 내용", item.original_observation || "—"],
             [
-              "원래 요청",
+              "요청",
               item.original_requests.length ? (
                 <span key="req" className={s["fu-mono"]}>
-                  {item.original_requests
-                    .map((r) => `${r.method} ${r.path}${r.vuln_class ? ` / ${r.vuln_class}` : ""}`)
-                    .join("\n")}
+                  {item.original_requests.map((r) => `${r.method} ${r.path}`).join("\n")}
                 </span>
               ) : (
-                "비교할 원래 요청 없음"
+                "요청 기록 없음"
               ),
             ],
           ]}
@@ -303,7 +307,7 @@ function FollowupPanel({
         ) : null}
         {item.requested_changes.length ? (
           <>
-            <h4 className={s["fu-h"]}>요청한 변경</h4>
+            <h4 className={s["fu-h"]}>조치 방법</h4>
             <ul className={s["fu-list"]}>
               {item.requested_changes.map((c) => (
                 <li key={c}>{c}</li>
@@ -319,11 +323,11 @@ function FollowupPanel({
           >{`${SCOPE_TEXT[page.current_scope.state] ?? page.current_scope.state} — 지금은 판정을 저장할 수 없어요.`}</p>
         ) : null}
         {!item.original_digest ? <p className={s.err}>원래 조치 판본을 확인할 수 없어 판정할 수 없어요.</p> : null}
-        <fieldset className={s["fu-set"]}>
-          <legend>근거 관찰(후속 점검에서 같은 요청)</legend>
+        {/* 고르는 칸 이름 문장은 뺐다(사용자 12/15) — 화면 읽기 프로그램에는 이름을 남긴다 */}
+        <fieldset className={s["fu-set"]} aria-label="근거 관찰">
           {evidence.length ? (
             evidence.map(({ finding, obs }) => (
-              <label key={obs.step_id} className={s["fu-opt"]}>
+              <label key={obs.step_id} className={cx(s["fu-opt"], s["fu-ev"])}>
                 <input type="radio" name="fuEv" checked={pick === obs.step_id} onChange={() => setPick(obs.step_id)} />
                 <span>
                   <span
@@ -334,23 +338,27 @@ function FollowupPanel({
               </label>
             ))
           ) : (
-            <p className={s.help}>판정에 쓸 수 있는 같은 요청 관찰이 없어 '확인 불가'로만 판정할 수 있어요.</p>
+            <p className={s.help}>판정에 쓸 수 있는 같은 요청 관찰이 없어 '판단보류'로만 판정할 수 있어요.</p>
           )}
         </fieldset>
         <fieldset className={s["fu-set"]}>
           <legend>결과</legend>
-          {FOLLOWUP_RESULTS.map((r) => (
-            <label key={r} className={s["fu-opt"]}>
-              <input
-                type="radio"
-                name="fuRes"
-                checked={result === r}
-                disabled={r !== "inconclusive" && !evidence.length}
-                onChange={() => setResult(r)}
-              />
-              <span>{RESULT_TEXT[r]}</span>
-            </label>
-          ))}
+          {/* 고르면 표의 결과 딱지 색으로 칠하는 단추 셋(12/15, 시연 화면에서 고른 결과가 바로 보이게) */}
+          <div className={s["fu-choices"]}>
+            {FOLLOWUP_RESULTS.map((r) => (
+              <label key={r} className={cx(s["fu-choice"], s[`fu-choice-${r}`])}>
+                <input
+                  type="radio"
+                  name="fuRes"
+                  checked={result === r}
+                  disabled={r !== "inconclusive" && !evidence.length}
+                  onChange={() => setResult(r)}
+                />
+                <StateIcon st={r} />
+                <span>{RESULT_TEXT[r]}</span>
+              </label>
+            ))}
+          </div>
         </fieldset>
         {withEvidence ? (
           <div className={s["fu-set"]}>
@@ -367,7 +375,7 @@ function FollowupPanel({
           </div>
         ) : (
           <label className={s["fu-set"]}>
-            <span className={s.help}>확인 불가 이유</span>
+            <span className={s.help}>판단보류 이유</span>
             <select className={s.inp} value={reason} onChange={(e) => setReason(e.target.value as InconclusiveReason)}>
               {INCONCLUSIVE_REASONS.map((r) => (
                 <option key={r} value={r}>
@@ -410,11 +418,7 @@ export function useReportFollowup(
   const base = useFollowupBase(source, visible);
   const none = nothingToFollow(base);
   const later = useLater(source, visible && active && !!base.data && !none);
-  const [sel, setSel] = useState<{ source: string; run: string | null; item: string | null }>({
-    source,
-    run: null,
-    item: null,
-  });
+  const [sel, setSel] = useState<{ source: string; item: string | null }>({ source, item: null });
   const [saved, setSaved] = useState<Record<string, FollowupPage>>({});
   // 프로그램 재현 칸에서 고른 조치(위 담당자 표의 고른 조치와 하나만 연다 — 두 실행 목적을 한 패널에 섞지 않는다)
   const [prog, setProg] = useState<{ source: string; entry: string | null }>({ source, entry: null });
@@ -422,15 +426,22 @@ export function useReportFollowup(
   // 표 거르기(결과 칩) · 찾기(취약점 이름 · 경로)
   const [only, setOnly] = useState<FollowupState | null>(null);
   const [query, setQuery] = useState("");
-  const mine = sel.source === source ? sel : { source, run: null, item: null };
+  const mine = sel.source === source ? sel : { source, item: null };
   const runs = (later.data ?? []).map((x) =>
     x.page && saved[x.row.task_id as string] ? { ...x, page: saved[x.row.task_id as string] } : x,
   );
   const usable = runs.filter((x) => x.page);
-  const chosen = usable.find((x) => x.row.task_id === mine.run) ?? usable[0] ?? null;
+  // 이 대상으로 뒤에 돌린 끝난 점검 중 가장 최근 것과 비교한다. 고르는 칸은 뺐다(사용자 12/15 — 다시 점검한 회차로 하는 일이라 따로 정할 까닭이 없음)
+  const chosen = usable[0] ?? null;
   const page = chosen?.page ?? null;
   const item = page && mine.item ? (page.items.find((i) => i.entry_id === mine.item) ?? null) : null;
   const progEntry = prog.source === source ? prog.entry : null;
+  // 프로그램 재현 조치를 오른쪽 패널로 연다(위 담당자 표의 고른 조치는 닫는다). 아래 칸 줄과 맨 위 진행 줄이 같이 쓴다
+  const pickProgram = (id: string) => {
+    setProg({ source, entry: id });
+    setSel({ ...mine, item: null });
+    openInsp();
+  };
   const progItem = progEntry ? (base.data?.items.find((i) => i.entry_id === progEntry) ?? null) : null;
   const entryOf = (id: string) => entries?.find((e) => e.entry_id === id);
   const sevRank = (i: FollowupItem) => {
@@ -441,9 +452,7 @@ export function useReportFollowup(
 
   let body: ReactNode;
   if (none)
-    body = (
-      <p className={s.empty}>이행점검 대상에 넣은 취약점이 없어요. 취약점 상세의 [대상에 넣기]로 넣을 수 있어요.</p>
-    );
+    body = <p className={s.empty}>이행점검 대상에 넣은 취약점이 없어요. 취약점 상세의 [점검]으로 넣을 수 있어요.</p>;
   else if (base.error && !base.data)
     body = (
       <p
@@ -455,6 +464,13 @@ export function useReportFollowup(
   else {
     const scope = base.data.current_scope;
     const failed = runs.filter((x) => !x.page);
+    // 위 줄엔 대상 승인 문제와 읽지 못한 회차만 남긴다('조치 n개'는 뺐다, 사용자 12/15)
+    const notes = [
+      scope.state === "review_required" ? null : (SCOPE_TEXT[scope.state] ?? scope.state),
+      failed.length ? `읽지 못한 회차 ${failed.length}개` : null,
+    ]
+      .filter(Boolean)
+      .join(" / ");
     const q = query.trim().toLowerCase();
     const rows = (page?.items ?? [])
       .filter((i) => !only || followupState(i) === only)
@@ -467,33 +483,12 @@ export function useReportFollowup(
       .sort((a, b) => sevRank(a) - sevRank(b) || a.title.localeCompare(b.title, "ko"));
     body = (
       <div className={s["fu-wrap"]}>
-        <div className={s["fu-top"]}>
-          {usable.length ? (
-            <label className={s["fu-pick"]}>
-              <span>비교할 회차</span>
-              <select
-                aria-label="비교할 회차"
-                value={chosen?.row.task_id ?? ""}
-                onChange={(e) => setSel({ source, run: e.target.value, item: null })}
-              >
-                {usable.map(({ row }) => (
-                  <option key={row.id} value={row.task_id}>
-                    {`#${row.task_id} / ${when(row.finished_at ?? row.started_at)}`}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : null}
-          <span className={s.help}>
-            {[
-              `조치 ${base.data.items.length}개`,
-              scope.state === "review_required" ? null : (SCOPE_TEXT[scope.state] ?? scope.state),
-              failed.length ? `읽지 못한 회차 ${failed.length}개` : null,
-            ]
-              .filter(Boolean)
-              .join(" / ")}
-          </span>
-        </div>
+        <ProgramRunLine items={base.data.items} requests={program.data} onPick={pickProgram} />
+        {notes ? (
+          <div className={s["fu-top"]}>
+            <span className={s.help}>{notes}</span>
+          </div>
+        ) : null}
         {!runs.length ? (
           <p className={s.empty}>
             이 대상으로 뒤에 돌린 점검이 없어요. 완료된 점검의 [이 주소로 다시 점검]으로 다시 점검하면 여기에 나와요.
@@ -501,27 +496,24 @@ export function useReportFollowup(
         ) : null}
         {page && chosen ? (
           <>
-            <ClosureBar page={page} run={chosen.row.task_id as string} />
+            <ClosureBar page={page} name={urlHost(page.target_url)} />
             <div className={s["fu-tools"]}>
-              {/* biome-ignore lint/a11y/useSemanticElements: 끝난 점검 목록과 같은 칩 묶음(fieldset 이면 한 줄 모양이 깨짐) */}
-              <div className={s.filters} role="group" aria-label="이행점검 결과 거르기">
-                <button type="button" className={s.fchip} aria-pressed={!only} onClick={() => setOnly(null)}>
-                  전체
-                  <span className={s.c}>{page.items.length}</span>
-                </button>
-                {FOLLOWUP_STATES.map((st) => (
-                  <button
-                    key={st}
-                    type="button"
-                    className={s.fchip}
-                    aria-pressed={only === st}
-                    onClick={() => setOnly(only === st ? null : st)}
-                  >
-                    {STATE_TEXT[st]}
-                    <span className={s.c}>{stateCount(page, st)}</span>
-                  </button>
-                ))}
-              </div>
+              {/* 결과 거르기는 OFFen 이행점검처럼 드롭다운 하나(사용자 12/15). 수는 위 범례에 있어 다시 적지 않는다 */}
+              <label className={s["fu-filter"]}>
+                <span>이행점검 결과</span>
+                <select
+                  aria-label="이행점검 결과 거르기"
+                  value={only ?? ""}
+                  onChange={(e) => setOnly(FOLLOWUP_STATES.find((st) => st === e.target.value) ?? null)}
+                >
+                  <option value="">전체</option>
+                  {FOLLOWUP_STATES.map((st) => (
+                    <option key={st} value={st}>
+                      {STATE_TEXT[st]}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <input
                 type="search"
                 className={s["fu-find"]}
@@ -533,16 +525,19 @@ export function useReportFollowup(
             </div>
             <section className={s["fu-table"]} aria-label="조치별 이행점검 결과">
               <div className={s["fu-th"]} aria-hidden="true">
-                <span>위험도</span>
+                <span className={s["fu-thc"]}>위험도</span>
                 <span>취약점</span>
-                <span>이행점검 결과</span>
-                <span>판정 근거</span>
-                <span>원래 판정</span>
+                {/* 칸 이름은 '이행점검'만, 판정 근거 칸도 가운데(사용자 12/15) */}
+                <span className={s["fu-thc"]}>이행점검</span>
+                <span className={s["fu-thc"]}>판정 근거</span>
+                <span className={s["fu-thc"]}>판정</span>
+                <span />
               </div>
               {rows.length ? (
                 <ul className={s["fu-rows"]}>
                   {rows.map((i) => {
                     const e = entryOf(i.entry_id);
+                    const product = productEntries?.find((p) => p.entry_id === i.entry_id);
                     const k = e ? sevKey(entrySeverity(e) ?? "") : null;
                     const st = followupState(i);
                     const req = i.original_requests[0];
@@ -553,7 +548,7 @@ export function useReportFollowup(
                           className={s["fu-row"]}
                           aria-current={item?.entry_id === i.entry_id ? "true" : undefined}
                           onClick={() => {
-                            setSel({ source, run: chosen.row.task_id ?? null, item: i.entry_id });
+                            setSel({ source, item: i.entry_id });
                             setProg({ source, entry: null });
                             openInsp();
                           }}
@@ -567,13 +562,26 @@ export function useReportFollowup(
                           </span>
                           <span className={s["fu-name"]}>
                             <b>{i.title}</b>
-                            {req ? <span className={s["fu-mono"]}>{`${req.method} ${req.path}`}</span> : null}
+                            {req ? (
+                              <span className={cx(s["fu-mono"], s["fu-path"])}>{`${req.method} ${req.path}`}</span>
+                            ) : null}
                           </span>
-                          <span>
-                            <span className={cx(s.tag, s[RESULT_TONE[st]])}>{STATE_TEXT[st]}</span>
+                          <span className={s["fu-cc"]}>
+                            {/* OFFen 처럼 아직 안 본 조치(미점검)는 딱지 없이 글자만, 판정이 난 것만 딱지(사용자 12/15) */}
+                            {st === "pending" ? (
+                              <span className={s.help}>{STATE_TEXT[st]}</span>
+                            ) : (
+                              <span className={cx(s.tag, s[RESULT_TONE[st]])}>
+                                <StateIcon st={st} />
+                                {STATE_TEXT[st]}
+                              </span>
+                            )}
                           </span>
-                          <span className={s.help}>{basisText(i)}</span>
-                          <span className={s.help}>{e ? diagnosticOutcomeLabels[diagnosticOutcome(e)] : "—"}</span>
+                          <span className={cx(s.help, s["fu-cc"])}>{basisText(i)}</span>
+                          <span className={s["fu-cc"]}>
+                            <VerdictCell e={e} product={product} />
+                          </span>
+                          <Icon name="chev" className={s["fu-go"]} />
                         </button>
                       </li>
                     );
@@ -583,7 +591,6 @@ export function useReportFollowup(
                 <p className={cx(s.empty, s["fu-none"])}>맞는 조치가 없어요</p>
               )}
             </section>
-            {page.general.results_state === "available" ? <AdditionalFindings page={page} /> : null}
           </>
         ) : null}
         <ProgramSection
@@ -593,11 +600,7 @@ export function useReportFollowup(
           remediationFailed={remediationFailed}
           poll={program}
           picked={progEntry}
-          onPick={(id) => {
-            setProg({ source, entry: id });
-            setSel({ ...mine, item: null });
-            openInsp();
-          }}
+          onPick={pickProgram}
         />
       </div>
     );

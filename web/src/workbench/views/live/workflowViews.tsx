@@ -738,7 +738,7 @@ const DETAIL_MISS_TEXT: Readonly<Record<Exclude<E2DetailRead, { ok: true }>["why
 };
 
 /**
- * 전송 결과(요청 상세, 계약 workbench-live-data §4.1): 이 줄의 E② 시도 하나를 읽어 결정, 사유, 응답 코드만 보인다.
+ * 전송 결과(요청 상세, 계약 workbench-live-data §4.1): 이 줄의 E② 시도 하나를 읽어 전송 통제 결정, 사유, 응답 코드만 보인다.
  * 서버 판정 그대로이고 화면은 다시 판정하지 않는다. 보냄, 받은 응답, 경로 틀, 규칙, 요청 종류, 기록 번호는 뺐다(사용자 12/14
  * '필요 없는 것 다 지워'). 경로와 요청 종류는 패널 머리와 목록 줄이 이미 보인다. 그 밑 요청/응답 헤더/본문 칸은 남긴다(사용자 12/14)
  */
@@ -767,22 +767,26 @@ export function RequestSendResult({ task, callRef, attemptId }: { task: string; 
     );
   }
   const d = read.data.detail;
-  const reason = d.reason ? REASON_LABEL[d.reason] : d.reasonCode;
+  // '결정 허용 / 사유 응답 받음'에 응답 401 이 같이 보여 헷갈렸다(사용자 12/15): '허용'은 전송 통제가 보내게 둔 것이고 401 은
+  // 대상의 답이다. 그래서 칸 이름은 '전송 통제'(요청 보기 창, 전송 통제 흐름과 같은 말), 보내고 응답을 받은 요청은 사유 줄을
+  // 두지 않는다(응답 줄의 코드가 그 결과 — 전송 통제 흐름 패널과 같게). 막음 / 실패 / 응답 미확인은 사유를 그대로 보인다
+  const answered = d.reason === "complete" && d.response_received;
+  let reason = d.reason ? REASON_LABEL[d.reason] : d.reasonCode;
+  if (d.reason === "complete") reason = "응답 미확인";
+  const rows: [string, ReactNode][] = [
+    [
+      "전송 통제",
+      <span key="dec" className={cx(s.tag, d.decision === "allowed" ? s.in : s.deny)}>
+        {DECISION_TEXT[d.decision]}
+      </span>,
+    ],
+  ];
+  if (!answered) rows.push(["사유", reason]);
+  rows.push(["응답", d.status_code ? <Sc key="sc" status={d.status_code} /> : "코드 없음"]);
   return (
     <>
       <Isec t="전송 결과">
-        <Kv
-          rows={[
-            [
-              "결정",
-              <span key="dec" className={cx(s.tag, d.decision === "allowed" ? s.in : s.deny)}>
-                {DECISION_TEXT[d.decision]}
-              </span>,
-            ],
-            ["사유", reason],
-            ["응답", d.status_code ? <Sc key="sc" status={d.status_code} /> : "코드 없음"],
-          ]}
-        />
+        <Kv rows={rows} />
       </Isec>
       <div className={s.expanel}>
         <StoredFields
@@ -1817,58 +1821,5 @@ export function WorkflowScopeLive() {
         )}
       </div>
     </>
-  );
-}
-
-/** 보고서 '탐색 · 선택 범위'에서 늘 보이는 고른 경로 줄 수. 나머지는 [더 보기]로 그 밑에 펼친다(사용자 11/25) */
-const REPORT_PICKED_PREVIEW = 5;
-
-/**
- * 탐색 · 선택 요약 (보고서 탭 아래). 고른 경로 목록이 길어(사용자 11/25) 앞 몇 줄만 보이고, 밑의 [나머지 n개 더 보기]를 누르면
- * 그 밑으로 나머지를 펼친다(다시 누르면 접기). 제목 옆 글(방식 · 단계 · 발견한 API · 방문 · 고른 경로 수)은 늘 보인다.
- */
-export function WorkflowReport() {
-  const flow = useUrl((st) => st.flow);
-  const [open, setOpen] = useState(false);
-  if (!flow) return null;
-  const picked = flow.endpoints.filter((e) => e.selected);
-  const more = picked.length - REPORT_PICKED_PREVIEW;
-  const shown = open || more <= 0 ? picked : picked.slice(0, REPORT_PICKED_PREVIEW);
-  return (
-    <section className={s.sec} aria-labelledby="rWorkflowH">
-      <div className={s.sh}>
-        <h2 id="rWorkflowH">탐색 / 선택 범위</h2>
-        {/* 탐색 수(발견한 API · 방문)는 보고서 머리 줄이 길어 여기 옆 글로(사용자 11/19) */}
-        <span
-          className={s.aside}
-        >{`${flow.mode === "ai_auto_v1" ? "AI 자동 승인" : "사용자 승인"} / ${flowStageText[flow.stage]} / 발견한 API ${flow.counts.found} / 방문 ${flow.counts.visited} / 고른 경로 ${picked.length}`}</span>
-      </div>
-      <div className={s.list} id="rWorkflowList">
-        {shown.map((e) => (
-          <div className={s.row} key={e.id}>
-            <span className={s["r-main"]}>
-              <span className={s["r-t"]}>
-                <span className={cx(s.m, s[e.method])}>{e.method}</span> <span className={s.p}>{e.path}</span>
-              </span>
-            </span>
-            <span className={s["r-side"]}>
-              <span className={s.tag}>심화 점검</span>
-            </span>
-          </div>
-        ))}
-      </div>
-      {more > 0 ? (
-        <button
-          className={s["sec-fold"]}
-          type="button"
-          aria-expanded={open}
-          aria-controls="rWorkflowList"
-          onClick={() => setOpen(!open)}
-        >
-          <Icon name="chev" />
-          {open ? "접기" : `나머지 ${more}개 더 보기`}
-        </button>
-      ) : null}
-    </section>
   );
 }

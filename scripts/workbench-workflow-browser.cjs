@@ -107,18 +107,20 @@ async function eventually(read,predicate,code,ms=60000,intervalMs=150){const end
   const modeOption=`input[name=nMode][value=${mode==='auto'?'ai_auto_v1':'user_approval_v1'}]`;
   await wait(`!!document.querySelector(${JSON.stringify(modeOption)})&&!document.querySelector(${JSON.stringify(modeOption)}).disabled`,'workflow_mode_unavailable');
   await evaluate(`document.querySelector(${JSON.stringify(modeOption)}).click()`);await fill('#nExcl','/excluded');
-  const targetReady="!!document.querySelector('#targetReadonlyPaths')||!!document.querySelector('#targetChallengeName')||!!document.querySelector('#targetAttest')||document.querySelector('section[data-view=new]')?.innerText.includes('인증됨')";
-  await wait(`${targetReady}||!!(${button('URL 인증')})`,'target_auth_not_ready');
-  if(!await evaluate(targetReady))await click('URL 인증');
+  // 12/15: 권한 확인 줄(#targetAttest)은 약관 동의에 늘 있어 대상 상태로 보지 않는다. 등록 안 된 대상은 주소 밑 줄로 알고,
+  // '사이트 주소' 줄 오른쪽 끝 [URL 인증]을 누르면 바로 등록한다(전엔 [대상 등록])
+  const newText="(document.querySelector('section[data-view=new]')?.innerText??'')";
+  const unregistered=`${newText}.includes('아직 인증되지 않은 대상입니다')`;
+  const targetReady=`!!document.querySelector('#targetReadonlyPaths')||!!document.querySelector('#targetChallengeName')||${newText}.includes('인증됨')||${unregistered}`;
   await wait(targetReady,'target_state_missing');
   if(await evaluate("!!document.querySelector('#targetReadonlyPaths')")){
    await fill('#targetReadonlyPaths','/');await fill('#targetReadonlyBasis','Owned disposable Juice Shop acceptance. Public GET endpoints are operator reviewed; no logout/reset/payment paths.');
    if(mode==='manual')await evaluate("document.querySelector('#targetReversible').click()");
    await click('대상 등록·소유 확인 준비');await wait("!!document.querySelector('#targetChallengeName')",'DNS_challenge_missing');
-  }else if(await evaluate("!!document.querySelector('#targetAttest')")){
-   await evaluate("document.querySelector('#targetAttest').click()");
+  }else if(await evaluate(unregistered)){
+   await evaluate("document.querySelector('#targetAttest').checked||document.querySelector('#targetAttest').click()");
    if(mode==='manual')await evaluate("document.querySelector('#targetReversible').click()");
-   await click('대상 등록');await wait("!!document.querySelector('#targetChallengeName')",'DNS_challenge_missing');
+   await click('URL 인증');await wait("!!document.querySelector('#targetChallengeName')",'DNS_challenge_missing');
   }
   if(await evaluate("!!document.querySelector('#targetChallengeName')")){
   const challenge=await evaluate("({name:document.querySelector('#targetChallengeName').textContent,values:[document.querySelector('#targetChallengeValue').textContent]})");
@@ -130,11 +132,12 @@ async function eventually(read,predicate,code,ms=60000,intervalMs=150){const end
   await wait("document.querySelector('section[data-view=new]')?.innerText.includes('인증됨')",'approved_root_scope_not_reused');
   check(((await stats())['POST /api/Users']||0)===initialPOST,'state_change_before_start');await screenshot(mode+'-new');
   check(profileOptionState(await profileSnapshot(),expectedProfile)==='selected','installed_workflow_selection_changed');
-  for(const statement of ['GET으로 상태가 바뀌는 주소를 확인해','점검 대상이 복사본(시험 환경)이거나']){
+  // 12/15: 시작 확인 두 칸 대신 권한 확인 한 줄
+  for(const statement of ['이 대상에 모의 점검을 수행할 권한이']){
    check(await evaluate(`(()=>{const e=Array.from(document.querySelectorAll('section[data-view=new] label')).find(l=>l.textContent.includes(${JSON.stringify(statement)}))?.querySelector('input[type=checkbox]');if(!e||e.disabled)return false;if(!e.checked)e.click();return e.checked})()`),'new_scan_confirmation_missing');
   }
   await click('승인 범위 확인');await wait("!!document.querySelector('section[data-view=scope]:not([hidden])')||Array.from(document.querySelectorAll('section[data-view=new]:not([hidden]) button')).some(b=>b.textContent.trim()==='점검 시작')",'prestart_scope_missing');check(draftInputObserved,'workflow_input_not_sent_from_browser');check(draftProfileObserved,'workflow_profile_not_sent_from_browser');
-  check(await evaluate("(()=>{const a=Array.from(document.querySelectorAll('section[data-view=new] label')).filter(l=>l.textContent.includes('GET으로 상태가 바뀌는 주소를 확인해')||l.textContent.includes('점검 대상이 복사본(시험 환경)이거나'));return a.length===2&&a.every(l=>l.querySelector('input[type=checkbox]')?.checked)})()"),'start_confirmation_unavailable');
+  check(await evaluate("(()=>{const a=Array.from(document.querySelectorAll('section[data-view=new] label')).filter(l=>l.textContent.includes('이 대상에 모의 점검을 수행할 권한이'));return a.length===1&&a.every(l=>l.querySelector('input[type=checkbox]')?.checked)})()"),'start_confirmation_unavailable');
   if(await evaluate("!!document.querySelector('section[data-view=scope]:not([hidden])')")){
    await wait(`Array.from(document.querySelectorAll('${visible} input[type=checkbox]')).some(e=>!e.disabled)`,'start_confirmation_unavailable');await evaluate(`Array.from(document.querySelectorAll('${visible} input[type=checkbox]')).find(e=>!e.disabled).click()`);
   }else{
@@ -161,18 +164,18 @@ async function eventually(read,predicate,code,ms=60000,intervalMs=150){const end
    dropSelection=true;await send('Fetch.enable',{patterns:[{urlPattern:'*/api/product/workflows/*/selection',requestStage:'Response'}]});await wait(`!!document.querySelector('${scopeView} #sStart')&&!document.querySelector('${scopeView} #sStart').disabled`,'selection_start_unavailable');await evaluate(`document.querySelector('${scopeView} #sStart').click()`);await eventually(async()=>dropped,Boolean,'response_loss_not_exercised');
    // 저장 성공 응답을 버린 뒤 상태 GET으로 확정 선택을 읽는다. 다른 회차·이전 판의 선택이면 id가 맞지 않는다.
    const persisted=await eventually(flow,f=>f.stage==='diagnosing'&&f.endpoints.some(e=>e.selected),'selected_scope_not_persisted');check(storedSelectionExact(persisted.endpoints,wantedIds),'stored_selection_not_exact');await send('Fetch.disable');await navigate('live');
-   // 승인 대기 칸은 먼저 온 대기 요청 하나를 펼치고 '실제 attempt'를 보인다. 결정은 그 attempt 줄 안의 버튼으로만 한다.
+   // 승인 대기 칸은 먼저 온 대기 요청 하나를 펼친다. attempt 는 글로 안 보이고 줄의 data-attempt 에 있다. 결정은 그 attempt 줄 안의 버튼으로만 한다.
    const taskOf=(await currentJob()).task_id;const approvalsOf=async()=>(await api('/api/tasks/'+taskOf+'/request-approvals')).approvals||[];const decided=[];
-   const rowOf=a=>`Array.from(document.querySelectorAll('${visible} section[aria-labelledby=lDecideH] li')).find(li=>li.innerText.includes(${JSON.stringify(a)}))`;
+   const rowOf=a=>`Array.from(document.querySelectorAll('${visible} section[aria-labelledby=lDecideH] li')).find(li=>li.dataset.attempt===${JSON.stringify(a)})`;
    const rowButton=(a,label)=>`Array.from((${rowOf(a)})?.querySelectorAll('button')||[]).find(b=>b.textContent.trim()===${JSON.stringify(label)})`;
    const held=async()=>{const rows=await eventually(approvalsOf,r=>r.some(a=>a.state==='pending'&&a.method==='POST'&&a.path==='/api/Users'&&!decided.includes(a.attempt_id)),decided.length?'second_attempt_not_held':'backend_pending_request_missing',30000);return nextPending(rows,decided,'POST','/api/Users');};
    const allowRow=await held();fs.writeFileSync(path.join(outputDir,'pending-projection.json'),JSON.stringify(await api('/api/tasks/'+taskOf+'/request-approvals')));const observedJob=await currentJob();console.log(JSON.stringify({phase:mode,stage:'pending-observed',state:observedJob.state,started:observedJob.started,mode:observedJob.input.workflow_mode,task_id:observedJob.task_id}));
    await wait(`!!(${rowOf(allowRow.attempt_id)})`,'real_pending_request_missing',30000);check(receivedChange(receivedBefore,await stats(),'POST /api/Users')===0,'unapproved_POST_received');
    await click('일시정지');await eventually(flow,f=>f.paused,'pause_not_stored');const before=await stats();await sleep(2200);check(JSON.stringify(await stats())===JSON.stringify(before),'paused_target_requests_changed');
    // 잠김은 버튼이 있고 꺼진 것으로만 본다(버튼이 없는 것을 잠김으로 세지 않는다).
-   await wait(`!!(${rowButton(allowRow.attempt_id,'승인하고 보내기')})`,'approval_button_missing_while_paused');check(await evaluate(`(${rowButton(allowRow.attempt_id,'승인하고 보내기')}).disabled&&(${rowButton(allowRow.attempt_id,'거부')}).disabled`),'approval_enabled_while_paused');await screenshot('manual-paused');
+   await wait(`!!(${rowButton(allowRow.attempt_id,'승인')})`,'approval_button_missing_while_paused');check(await evaluate(`(${rowButton(allowRow.attempt_id,'승인')}).disabled&&(${rowButton(allowRow.attempt_id,'거부')}).disabled`),'approval_enabled_while_paused');await screenshot('manual-paused');
    await click('다시 시작');await eventually(flow,f=>!f.paused,'resume_not_stored');check(nextPending(await approvalsOf(),decided,'POST','/api/Users').attempt_id===allowRow.attempt_id,'pending_attempt_changed_after_resume');
-   await screenshot('manual-approval');await wait(`!!(${rowButton(allowRow.attempt_id,'승인하고 보내기')})&&!(${rowButton(allowRow.attempt_id,'승인하고 보내기')}).disabled`,'approve_button_not_available');await evaluate(`(${rowButton(allowRow.attempt_id,'승인하고 보내기')}).click()`);decided.push(allowRow.attempt_id);
+   await screenshot('manual-approval');await wait(`!!(${rowButton(allowRow.attempt_id,'승인')})&&!(${rowButton(allowRow.attempt_id,'승인')}).disabled`,'approve_button_not_available');await evaluate(`(${rowButton(allowRow.attempt_id,'승인')}).click()`);decided.push(allowRow.attempt_id);
    await eventually(stats,s=>receivedChange(receivedBefore,s,'POST /api/Users')===1,'allowed_POST_not_received');await eventually(approvalsOf,r=>decisionBound(r,allowRow.attempt_id,'allow')===null,'allowed_attempt_not_sent');
    const denyRow=await held();check(denyRow.attempt_id!==allowRow.attempt_id,'deny_attempt_reused');await wait(`!!(${rowOf(denyRow.attempt_id)})`,'second_attempt_not_visible');
    await wait(`!!(${rowButton(denyRow.attempt_id,'거부')})&&!(${rowButton(denyRow.attempt_id,'거부')}).disabled`,'deny_button_not_available');await evaluate(`(${rowButton(denyRow.attempt_id,'거부')}).click()`);decided.push(denyRow.attempt_id);

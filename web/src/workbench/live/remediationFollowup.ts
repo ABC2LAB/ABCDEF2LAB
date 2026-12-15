@@ -1,5 +1,5 @@
 // 저장 보고서 이행점검 (계약 docs/contracts/remediation-followup.md, 이동찬 11/24). 원래 보고서의 조치마다, 같은 대상으로 뒤에 돌린
-// 점검의 관찰을 근거로 담당자가 수정 확인 · 다시 관찰됨 · 확인 불가를 판정한다. 서버가 대상 · 회차 순서 · 근거를 다시 대조하고,
+// 점검의 관찰을 근거로 담당자가 조치 확인 / 여전히 취약 / 확인 불가를 판정한다. 서버가 대상, 회차 순서, 근거를 다시 대조하고,
 // 화면은 그 결과를 그대로 보인다(판정을 지어내지 않는다).
 
 import { ApiError, apiFetch } from "@/lib/diagnosis/api";
@@ -280,20 +280,24 @@ export function evidenceFor(
   );
 }
 
+/**
+ * 담당자 판정 이름(사용자 12/15): 해결 / 미해결 / 판단보류. 처음엔 수정 확인 / 다시 관찰됨 / 확인 불가, 같은 날 OFFen 처럼
+ * 조치 확인 / 여전히 취약 / 확인 불가였다. API 값(fixed / reproduced / inconclusive)은 그대로
+ */
 export const RESULT_TEXT: Readonly<Record<FollowupResult, string>> = {
-  fixed: "수정 확인",
-  reproduced: "다시 관찰됨",
-  inconclusive: "확인 불가",
+  fixed: "해결",
+  reproduced: "미해결",
+  inconclusive: "판단보류",
 };
 
 /**
- * 표 · 종결 막대의 칸: 서버 결과 셋 + '판정 전'(사용자 11/30). 서버는 판정이 없는 조치를 확인 불가(inconclusive)로 두고 까닭을
- * 적는데, 그중 담당자 판정이나 뒤 회차 결과를 기다리는 까닭은 '판정 전'으로 따로 센다 — 확인 불가로 '정해진' 것과 섞으면 아직
+ * 표, 종결 막대의 칸: 서버 결과 셋 + '미점검'(사용자 11/30 '판정 전', 12/15 OFFen 처럼 '미점검'). 서버는 판정이 없는 조치를
+ * 판단보류(inconclusive)로 두고 까닭을 적는데, 그중 담당자 판정이나 뒤 회차 결과를 기다리는 까닭은 '미점검'으로 따로 센다 — 판단보류로 '정해진' 것과 섞으면 아직
  * 안 본 조치가 판단 끝난 것처럼 보인다(절대규칙 5). 저장된 판정(review)이 있으면 서버 결과 그대로
  */
 export type FollowupState = FollowupResult | "pending";
 export const FOLLOWUP_STATES: readonly FollowupState[] = ["fixed", "reproduced", "inconclusive", "pending"];
-export const STATE_TEXT: Readonly<Record<FollowupState, string>> = { ...RESULT_TEXT, pending: "판정 전" };
+export const STATE_TEXT: Readonly<Record<FollowupState, string>> = { ...RESULT_TEXT, pending: "미점검" };
 /** 판정 없이 둔 까닭 중 '기다리는 중'(담당자 판정 · 뒤 회차 고르기 · 결과 저장 · 결과 읽기 · 대상 승인 상태) */
 const PENDING_REASONS: ReadonlySet<string> = new Set([
   "no_linked_review",
@@ -313,7 +317,7 @@ export const REASON_TEXT: Readonly<Record<string, string>> = {
   access_unavailable: "접근 불가",
   review_evidence_changed: "판정 뒤 근거가 바뀜 — 다시 판정해야 해요",
   original_evidence_unavailable: "원래 관찰을 비교에 쓸 수 없음",
-  no_linked_review: "아직 판정하지 않음",
+  no_linked_review: "미판정",
   not_checked: "후속 점검을 고르지 않음",
   result_pending: "후속 점검 결과 저장 전",
   result_unavailable: "후속 점검 결과를 읽을 수 없음",

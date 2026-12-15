@@ -11,7 +11,9 @@ import {
   callNamesOf,
   callReadOf,
   findingRequestsOf,
+  knownPrereq,
   markedLines,
+  observationText,
   pairCurls,
   pathHit,
   pathQueryOf,
@@ -230,17 +232,15 @@ const tipHead = (p: HTMLElement, name: string) => {
   return note.querySelector("b")?.textContent ?? null;
 };
 
-it("패널엔 요청 수 · 호출 수 · 결과별 수와 [요청 보기]만 — 요청 상세는 창을 열 때만 읽는다 (사용자 12/09)", () => {
+it("패널엔 요청 수와 [요청 보기]만 — 호출 수, 결과별 수는 없고(12/15) 요청 상세는 창을 열 때만 읽는다 (사용자 12/09)", () => {
   render(<FindingRequests task="42" entry={entry()} shot={() => null} />);
   const sum = screen.getByRole("region", { name: "요청 요약" });
   expect(sum).toHaveTextContent(/요청 3개/);
-  expect(sum).toHaveTextContent(/호출 2번/);
-  // 결과별 수: 응답 코드 오름차순, 그다음 막음
-  expect(
-    within(screen.getByRole("list", { name: "결과별 수" }))
-      .getAllByRole("listitem")
-      .map((x) => x.textContent),
-  ).toEqual(["2001", "4041", "막음1"]);
+  // 호출 수는 두지 않는다(사용자 12/15 시연 영상)
+  expect(sum).not.toHaveTextContent(/호출/);
+  // 결과별 수('200 1 / 404 1 / 막음 1')도 두지 않는다(사용자 12/15 시연 영상)
+  expect(screen.queryByRole("list", { name: "결과별 수" })).toBeNull();
+  expect(sum).toHaveTextContent(/^요청 3개요청 보기$/);
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(readE2RequestDetail).not.toHaveBeenCalled();
 });
@@ -270,9 +270,37 @@ it("요청 표(버프슈트처럼, 사용자 12/09): 호출 · 명령의 호스�
   // 서버 기본 제목 · '미확인' 사전 조건 · 기록 값(trusted · workspace)은 되풀이하지 않는다
   expect(dialog.textContent).not.toMatch(/저장된 실행 관찰|사전 조건: 미확인|trusted|workspace|capture_truncated/);
   // 자세히: 전송 기록(요청 상세)
-  expect(within(dialog).getByRole("complementary", { name: "자세히" })).toHaveTextContent(
-    `결정허용응답응답 다 받음시간${at}`,
+  // 결과는 상태 코드로, 시간 줄은 없다(위 표에 있음, 사용자 12/15)
+  const side = within(dialog).getByRole("complementary", { name: "자세히" });
+  expect(side).toHaveTextContent("전송 통제허용결과HTTP 200");
+  expect(side).not.toHaveTextContent(/응답 다 받음|시간/);
+});
+
+it("사전 조건: 비었거나 '미확인 …'이면 두지 않고, 그 밖의 글은 그대로 (사용자 12/15)", () => {
+  expect(knownPrereq("미확인: 저장소와 승인된 비민감 근거에서 확인 필요")).toBeNull();
+  expect(knownPrereq("")).toBeNull();
+  expect(knownPrereq(undefined)).toBeNull();
+  expect(knownPrereq("계정 A 로그인")).toBe("계정 A 로그인");
+});
+
+it("관찰 글: 끝의 '이 관찰만으로 …' 맺음 문장만 빼고 나머지는 그대로 (사용자 12/15)", () => {
+  expect(observationText(OBS("GET", "/a", true, 200, true, "allowed"))).toBe(
+    "실제 통제 요청 GET /a: 전송 시도=true, HTTP 상태=200, 응답 완료=true, 승인 판단=allowed, 결과=complete.",
   );
+  expect(observationText("200 응답에 계정 A 주문")).toBe("200 응답에 계정 A 주문");
+  // 맺음 문장으로 결과 칸을 읽는 규칙은 그대로(서버 원문에서 읽는다)
+  expect(stepObsOf(OBS("GET", "/a", true, 200, true, "allowed"))?.status).toBe(200);
+});
+
+it("전송 기록 결과: 받은 응답은 상태 코드로, 덜 받았거나 잘렸을 때만 덧붙인다 (사용자 12/15)", async () => {
+  vi.mocked(readE2RequestDetail).mockImplementation(async (_task, _call, attempt) => {
+    const r = detail(attempt, "/users/v1/_debug", 200);
+    if (!r.ok || attempt !== A1) return { ok: false, why: "not_found", status: 404 };
+    return { ok: true, detail: { ...r.detail, response_complete: false, response_truncated: true } };
+  });
+  const { dialog } = openViewer();
+  const side = within(dialog).getByRole("complementary", { name: "자세히" });
+  await waitFor(() => expect(side).toHaveTextContent("결과HTTP 200, 일부만 받음, 잘림"));
 });
 
 it("관측 행의 실제 경로에 질의가 있으면 그 질의 한 번만 — 요청 상세를 못 읽은 요청의 표 · 요청 줄 (#1242 리뷰)", async () => {
@@ -308,15 +336,15 @@ it("요청 칸: 명령의 curl 을 다시 그린 요청 글 — 경로는 E② �
     "Host: target.test",
     "Authorization: Bearer synthetic-cmd-token",
   ]);
-  expect(pressed(req)).toEqual(["정리"]);
+  expect(pressed(req)).toEqual(["Pretty"]);
   // 칸 머리엔 이름 · 보기 · (?) · 복사뿐 — 출처 · 한계 글은 (?) 안에(사용자 12/09)
-  expect(headText(req)).toBe("요청정리원문명령?복사");
+  expect(headText(req)).toBe("요청PrettyRaw실행 명령?복사");
   expect(req).not.toHaveTextContent("명령에서 다시 그림");
   // 칠하기: 메서드 · 헤더 이름
   expect(req.querySelector(`.${s["rqv-tm"]}`)).toHaveTextContent("GET");
   expect([...req.querySelectorAll(`.${s["rqv-hn"]}`)].map((x) => x.textContent)).toEqual(["Host", "Authorization"]);
-  tab(req, "명령");
-  expect(headText(req)).toBe("요청정리원문명령복사");
+  tab(req, "실행 명령");
+  expect(headText(req)).toBe("요청PrettyRaw실행 명령복사");
   expect(req).not.toHaveTextContent("호출 1 전체");
   expect(hits(req)).toEqual([
     'curl -sk https://target.test/users/v1/_debug -H "Authorization: Bearer $TOKEN" -w "\\nHTTP_STATUS:%{http_code}\\n"',
@@ -338,15 +366,15 @@ it("응답 칸: 받은 출력에서 그 요청 몫(구분 줄 사이)을 잘라 
     "  ]",
     "}",
   ]);
-  expect(headText(res)).toBe("응답정리원문출력 전체?복사");
+  expect(headText(res)).toBe("응답PrettyRaw출력 전체?복사");
   expect(res).not.toHaveTextContent(/출력에서 자름|헤더 기록 없음/);
   expect(res.querySelector(`.${s.sc}.${s.s2}`)).toHaveTextContent("200");
   expect([...res.querySelectorAll(`.${s["rqv-jk"]}`)].map((x) => x.textContent)).toEqual(['"users"', '"username"']);
   expect(res.querySelector(`.${s["rqv-js"]}`)).toHaveTextContent('"a"');
-  tab(res, "원문");
+  tab(res, "Raw");
   expect(textLines(res)).toEqual(['{"users":[{"username":"a"}]}', "HTTP_STATUS:200"]);
   tab(res, "출력 전체");
-  expect(headText(res)).toBe("응답정리원문출력 전체복사");
+  expect(headText(res)).toBe("응답PrettyRaw출력 전체복사");
   expect(res).not.toHaveTextContent("호출 1 출력 전체");
   expect(hits(res)).toEqual(['{"users":[{"username":"a"}]}', "HTTP_STATUS:200"]);
 });
@@ -356,15 +384,15 @@ it("↓ 로 다음 요청 — 고른 보기(원문 등)는 요청을 옮겨도 �
   await waitFor(() => expect(cells(rows()[1] as HTMLElement)[5]).toBe("404"));
   const req = pane(dialog, "요청");
   const res = pane(dialog, "응답");
-  tab(res, "원문");
+  tab(res, "Raw");
   fireEvent.keyDown(rows()[0] as HTMLElement, { key: "ArrowDown" });
   expect(rows()[1]).toHaveAttribute("aria-current", "true");
   expect(document.activeElement).toBe(rows()[1]);
   expect(textLines(req)).toEqual(["GET /users/v1?page=2", "Host: target.test"]);
   expect(req.querySelector(`.${s["rqv-qk"]}`)).toHaveTextContent("page");
-  expect(pressed(res)).toEqual(["원문"]);
+  expect(pressed(res)).toEqual(["Raw"]);
   expect(textLines(res)).toEqual(['{"users":[]}']);
-  tab(res, "정리");
+  tab(res, "Pretty");
   expect(textLines(res)).toEqual(["HTTP 404", " ", "{", '  "users": []', "}"]);
 
   fireEvent.click(rows()[2] as HTMLElement);
@@ -378,17 +406,17 @@ it("↓ 로 다음 요청 — 고른 보기(원문 등)는 요청을 옮겨도 �
     '  "secret": "s"',
     "}",
   ]);
-  tab(req, "원문");
+  tab(req, "Raw");
   expect(textLines(req).slice(-1)).toEqual(['{"book_title":"x","secret":"s"}']);
   // 막은 시도는 대상이 답하지 않아 상태 줄을 지어내지 않는다
   expect(textLines(res)).toEqual(["{", '  "status": "fail"', "}"]);
   // 잘림 같은 이 요청 몫의 한계는 칸 머리가 아니라 (?) 첫 줄에 — [출력 전체]도 같다
-  expect(headText(res)).toBe("응답정리원문출력 전체?복사");
+  expect(headText(res)).toBe("응답PrettyRaw출력 전체?복사");
   expect(tipHead(res, "응답")).toBe("이 응답: 잘림");
   tab(res, "출력 전체");
-  expect(headText(res)).toBe("응답정리원문출력 전체?복사");
+  expect(headText(res)).toBe("응답PrettyRaw출력 전체?복사");
   expect(tipHead(res, "응답")).toBe("이 응답: 잘림");
-  expect(within(dialog).getByRole("complementary", { name: "자세히" })).toHaveTextContent(/결정거부/);
+  expect(within(dialog).getByRole("complementary", { name: "자세히" })).toHaveTextContent(/전송 통제거부/);
 });
 
 it("찾기: 칸 글에서 찾은 곳을 표시하고 수를 센다 — Enter 다음 · Shift+Enter 앞, 요청을 옮겨도 찾는 글은 그대로", async () => {
@@ -420,7 +448,7 @@ it("복사는 그 칸 글 전체를 가려서 — 화면은 그대로", async ()
   await within(req).findByText("복사했습니다.");
   expect(copy).toHaveBeenCalledOnce();
   expect(copy.mock.calls[0]?.[0]).toBe("GET /users/v1/_debug\nHost: target.test\nAuthorization: Bearer [REDACTED]");
-  tab(req, "명령");
+  tab(req, "실행 명령");
   fireEvent.click(within(req).getByRole("button", { name: "복사" }));
   await waitFor(() => expect(copy).toHaveBeenCalledTimes(2));
   expect(copy.mock.calls[1]?.[0]).toContain("curl -sk");
@@ -527,7 +555,9 @@ it("도구 호출 기록이 아닌 증거: 요청 상세를 묻지 않고(시도
   const { dialog, rows } = openViewer({ ...entry(), evidence: "stored receipt" });
   expect(pane(dialog, "저장된 증거")).toHaveTextContent("stored receipt");
   expect(headText(pane(dialog, "저장된 증거"))).toBe("저장된 증거?복사");
-  expect(tipHead(pane(dialog, "저장된 증거"), "저장된 증거")).toBe("이 저장된 증거: 보낸 명령을 찾지 못해 원문 그대로");
+  expect(tipHead(pane(dialog, "저장된 증거"), "저장된 증거")).toBe(
+    "이 저장된 증거: 보낸 명령을 찾지 못해 저장된 글 그대로",
+  );
   expect(readE2RequestDetail).not.toHaveBeenCalled();
   // 경로는 저장 항목의 일반화 틀 그대로({…} 자리는 강조), 호스트는 모름
   expect(cells(rows()[0] as HTMLElement).slice(2, 5)).toEqual(["—", "GET", "/{segment}/{resource}"]);

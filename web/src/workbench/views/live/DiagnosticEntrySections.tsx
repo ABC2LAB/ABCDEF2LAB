@@ -11,7 +11,7 @@ import { entrySeverityLabel } from "@/lib/diagnosis/severity";
 
 import { cx } from "../../lib/cx";
 import { maskForCopy, renderedCopyText } from "../../live/copyMask";
-import { stepTitleOf } from "../../live/findingRequests";
+import { knownPrereq, observationText, stepTitleOf } from "../../live/findingRequests";
 import { Markdown } from "../../ui/Markdown";
 import { Isec } from "../../ui/parts";
 import s from "../../workbench.module.css";
@@ -135,14 +135,16 @@ export function pocCopyText(entry: RemediationEntry): string {
   else if (entry.steps?.length) {
     for (const st of entry.steps) {
       out.push(stepHeading(st), `${st.method} ${st.path || "비민감 경로 미기록"}`);
-      if (st.prerequisites) out.push(`사전 조건: ${st.prerequisites}`);
-      if (st.observation) out.push(`관찰: ${st.observation}`);
+      const prereq = knownPrereq(st.prerequisites);
+      if (prereq) out.push(`사전 조건: ${prereq}`);
+      const obs = observationText(st.observation ?? "");
+      if (obs) out.push(`관찰: ${obs}`);
       if (st.truncated) out.push("이 단계의 관측이 잘렸습니다.");
       out.push("");
     }
-    if (entry.steps_truncated) out.push("실행 관측이 잘렸습니다. 전체 재현 절차로 해석하지 마세요.", "");
+    // 실행 관측 잘림 안내 문장은 뺐다(사용자 12/15, 화면 칸과 같게)
   } else out.push("구조화된 실제 재현 단계 미확보. 실행하지 않은 절차를 생성하지 않습니다.", "");
-  out.push("요청 시도 / 응답 관찰:", entry.evidence || "저장된 증거 본문 없음");
+  out.push("요청 / 응답:", entry.evidence || "저장된 증거 본문 없음");
   if (entry.truncated) out.push("", "실제 도구 출력이 잘렸습니다. 완전한 재현 증거가 아닙니다.");
   // 이어 붙인 뒤 한 번 더 가린다(칸 경계에 걸친 값). 클립보드용이라 엔티티 · 역슬래시로 숨긴 키까지 풀어 본다(#709 리뷰)
   return out.join("\n");
@@ -164,7 +166,7 @@ function RequestSteps({ task, entry }: { task: string; entry: RemediationEntry }
       {entry.source_load_failed ? (
         <p role="alert">근거 불러오기 실패. 현재 결속을 확인할 수 없어 재현 단계를 제공하지 않습니다.</p>
       ) : null}
-      {entry.steps_truncated ? <p role="status">실행 관측이 잘렸습니다. 전체 재현 절차로 해석하지 마세요.</p> : null}
+      {/* 실행 관측 잘림 안내 문장은 뺐다(사용자 12/15 시연 영상) */}
       {entry.steps?.length ? (
         <FindingRequests task={task} entry={entry} shot={shot} />
       ) : (
@@ -187,7 +189,8 @@ function EvidenceRaw({ entry }: { entry: RemediationEntry }) {
 export function DiagnosticEntryRequests({ task, entry }: { task: string; entry: RemediationEntry }) {
   return (
     <Isec>
-      <h3>① 요청 시도 / 응답 관찰</h3>
+      {/* 칸 이름 '요청 시도 / 응답 관찰' → '요청 / 응답'(사용자 12/15 시연 영상) */}
+      <h3>① 요청 / 응답</h3>
       <RequestSteps task={task} entry={entry} />
       {entry.steps?.length ? null : (
         <section className={s.dcard} aria-label="증거">
@@ -236,6 +239,14 @@ const SUMMARY_PATH =
 // '이 엔드포인트는 …'(용도 추정 · 영향)도 해석이다(사용자 12/10)
 const SUMMARY_EXPLAIN =
   /^(이는 |즉[ ,]|따라서 |결과적으로 |공격자[는가] |이를 통해 공격자|정상적인 |정상 동작|정당한 정상|일반적인 |이 엔드포인트[는은] )/;
+
+/** 모델이 요약에 붙이는 정상 동작 설명 문장('정상적인 설명: …', '정상 동작 가정: …', '정상 동작: …')과 '정상적인 동작 …',
+ * '일반적인 …'으로 여는 문장. 엔진이 후보마다 '그럴듯한 정상 설명'을 쓰게 해(agent/e2_http.go) 붙는다. 보고서 글에서는 그 문장만
+ * 뺀다(사용자 12/15 시연 영상). 문장 첫머리에서만 보고, 판본 표기(3.11.15)의 점에서는 끊지 않는다 */
+const NORMAL_NOTE =
+  /(?<=^|[.。!?]|\n)\s*(?:정상(?:적인)?\s*(?:설명|동작(?:\s*가정)?)\s*[:：]|정상적인 동작|일반적인 )[^\n]*?(?:\.(?=\s|$)|(?=\n)|$)/g;
+/** 요약 글에서 정상 동작 설명 문장만 뺀다(나머지 글과 줄바꿈은 그대로) */
+export const withoutNormalNote = (text: string) => text.replace(NORMAL_NOTE, "").trim();
 
 /**
  * AI 분석 패널엔 관찰만 둔다: 둘째 문장부터 보아 해석 · 영향 · 정상 동작 설명으로 여는 첫 문장과 그 뒤를 뺀다(사용자 12/09
@@ -303,7 +314,7 @@ export function DiagnosticEntrySections({
   /** 상세를 다시 읽기. 보안 조치 · AI 프롬프트 생성을 뺀 뒤로 이 부품은 쓰지 않는다(부르는 쪽 모양 유지) */
   onReload: () => void;
   /**
-   * panel = 오른쪽 취약점 상세의 ② AI 분석. '① 요청 시도 / 응답 관찰'은 DiagnosticEntryRequests 로 따로 그려
+   * panel = 오른쪽 취약점 상세의 ② AI 분석. '① 요청 / 응답'은 DiagnosticEntryRequests 로 따로 그려
    * 부르는 쪽이 상태 칸 바로 밑에 둔다(사용자 12/09).
    * page = 상세 보기 페이지, ARTEX 발견 상세 순서와 이름(요약 · 증거 / PoC · 상세 보고서, 사용자 11/17).
    * 보안 조치 · AI 수정 작업용 프롬프트 칸은 뺐다(사용자 11/19 — AI 가 권고를 비워 두고 생성 버튼을 눌러야만 채워져 빈 칸만
@@ -348,20 +359,19 @@ export function DiagnosticEntrySections({
     </button>
   );
   if (layout === "page")
-    // ARTEX 발견 상세 페이지 순서(요약 → 증거 / PoC → 상세 보고서). ARTEX 의 재검증 · 연결된 트래픽 · 경로도는 제품 서버에
-    // 그 기능 · API 가 없어 빈 칸으로 두지 않는다
+    // ARTEX 발견 상세 페이지 순서(요약 → 증거 / PoC). ARTEX 의 재검증, 연결된 트래픽, 경로도는 제품 서버에 그 기능과 API 가
+    // 없어 빈 칸으로 두지 않는다. 요약 밑엔 PoC 칸만 둔다 — 상세 보고서 칸은 뺐다(사용자 12/15 시연 영상, 내려받는 보고서엔 남는다)
     return (
       <>
         <Isec>
           <h3>요약</h3>
-          <p>{entry.summary}</p>
+          {/* 모델이 붙인 정상 동작 설명 문장은 뺀다(사용자 12/15) */}
+          <p>{withoutNormalNote(entry.summary)}</p>
           {truncNote}
         </Isec>
         <Isec>
-          <h3>증거 / PoC</h3>
-          <p className={s.help}>
-            E②에 기록된 요청 시도와 응답 관찰입니다. 전송되지 않았거나 응답이 없는 시도도 포함될 수 있습니다.
-          </p>
+          {/* 칸 이름은 '증거'만, 안내 문장은 뺐다(사용자 12/15) — 칸 맨 밑 [PoC 복사]는 그대로 */}
+          <h3>증거</h3>
           <RequestSteps task={task} entry={entry} />
           <EvidenceRaw entry={entry} />
           {/* 칸 맨 밑: 이 칸 내용(단계 · 요청 · 응답 증거)을 글로 복사 (사용자 11/18) */}
@@ -371,22 +381,6 @@ export function DiagnosticEntrySections({
             </button>
             {pocMsg ? <span role="status">{pocMsg}</span> : null}
           </div>
-        </Isec>
-        <Isec>
-          <section aria-label="상세 보고">
-            <div className={s["dcard-h"]}>
-              <h3>상세 보고서</h3>
-              {entry.report ? reportCopy : null}
-            </div>
-            {entry.report ? (
-              <div ref={reportBox}>
-                <Markdown text={entry.report} />
-              </div>
-            ) : (
-              <p className={s.help}>저장된 상세 보고가 없습니다.</p>
-            )}
-            {reportMsg ? <p role="status">{reportMsg}</p> : null}
-          </section>
         </Isec>
       </>
     );

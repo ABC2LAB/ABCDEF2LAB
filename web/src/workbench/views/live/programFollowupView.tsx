@@ -7,7 +7,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { diagnosticOutcome, diagnosticOutcomeLabels } from "@/lib/diagnosis/diagnostic-results";
+import { type DiagnosticOutcome, diagnosticOutcome } from "@/lib/diagnosis/diagnostic-results";
 import type { ProductRemediationEntry, RemediationEntry } from "@/lib/diagnosis/remediation";
 import { entrySeverity, entrySeverityLabel } from "@/lib/diagnosis/severity";
 
@@ -33,8 +33,10 @@ import {
 } from "../../live/programFollowup";
 import type { FollowupItem } from "../../live/remediationFollowup";
 import { type Poll, usePoll } from "../../live/usePoll";
-import { CloseInspButton, Isec, Kv } from "../../ui/parts";
+import { Icon } from "../../ui/icons";
+import { CloseInspButton, HelpTip, Isec, Kv } from "../../ui/parts";
 import s from "../../workbench.module.css";
+import { StateIcon, VerdictTag } from "./verdictTag";
 
 /** 서버가 혼자 다음 단계로 넘기는 동안(계획 · 실행) 다시 읽는 간격. 후보 재현 검증 카드와 같다 */
 const ACTIVE_POLL_MS = 4000;
@@ -89,17 +91,14 @@ function StateTag({ request, entryId }: { request: ProgramRequest | null; entryI
   if (!request) return <span className={s.help}>요청 전</span>;
   const result = programResultFor(request, entryId);
   if (result)
-    return <span className={cx(s.tag, s[OUTCOME_TONE[result.outcome]])}>{PROGRAM_OUTCOME_TEXT[result.outcome]}</span>;
+    return (
+      <span className={cx(s.tag, s[OUTCOME_TONE[result.outcome]])}>
+        <StateIcon st={result.outcome} />
+        {PROGRAM_OUTCOME_TEXT[result.outcome]}
+      </span>
+    );
   const st = request.latest.state;
   return <span className={cx(s.tag, stateTone(st))}>{PROGRAM_STATE_TEXT[st]}</span>;
-}
-
-/** 표 '까닭' 칸: 결과가 있으면 결과 까닭, 없으면 마지막 사건 까닭(처리 상태와 같은 말은 뺀다) */
-function reasonOf(request: ProgramRequest | null, entryId: string): string {
-  if (!request) return "—";
-  const result = programResultFor(request, entryId);
-  if (result) return programReasonText(result.reason);
-  return eventReasonOf(request) ?? "—";
 }
 
 /** 마지막 사건 까닭(처리 상태와 같은 말이면 없음). '요청함'은 고정 안내 */
@@ -114,6 +113,54 @@ function eventReasonOf(request: ProgramRequest): string | null {
  * 메시지에만 있고 다시 읽으면 사라지므로, 다시 세우면 까닭이 보인다는 것만 고정으로 말한다(#1107 이경준 리뷰 P3)
  */
 const REQUESTED_HINT = "계획을 아직 못 세웠어요 — '계획 다시 세우기'로 까닭을 볼 수 있어요";
+
+/** 진행 줄에 세는 상태(끝나지 않은 요청)와 그 순서 */
+const LIVE_ORDER: readonly ProgramState[] = ["requested", "planned", "awaiting_approval", "approved", "running"];
+
+/**
+ * 탭 맨 위 '프로그램 재현 진행 중' 줄(사용자 12/15, OFFen 이행점검의 '이행점검 진행 중' 줄처럼). 끝나지 않은 요청이 있을 때만 보이고,
+ * 누르면 그 조치의 오른쪽 패널(계획 확인, 승인, 중지)을 연다. 승인 기다리는 계획이 있으면 그것부터 연다.
+ * 승인 기한이 지난 계획은 새로 요청할 일만 남아 진행 중으로 세지 않는다(패널의 '끝남'과 같다)
+ */
+export function ProgramRunLine({
+  items,
+  requests,
+  onPick,
+}: {
+  items: readonly FollowupItem[];
+  /** 요청 목록(아직 못 읽었으면 null — 줄을 그리지 않는다) */
+  requests: readonly ProgramRequest[] | null;
+  onPick: (entryId: string) => void;
+}) {
+  const now = Date.now();
+  const live = (requests ? items : []).flatMap((i) => {
+    const r = latestProgramFor(requests ?? [], i.entry_id);
+    if (!r || PROGRAM_ENDED.has(r.latest.state)) return [];
+    const st = r.latest.state;
+    if (st === "awaiting_approval" && r.plan && Date.parse(r.plan.expires_at) <= now) return [];
+    return [{ entry: i.entry_id, st }];
+  });
+  const first = live.find((x) => x.st === "awaiting_approval") ?? live[0];
+  if (!first) return null;
+  const counts = LIVE_ORDER.flatMap((st) => {
+    const n = live.filter((x) => x.st === st).length;
+    return n ? [`${PROGRAM_STATE_TEXT[st]} ${n}건`] : [];
+  });
+  return (
+    <section className={s["fu-run"]} aria-label="프로그램 재현 진행">
+      <span
+        className={cx(s["fu-run-dot"], live.some((x) => MOVING.has(x.st)) && s["fu-run-moving"])}
+        aria-hidden="true"
+      />
+      <b>프로그램 재현 진행 중</b>
+      <span className={s.help}>{counts.join(", ")}</span>
+      <button type="button" className={cx(s.btn, s.sm, s["fu-run-go"])} onClick={() => onPick(first.entry)}>
+        {first.st === "awaiting_approval" ? "계획 확인" : "보기"}
+        <Icon name="chev" />
+      </button>
+    </section>
+  );
+}
 
 /**
  * 탭 본문의 '프로그램 재현' 칸. 저장한 조치 중 프로그램 재현 입력이 될 수 있는 것만 줄로 두고, 줄을 누르면 오른쪽 패널에서
@@ -149,25 +196,28 @@ export function ProgramSection({
   const others = hasRemediation ? items.length - rows.length : null;
   const requests = poll.data ?? [];
   return (
-    <div>
-      <h4 className={s["fu-h"]}>프로그램 재현</h4>
-      <p className={s.help}>
-        E③로 확정한 조치를 프로그램이 원래 계정 / 원래 조회로 다시 보내 고쳐졌는지 봐요. 결과는 위 담당자 판정 / 종결
-        현황 / 대시보드 &apos;조치 완료&apos;에 넣지 않아요.
-      </p>
-      <p className={s.help}>
-        표식 기반 확정과 읽기 기반(객체 조회) 확정을 자동 재현해요. 기능 비교로 확정한 조치는 아직 계획 단계에서 멈춰요.
-      </p>
+    <div className={s["fu-prog"]}>
+      {/* 설명 글은 (?) 안으로(사용자 12/15 — 화면 글 줄이기, OFFen 이행점검처럼 표만 보이게) */}
+      <div className={cx(s["fu-hrow"], s.tipline)}>
+        <h4 className={s["fu-h"]}>프로그램 재현</h4>
+        <HelpTip label="프로그램 재현 설명">
+          확정한 조치를 프로그램이 원래 계정 / 원래 조회로 다시 보내 고쳐졌는지 봐요. 결과는 위 표의 이행점검 결과와
+          대시보드 &apos;조치 완료&apos;에 넣지 않아요. 표식 기반 확정과 읽기 기반(객체 조회) 확정을 자동 재현해요. 기능
+          비교로 확정한 조치는 아직 계획 단계에서 멈춰요.
+        </HelpTip>
+      </div>
       {poll.error ? (
         <p className={s.err}>{`프로그램 재현 기록을 읽지 못했어요 — ${programErrorText(poll.error)}`}</p>
       ) : null}
       <section className={s["fu-table"]} aria-label="프로그램 재현 조치">
         <div className={s["fu-th"]} aria-hidden="true">
-          <span>위험도</span>
+          <span className={s["fu-thc"]}>위험도</span>
           <span>취약점</span>
-          <span>처리 상태</span>
-          <span>까닭</span>
-          <span>원래 판정</span>
+          <span className={s["fu-thc"]}>처리 상태</span>
+          {/* 까닭 칸은 뺐다(사용자 12/15) — 까닭은 오른쪽 패널 '지금 상태'에. 빈 칸은 위 담당자 표와 판정 칸 자리를 맞추려고 둔다 */}
+          <span />
+          <span className={s["fu-thc"]}>판정</span>
+          <span />
         </div>
         {!hasRemediation ? (
           // 읽는 중은 '—', 읽지 못했으면 까닭을 말한다(#1107 경준 리뷰). 대상 여부는 조치 자료를 읽은 뒤에만 정한다
@@ -185,10 +235,11 @@ export function ProgramSection({
               const k = e ? sevKey(entrySeverity(e) ?? "") : null;
               const req = i.original_requests[0];
               const latest = latestProgramFor(requests, i.entry_id);
-              let originalVerdict = "—";
+              // 판정은 위 담당자 표와 같은 판정 딱지(사용자 12/15, OFFen 이행점검처럼). E③ 확정도 다른 확정 줄과 같은 '확정'
+              let verdict: { o: DiagnosticOutcome } | null = null;
               if (product || (e?.verification === ACCESS_REVIEW_VERIFICATION && e.outcome === "confirmed"))
-                originalVerdict = "E③ 확정";
-              else if (e) originalVerdict = diagnosticOutcomeLabels[diagnosticOutcome(e)];
+                verdict = { o: "confirmed" };
+              else if (e) verdict = { o: diagnosticOutcome(e) };
               return (
                 <li key={i.entry_id}>
                   <button
@@ -206,18 +257,23 @@ export function ProgramSection({
                     </span>
                     <span className={s["fu-name"]}>
                       <b>{product?.title ?? i.title}</b>
-                      {product?.vuln_class ? <span className={s["fu-mono"]}>{product.vuln_class}</span> : null}
-                      {req ? <span className={s["fu-mono"]}>{`${req.method} ${req.path}`}</span> : null}
+                      {/* 유형 줄은 뺌(12/15) — 위 담당자 표처럼 제목과 요청 두 줄, 유형은 오른쪽 패널 '원래 조치'에 있다 */}
+                      {req ? (
+                        <span className={cx(s["fu-mono"], s["fu-path"])}>{`${req.method} ${req.path}`}</span>
+                      ) : null}
                     </span>
-                    <span>
+                    <span className={s["fu-cc"]}>
                       {poll.data ? (
                         <StateTag request={latest} entryId={i.entry_id} />
                       ) : (
                         <span className={s.help}>—</span>
                       )}
                     </span>
-                    <span className={s.help}>{poll.data ? reasonOf(latest, i.entry_id) : "—"}</span>
-                    <span className={s.help}>{originalVerdict}</span>
+                    <span />
+                    <span className={s["fu-cc"]}>
+                      {verdict ? <VerdictTag {...verdict} /> : <span className={s.help}>—</span>}
+                    </span>
+                    <Icon name="chev" className={s["fu-go"]} />
                   </button>
                 </li>
               );
@@ -231,13 +287,92 @@ export function ProgramSection({
       {others ? (
         <p
           className={s.help}
-        >{`프로그램 재현 대상이 아닌 조치 ${others}건 — E③ 확정 조치만 프로그램으로 다시 확인해요.`}</p>
+        >{`프로그램 재현 대상이 아닌 조치 ${others}건 — 확정한 조치만 프로그램으로 다시 확인해요.`}</p>
       ) : null}
     </div>
   );
 }
 
-/** 조치 하나의 오른쪽 패널: 지금 상태 · 계획 확인과 승인 · 중지 · 결과 */
+/** 패널 단계 줄(시연 화면용, 12/15): 요청 → 계획 → 승인 → 실행 → 결과. 서버가 준 상태만 옮기고 지어내지 않는다 */
+const STEP_NAMES = ["요청", "계획", "승인", "실행", "결과"] as const;
+/** 상태 → 지금 단계(0부터, 다 끝났으면 5)와 그 단계에서 멈췄는지. 요청 전이면 -1 */
+function stepOf(st: ProgramState | null, planExpired: boolean): { at: number; stopped: boolean } {
+  switch (st) {
+    case null:
+      return { at: -1, stopped: false };
+    case "requested":
+    case "planned":
+      return { at: 1, stopped: false };
+    case "awaiting_approval":
+      return { at: 2, stopped: planExpired };
+    case "rejected":
+    case "expired":
+      return { at: 2, stopped: true };
+    case "approved":
+    case "running":
+      return { at: 3, stopped: false };
+    case "failed":
+    case "cancelled":
+      return { at: 3, stopped: true };
+    case "completed":
+      return { at: STEP_NAMES.length, stopped: false };
+  }
+}
+/** 단계마다 그 단계에 닿은 시각(시:분). 사건 기록이 없으면 비운다 */
+const STEP_REACHED: ReadonlyArray<ReadonlySet<ProgramState>> = [
+  new Set(["requested"]),
+  new Set(["awaiting_approval"]),
+  new Set(["approved", "rejected", "expired"]),
+  new Set(["running", "failed", "cancelled"]),
+  new Set(["completed"]),
+];
+function stepTime(request: ProgramRequest, i: number): string {
+  if (i === 0) return dateTimeOf(request.requested_at).slice(11, 16);
+  const events = request.events?.length ? request.events : [request.latest];
+  const hit = events.find((e) => STEP_REACHED[i]?.has(e.state));
+  return hit ? dateTimeOf(hit.at).slice(11, 16) : "";
+}
+type StepTone = "done" | "cur" | "stop" | "todo";
+function stepToneOf(i: number, at: number, stopped: boolean): StepTone {
+  if (i < at) return "done";
+  if (i > at) return "todo";
+  return stopped ? "stop" : "cur";
+}
+function StepMark({ tone, n }: { tone: StepTone; n: number }) {
+  if (tone === "done") return <Icon name="check" />;
+  if (tone === "stop") return <Icon name="x" />;
+  return <>{n}</>;
+}
+function ProgramSteps({ request, planExpired }: { request: ProgramRequest | null; planExpired: boolean }) {
+  const st = request?.latest.state ?? null;
+  const { at, stopped } = stepOf(st, planExpired);
+  const moving = !!st && MOVING.has(st);
+  return (
+    <ol className={s["fu-steps"]} aria-label="프로그램 재현 단계">
+      {STEP_NAMES.map((name, i) => {
+        const tone = stepToneOf(i, at, stopped);
+        const time = request && i <= at ? stepTime(request, i) : "";
+        return (
+          <li
+            key={name}
+            className={cx(s[`fu-step-${tone}`], tone === "cur" && moving && s["fu-step-live"])}
+            aria-current={tone === "cur" ? "step" : undefined}
+          >
+            <span className={s["fu-step-dot"]} aria-hidden="true">
+              <StepMark tone={tone} n={i + 1} />
+            </span>
+            <span className={s["fu-step-n"]}>{name}</span>
+            <span className={s["fu-step-t"]}>{time}</span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+/** 승인 기한 같은 짧은 시각(월/일 시:분) */
+const shortAt = (iso: string) => dateTimeOf(iso).slice(5, 16).replace("-", "/");
+
+/** 조치 하나의 오른쪽 패널: 단계 줄, 결과, 계획 확인과 승인, 중지, 지금 상태 */
 export function ProgramPanel({
   task,
   item,
@@ -335,8 +470,16 @@ export function ProgramPanel({
   const ended = !st || PROGRAM_ENDED.has(st) || (st === "awaiting_approval" && planExpired);
   const recordOk =
     /^[1-9][0-9]*$/.test(item.record_id) && Number.isSafeInteger(Number(item.record_id)) && !!item.original_digest;
+  const showMsg = !!msg && (msg.err || !result);
+  const showRun =
+    ended ||
+    st === "requested" ||
+    (!!st && MOVING.has(st)) ||
+    ((st === "approved" || st === "running") && !!plan) ||
+    !recordOk ||
+    showMsg;
   return (
-    <section aria-label={`프로그램 재현 ${productEntry?.title ?? item.title}`}>
+    <section className={s["fu-panel"]} aria-label={`프로그램 재현 ${productEntry?.title ?? item.title}`}>
       <div className={s["vi-head"]}>
         <div>
           <div className={s.eyebrow}>프로그램 재현 / 담당자 판정과 별도</div>
@@ -344,6 +487,109 @@ export function ProgramPanel({
         </div>
         <CloseInspButton label="프로그램 재현 상세" />
       </div>
+      <ProgramSteps request={request} planExpired={planExpired} />
+      {result ? (
+        <Isec t="프로그램 결과">
+          {/* 결과는 한눈에 읽히는 카드(시연 화면용, 12/15): 아이콘, 결과 이름, 까닭, 끝난 시각 */}
+          <div className={cx(s["fu-out"], s[`fu-out-${result.outcome}`])}>
+            <span className={s["fu-out-ic"]} aria-hidden="true">
+              <StateIcon st={result.outcome} />
+            </span>
+            <b className={s["fu-out-t"]}>{PROGRAM_OUTCOME_TEXT[result.outcome]}</b>
+            <span className={s["fu-out-why"]}>{programReasonText(result.reason)}</span>
+            <span className={s["fu-out-at"]}>{`${shortAt(result.completed_at)} 끝남`}</span>
+          </div>
+          <p className={s.help}>이 결과는 담당자 판정을 바꾸지 않아요. 담당자 판정은 위 표에서 저장해요.</p>
+        </Isec>
+      ) : null}
+      {st === "awaiting_approval" && plan ? (
+        <Isec t="계획 확인">
+          <div className={s["fu-plan"]}>
+            <ul className={s["fu-plan-facts"]}>
+              <li>
+                <span>대상 요청</span>
+                <b>{`최대 ${plan.max_requests}건`}</b>
+              </li>
+              <li>
+                <span>다시 보내기</span>
+                <b>없음</b>
+              </li>
+              <li>
+                <span>요청당 제한</span>
+                <b>{`${Math.ceil(plan.request_timeout_ms / MS_PER_SECOND)}초`}</b>
+              </li>
+              <li>
+                <span>승인 기한</span>
+                <b>{shortAt(plan.expires_at)}</b>
+              </li>
+            </ul>
+            {planExpired ? (
+              <p className={s.err}>계획 승인 기한이 지났어요. 새로 요청해 주세요.</p>
+            ) : (
+              <>
+                <p className={s.help}>
+                  승인하면 이 계획 범위 안에서만 대상에 요청을 보내요. 범위 밖 요청은 E②가 막고, 결과를 모르는 요청은
+                  다시 보내지 않아요.
+                </p>
+                <div className={s.acts}>
+                  <button
+                    className={cx(s.btn, s.pri)}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => decide("approve", "승인했어요. 계획 범위 안에서 실행해요.")}
+                  >
+                    승인하고 실행
+                  </button>
+                  <button
+                    className={s.btn}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => decide("reject", "거절했어요. 대상에 보내지 않았어요.")}
+                  >
+                    거절
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </Isec>
+      ) : null}
+      {/* 실행 칸은 보일 것이 있을 때만(승인 대기 중엔 버튼이 위 계획 카드에 있어 빈 제목만 남던 것, 12/15) */}
+      {showRun ? (
+        <Isec t="실행">
+          {st && MOVING.has(st) ? (
+            <p className={s["fu-busy"]}>
+              <span className={s["fu-spin"]} aria-hidden="true" />
+              {st === "planned" ? "계획을 세우는 중이에요." : "후속 실행이 진행 중이에요."}
+            </p>
+          ) : null}
+          <div className={s.acts}>
+            {ended ? (
+              <button
+                className={cx(s.btn, st === "awaiting_approval" || !st ? s.pri : undefined)}
+                type="button"
+                disabled={busy || !loaded || !recordOk}
+                onClick={start}
+              >
+                {request ? "새로 요청" : "프로그램으로 다시 확인"}
+              </button>
+            ) : null}
+            {st === "requested" ? (
+              <button className={cx(s.btn, s.pri)} type="button" disabled={busy} onClick={replan}>
+                계획 다시 세우기
+              </button>
+            ) : null}
+            {(st === "approved" || st === "running") && plan ? cancelControl : null}
+          </div>
+          {!recordOk ? <p className={s.err}>원래 조치 판본을 확인할 수 없어 요청할 수 없어요.</p> : null}
+          {/* 결과가 나오면 결과 카드가 말하므로 지난 '승인했어요' 같은 안내는 접는다(오류는 그대로 보인다) */}
+          {msg && showMsg ? (
+            <p className={msg.err ? s.err : s.help} role={msg.err ? "alert" : "status"}>
+              {msg.text}
+            </p>
+          ) : null}
+        </Isec>
+      ) : null}
       <Isec t="지금 상태">
         <Kv
           rows={[
@@ -365,106 +611,20 @@ export function ProgramPanel({
           ]}
         />
       </Isec>
-      {result ? (
-        <Isec t="프로그램 결과">
-          <Kv
-            rows={[
-              [
-                "결과",
-                <span key="r" className={cx(s.tag, s[OUTCOME_TONE[result.outcome]])}>
-                  {PROGRAM_OUTCOME_TEXT[result.outcome]}
-                </span>,
-              ],
-              ["까닭", programReasonText(result.reason)],
-              ["끝난 시간", dateTimeOf(result.completed_at)],
-            ]}
-          />
-          <p className={s.help}>
-            이 결과는 담당자 판정을 바꾸지 않아요. 담당자 판정은 위 표에서 비교할 회차를 골라 저장해요.
-          </p>
-        </Isec>
-      ) : null}
-      {st === "awaiting_approval" && plan ? (
-        <Isec t="계획 확인">
-          <Kv
-            rows={[
-              ["대상 요청", `최대 ${plan.max_requests}건 / 다시 보내기 없음`],
-              ["요청당 제한", `${Math.ceil(plan.request_timeout_ms / MS_PER_SECOND)}초`],
-              ["승인 기한", dateTimeOf(plan.expires_at)],
-            ]}
-          />
-          {planExpired ? (
-            <p className={s.err}>계획 승인 기한이 지났어요. 새로 요청해 주세요.</p>
-          ) : (
-            <>
-              <p className={s.help}>
-                승인하면 이 계획 범위 안에서만 대상에 요청을 보내요. 범위 밖 요청은 E②가 막고, 결과를 모르는 요청은 다시
-                보내지 않아요.
-              </p>
-              <div className={s.acts}>
-                <button
-                  className={cx(s.btn, s.pri)}
-                  type="button"
-                  disabled={busy}
-                  onClick={() => decide("approve", "승인했어요. 계획 범위 안에서 실행해요.")}
-                >
-                  승인하고 실행
-                </button>
-                <button
-                  className={s.btn}
-                  type="button"
-                  disabled={busy}
-                  onClick={() => decide("reject", "거절했어요. 대상에 보내지 않았어요.")}
-                >
-                  거절
-                </button>
-              </div>
-            </>
-          )}
-        </Isec>
-      ) : null}
-      <Isec t="실행">
-        {st && MOVING.has(st) ? (
-          <p className={s.help}>{st === "planned" ? "계획을 세우는 중이에요." : "후속 실행이 진행 중이에요."}</p>
-        ) : null}
-        <div className={s.acts}>
-          {ended ? (
-            <button
-              className={cx(s.btn, st === "awaiting_approval" || !st ? s.pri : undefined)}
-              type="button"
-              disabled={busy || !loaded || !recordOk}
-              onClick={start}
-            >
-              {request ? "새로 요청" : "프로그램으로 다시 확인"}
-            </button>
-          ) : null}
-          {st === "requested" ? (
-            <button className={cx(s.btn, s.pri)} type="button" disabled={busy} onClick={replan}>
-              계획 다시 세우기
-            </button>
-          ) : null}
-          {(st === "approved" || st === "running") && plan ? cancelControl : null}
-        </div>
-        {!recordOk ? <p className={s.err}>원래 조치 판본을 확인할 수 없어 요청할 수 없어요.</p> : null}
-        {msg ? (
-          <p className={msg.err ? s.err : s.help} role={msg.err ? "alert" : "status"}>
-            {msg.text}
-          </p>
-        ) : null}
-      </Isec>
-      <Isec t="원래 조치">
+      {/* 패널 아래 칸 이름(사용자 12/15 '말 고쳐'): 원래 조치 → 처음 점검 → 점검, 그 안은 '원래'를 되풀이하지 않는다 */}
+      <Isec t="점검">
         <Kv
           rows={[
             ...(productEntry?.vuln_class ? ([["취약점 유형", productEntry.vuln_class]] as const) : []),
-            ["원래 관찰", item.original_observation || "—"],
+            ["관찰 내용", item.original_observation || "—"],
             [
-              "원래 요청",
+              "요청",
               item.original_requests.length ? (
                 <span key="req" className={s["fu-mono"]}>
                   {item.original_requests.map((r) => `${r.method} ${r.path}`).join("\n")}
                 </span>
               ) : (
-                "비교할 원래 요청 없음"
+                "요청 기록 없음"
               ),
             ],
           ]}

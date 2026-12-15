@@ -397,7 +397,7 @@
 .vh.has-ph .vh-row {
   min-height: 34px;
 }
-/* 제목 줄 오른쪽 메타(보고서): 두 줄(위 시작 · 소요, 아래 모델 · 토큰, 사용자 11/25)을 제목 줄 높이(34px) 안에 둔다 */
+/* 제목 줄 오른쪽 메타(보고서): 두 줄(위 모델, 아래 토큰, 사용자 12/15)을 제목 줄 높이(34px) 안에 둔다 */
 .vh-row > .vh-meta {
   margin-top: 0;
   flex-direction: column;
@@ -1420,9 +1420,6 @@ a.ph:hover {
   gap: 6px;
 }
 /* 새 점검 로그인 칸 밑 [계정 관리] — 계정 줄과 같은 왼쪽 끝 */
-.acct-open {
-  margin-top: 10px;
-}
 .sh h2 {
   font-size: 14.5px;
 }
@@ -1926,10 +1923,20 @@ a.ph:hover {
 }
 .poc-a {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   font-size: 12.5px;
   color: var(--ink-3);
+}
+/* 보고서 머리 [복사] 옆의 다운로드 버튼 묶음(사용자 12/15) */
+.poc-dl {
+  display: inline-flex;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
 }
 .pocbox {
   border: 1px solid var(--rule);
@@ -2071,12 +2078,29 @@ a.ph:hover {
   text-align: right;
   overflow-wrap: anywhere;
 }
-/* 상태 카드 '이행점검' 줄: 버튼(또는 저장됨 딱지) 아래로 안내 · 실패 글이 오른쪽에 붙어 쌓인다 */
+/* 상태 카드 '이행점검' 줄: 위에 붙여 맞춘다. 버튼 밑에 근거 바뀜 / 실패 글이 생겨도 버튼과 이름이 제자리(사용자 12/15 —
+   가운데 맞춤이라 글이 뜨면 버튼이 위로 올라갔다). 이름 줄 높이를 작은 버튼 높이로 잡아 첫 줄은 그대로 가운데로 보인다 */
+.frows > div.fix-row {
+  align-items: flex-start;
+}
+.frows > div.fix-row > dt {
+  line-height: 28px;
+}
+/* 상태 카드 '이행점검' 줄: 버튼 아래로 안내 / 실패 글이 오른쪽에 붙어 쌓인다 */
 .frows dd.fix-save {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
   gap: 4px;
+}
+/* 이행점검 대상에 넣은 뒤의 [점검]: 눌린 채 남은 모양(진하게 채움, 꺼져도 흐리지 않게) */
+.frows dd.fix-save .btn.fix-on,
+.frows dd.fix-save .btn.fix-on:disabled {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--bg);
+  opacity: 1;
+  cursor: default;
 }
 /* 범위 확인 '제외' 거르기의 새 점검 제외 경로 패턴 */
 .exin {
@@ -2451,7 +2475,7 @@ a.ph:hover {
 }
 /*
  * 새 점검 입력 칸 크기 통일(사용자 11/24 '네모 크기 통일'): 한 줄 칸 · 고르기 칸 · 여러 줄 칸은 같은 폭(--field-w),
- * 한 줄 칸 옆 버튼([URL 인증] · [키 등록])은 칸과 같은 높이. 계정 아이디 · 비밀번호처럼 한 줄에 둘 놓는 칸과
+ * 한 줄 칸 옆 버튼([URL 인증], [키 등록])은 칸과 같은 높이. 계정 아이디, 비밀번호처럼 한 줄에 둘 놓는 칸과
  * 점검 목표 칩 줄의 '기타' 칸은 줄 모양을 따른다.
  */
 .nform {
@@ -2538,7 +2562,7 @@ a.ph:hover {
 .inp.w-url {
   max-width: 420px;
 }
-/* 새 점검 주소 칸 + 옆 인증 칸([URL 인증] · 인증됨 · TXT 확인 대기). 좁으면 인증 칸이 다음 줄로 내려간다 */
+/* 새 점검 주소 칸. 인증 딱지(인증됨, TXT 확인 대기)와 [URL 인증]은 칸 이름 줄 .lblrow-act(사용자 12/15) */
 .urlrow {
   display: flex;
   flex-wrap: wrap;
@@ -2578,6 +2602,29 @@ a.ph:hover {
 .lbl {
   font-size: 13px;
   font-weight: 600;
+}
+/* 칸 이름 + 옆 딱지 한 줄(새 점검 '사이트 주소' 옆 인증됨, 사용자 12/15). 딱지가 생겨도 줄 높이가 바뀌지 않게 딱지 높이(22px)로 잡는다 */
+.lblrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 22px;
+}
+/*
+ * '사이트 주소' 줄(사용자 12/15): 칸 이름 옆 딱지, 오른쪽 끝 [URL 인증](작은 버튼). 줄을 버튼 높이로 잡아 인증되어 버튼이
+ * 사라져도 밑 칸이 움직이지 않고, 폭은 주소 칸(--field-w)에 맞춰 버튼 오른쪽 끝이 주소 칸 오른쪽 끝과 같다
+ */
+.lblrow-act {
+  min-height: 28px;
+}
+.nform .lblrow-act {
+  max-width: var(--field-w);
+}
+.lblrow-act > .consent-slot > .btn {
+  height: 28px;
+  margin-left: auto;
+  padding: 0 10px;
+  font-size: 12.5px;
 }
 /* 꼭 넣어야 하는 칸 이름 뒤 빨간 별(사용자 11/25). 화면 읽기에는 별을 읽히지 않고(대체 글 ""), 입력칸의 aria-required 가 알린다 */
 .must::after {
@@ -2634,7 +2681,7 @@ select.inp {
   color: var(--hi);
   font-weight: 500;
 }
-/* 취약점 상세 요청 요약(사용자 12/09): 요청 수 · 결과별 수 + [요청 보기]. 요청 줄 · 명령 · 응답은 넓은 창에서 */
+/* 취약점 상세 요청 요약(사용자 12/09): 요청 수 + [요청 보기](결과별 수는 12/15 뺌). 요청 줄, 명령, 응답은 넓은 창에서 */
 .rq-sum {
   display: flex;
   flex-wrap: wrap;
@@ -2647,25 +2694,6 @@ select.inp {
 .rq-sum > b {
   font-size: 13px;
   font-weight: 600;
-}
-.rq-tally {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 12px;
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.rq-tally li {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 4px;
-}
-.rq-tn {
-  font-family: var(--mono);
-  font-size: 12px;
-  color: var(--ink-2);
 }
 .rq-open {
   margin-left: auto;
@@ -2960,17 +2988,20 @@ select.inp {
 .rqv-ins h3 + * {
   margin-top: 0;
 }
+/* 칸 이름 '전송 통제'가 한 줄에 들고 값은 같은 자리에서 시작하게, 목록 전체를 두 칸 격자로
+   (사용자 12/15, 전엔 결정 / 응답 / 시간이라 줄마다 40px 칸) */
 .rqv-ins dl {
   margin: 0 0 12px;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
 }
 .rqv-ins dl > div {
-  display: grid;
-  grid-template-columns: 40px minmax(0, 1fr);
-  gap: 8px;
-  padding: 2px 0;
+  display: contents;
 }
 .rqv-ins dt {
   color: var(--ink-3);
+  white-space: nowrap;
 }
 .rqv-ins dd {
   margin: 0;
@@ -3127,6 +3158,10 @@ select.inp {
 .tgt.field {
   gap: 6px;
 }
+/* 승인된 대상 줄([승인 철회])은 주소 칸에 붙지 않게 살짝 띄운다(사용자 12/15) — 두 단 폼 묶음 간격 10px 에서 2px 만 당겨 8px */
+.tgt.tgt-ok {
+  margin-top: -2px;
+}
 /* 소유 확인 상자(사용자 12/14 '보기 쉽게'): 누런 바탕 대신 보통 칸 모양 — 머리 아이콘만 경고색, 제목 한 줄 + 흐린 설명 한 줄,
    승인 경로 · 상한은 옅은 바탕 줄, 체크 줄 사이 간격, 버튼은 오른쪽 끝 */
 .verify {
@@ -3165,6 +3200,21 @@ select.inp {
 }
 .verify .fsec-b {
   gap: 10px;
+}
+/* 새 점검 주소 밑 인증 줄(상자 없이, 사용자 12/15): 경고 아이콘 + 굵은 글 한 줄([URL 인증]은 '사이트 주소' 줄 오른쪽 끝) */
+.v-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.v-line > .ic {
+  color: var(--warn);
+}
+.v-line > b {
+  font-weight: 600;
+  color: var(--ink);
 }
 .v-kv {
   margin: 0;
@@ -3329,6 +3379,11 @@ select.inp {
   accent-color: var(--accent);
 }
 /* 새 점검 '시작 전 확인' 두 체크 줄 (fieldset 테두리 · 여백 없이 줄 묶음으로) */
+/* 대상 승인 칸이 남의 자리에 그리는 곳(새 점검 약관 동의의 쓰기 동의 줄, '사이트 주소' 줄 오른쪽 끝 [URL 인증]): 비었을 땐 칸 사이 간격도
+   만들지 않게 상자 없이 둔다 */
+.consent-slot {
+  display: contents;
+}
 .confirmset {
   display: grid;
   gap: 8px;
@@ -3688,8 +3743,7 @@ select.inp {
   font-weight: 600;
   color: var(--ink-2);
 }
-.cv-list,
-.cv-src {
+.cv-list {
   margin: 0;
   padding-left: 18px;
   font-size: 13px;
@@ -3784,59 +3838,111 @@ select.inp {
   overflow-wrap: anywhere;
 }
 /* 보고서 이행점검 탭(11/26): 뒤에 돌린 점검 카드 줄 · 고른 회차의 조치별 결과 목록 · 오른쪽 패널 판정 칸 */
-/* 이행점검 탭(사용자 11/30): 비교할 회차 · 종결 막대 · 거르기 · 조치별 표 */
+/* 이행점검 탭(사용자 11/30): 종결 막대 / 거르기 / 조치별 표. 비교할 회차 고르기는 뺐다(사용자 12/15) */
 .fu-top {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 16px;
 }
-.fu-pick {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  color: var(--ink-2);
-}
-.fu-pick > select {
-  height: 30px;
-  padding: 0 8px;
-  border: 1px solid var(--rule-2);
-  border-radius: 6px;
-  background: var(--bg);
-  color: var(--ink);
-  font: inherit;
-}
+/* 요약 칸(시연 화면용, 12/15): 왼쪽 주소와 큰 %, 오른쪽 결과 숫자 칸 넷, 밑에 막대 */
 .fu-close {
   display: grid;
-  gap: 10px;
-  padding: 14px 16px;
+  grid-template-columns: minmax(160px, 240px) minmax(0, 1fr);
+  align-items: center;
+  gap: 18px 28px;
+  padding: 20px 22px;
   border: 1px solid var(--rule);
-  border-radius: 8px;
+  border-radius: 12px;
   background: var(--bg);
 }
 .fu-close-h {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 6px 12px;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.fu-close-t {
   font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
 }
 .fu-pct {
-  margin-left: auto;
-  font-size: 12px;
-  color: var(--ink-3);
-}
-.fu-pct > b {
-  font-size: 20px;
+  font-size: 44px;
+  font-weight: 650;
+  line-height: 1;
+  letter-spacing: -0.02em;
   color: var(--ink);
 }
+.fu-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.fu-stats > li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas: "i l" "i n";
+  align-items: center;
+  gap: 2px 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--well);
+}
+.fu-sic {
+  grid-area: i;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+}
+.fu-sic > .ic {
+  width: 18px;
+  height: 18px;
+  stroke-width: 2.2;
+}
+.fu-stat-l {
+  grid-area: l;
+  font-size: 12.5px;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.fu-stat-n {
+  grid-area: n;
+  font-size: 22px;
+  font-weight: 650;
+  line-height: 1.1;
+  color: var(--ink);
+}
+.fu-stat-fixed .fu-sic {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+.fu-stat-reproduced .fu-sic {
+  background: var(--hi-bg);
+  color: var(--hi);
+}
+.fu-stat-inconclusive .fu-sic {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.fu-stat-pending .fu-sic {
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  color: var(--ink-3);
+}
+/* 막대는 칸 폭 전체, 결과마다 2px 틈을 둔 조각, 양 끝은 둥글게(12/15) */
 .fu-bar {
+  grid-column: 1 / -1;
   display: flex;
+  gap: 2px;
   height: 8px;
-  overflow: hidden;
+}
+.fu-bar > span {
   border-radius: 4px;
-  background: var(--rule);
 }
 .fu-seg-fixed {
   background: var(--ok);
@@ -3845,33 +3951,10 @@ select.inp {
   background: var(--hi);
 }
 .fu-seg-inconclusive {
-  background: var(--und);
+  background: var(--ring-mid);
 }
 .fu-seg-pending {
   background: var(--rule-2);
-}
-.fu-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 16px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  font-size: 12px;
-  color: var(--ink-2);
-}
-.fu-legend > li {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.fu-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 2px;
-}
-.fu-legend-n {
-  color: var(--ink);
 }
 .fu-tools {
   display: flex;
@@ -3879,6 +3962,27 @@ select.inp {
   align-items: center;
   justify-content: space-between;
   gap: 8px 12px;
+}
+/* 결과 거르기 드롭다운(사용자 12/15, OFFen 이행점검처럼 이름과 고른 값을 한 덩어리로) */
+.fu-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 4px 0 12px;
+  border-radius: 6px;
+  background: var(--well);
+  color: var(--ink-3);
+  font-size: 13px;
+}
+.fu-filter > select {
+  height: 28px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
 }
 .fu-find {
   width: min(260px, 100%);
@@ -3897,19 +4001,37 @@ select.inp {
   overflow: hidden;
 }
 /* 위험도 칸은 가장 긴 딱지('위험도 미평가', 점 포함 약 94px)가 다음 칸 제목을 덮지 않게 보고서 목록과 같은 104px(사용자 11/30) */
+/* 담당자 표와 프로그램 재현 표는 같은 칸 격자(사용자 12/15 '칸 맞춰') — 셋째 칸은 '프로그램: 판단보류'까지 한 줄에 드는 128px */
 .fu-th,
 .fu-row {
   display: grid;
-  grid-template-columns: 104px minmax(0, 2.2fr) 96px minmax(0, 1.4fr) 72px;
+  grid-template-columns: 104px minmax(0, 2fr) 128px minmax(0, 1.4fr) 84px 16px;
   align-items: center;
-  gap: 12px;
-  padding: 10px 14px;
+  gap: 14px;
+  padding: 12px 16px;
 }
+/* 머리 줄은 OFFen 이행점검처럼 옅은 바탕(사용자 12/15) */
 .fu-th {
+  padding-top: 9px;
+  padding-bottom: 9px;
   border-bottom: 1px solid var(--rule);
-  font-size: 11.5px;
+  background: var(--well);
+  font-size: 12px;
   font-weight: 600;
   color: var(--ink-3);
+}
+/* 위험도, 결과(처리 상태), 판정 칸: 딱지가 칸을 채우고 글자 가운데(보고서 취약점 목록, 대시보드 표와 같게, 12/15).
+   딱지 없는 '—', '미점검'과 머리 글도 칸 가운데 */
+.fu-thc,
+.fu-cc,
+.fu-sevc {
+  text-align: center;
+}
+.fu-cc > .tag,
+.fu-cc > .vd {
+  width: 100%;
+  box-sizing: border-box;
+  justify-content: center;
 }
 .fu-rows {
   margin: 0;
@@ -3931,8 +4053,10 @@ select.inp {
 .fu-row:hover {
   background: color-mix(in srgb, var(--ink) 4%, transparent);
 }
+/* 고른 줄은 바탕에 왼쪽 강조 줄까지(12/15) — 오른쪽 패널이 어느 줄 것인지 화면에서 바로 보이게 */
 .fu-row[aria-current="true"] {
   background: var(--accent-bg);
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 .fu-name {
   display: grid;
@@ -3946,16 +4070,40 @@ select.inp {
   white-space: nowrap;
 }
 .fu-name > b {
+  font-size: 13.5px;
   font-weight: 600;
+}
+/* 경로 줄은 보고서 취약점 목록처럼 옅게(12/15) */
+.fu-path {
+  font-size: 12px;
+  color: var(--ink-3);
 }
 .fu-none {
   padding: 16px 14px;
 }
-/* 좁은 폭: 판정 근거 · 원래 판정 칸을 접는다(제목 · 결과는 남김) */
+/* 줄 끝 ›: 누르면 오른쪽에서 원래 조치를 보고 판정한다(사용자 12/15, OFFen 이행점검처럼) */
+.fu-go {
+  color: var(--ink-3);
+  transition:
+    transform 0.15s ease,
+    color 0.15s ease;
+}
+.fu-row:hover .fu-go,
+.fu-row[aria-current="true"] .fu-go {
+  color: var(--accent-ink);
+  transform: translateX(2px);
+}
+/* 좁은 폭: 판정 근거, 판정 칸을 접는다(제목, 결과는 남김) */
 @media (max-width: 900px) {
   .fu-th,
   .fu-row {
-    grid-template-columns: 104px minmax(0, 1fr) 90px;
+    grid-template-columns: 104px minmax(0, 1fr) 128px;
+  }
+  .fu-close {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .fu-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .fu-th > :nth-child(n + 4),
   .fu-row > :nth-child(n + 4) {
@@ -3972,6 +4120,64 @@ select.inp {
   font-size: 13px;
   font-weight: 600;
   color: var(--ink-2);
+}
+/* 탭 맨 위 '프로그램 재현 진행 중' 줄(사용자 12/15, OFFen 이행점검의 '이행점검 진행 중' 줄처럼). 끝나지 않은 요청이 있을 때만 */
+.fu-run {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 9px 10px 9px 14px;
+  border: 1px solid var(--accent-line);
+  border-radius: 8px;
+  background: var(--accent-bg);
+  font-size: 13px;
+}
+.fu-run > b {
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+/* 점: 운영자 승인을 기다리면 주황(멈춰 있음), 계획 세우기, 실행처럼 서버가 혼자 넘기는 중이면 깜박이는 강조색 */
+.fu-run-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ring-mid);
+}
+.fu-run-moving {
+  background: var(--accent);
+  animation: pulse 1.6s ease-in-out infinite;
+}
+.fu-run-go {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+@media (prefers-reduced-motion: reduce) {
+  .fu-run-moving {
+    animation: none;
+  }
+  .fu-go,
+  .fu-choice {
+    transition: none;
+  }
+}
+/* 칸 제목 + (?) 한 줄(프로그램 재현, 사용자 12/15) */
+.fu-hrow {
+  display: flex;
+  align-items: center;
+  margin: 0 0 8px;
+}
+.fu-hrow > .fu-h {
+  margin: 0;
+  font-size: 14px;
+  color: var(--ink);
+}
+/* 프로그램 재현 칸은 위 담당자 표와 한 칸 더 띄운다(12/15) */
+.fu-prog {
+  margin-top: 10px;
 }
 .fu-title {
   overflow: hidden;
@@ -4004,13 +4210,292 @@ select.inp {
   gap: 8px;
   font-size: 13px;
 }
-.fu-more > summary {
+/* 오른쪽 패널 글은 낱말 중간에서 꺾지 않는다(12/15, 제목 '항목을'이 '항목 / 을'로 갈리던 것) */
+.fu-panel {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+/* 프로그램 재현 패널 단계 줄(시연 화면용, 12/15): 요청 → 계획 → 승인 → 실행 → 결과. 지난 단계 초록 ✓, 지금 단계 강조색, 멈춘 단계 빨강 ✕ */
+.fu-steps {
+  display: flex;
+  margin: 4px 0 6px;
+  padding: 12px 0 0;
+  list-style: none;
+}
+.fu-steps > li {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
+.fu-steps > li + li::before {
+  content: "";
+  position: absolute;
+  top: 12px;
+  right: calc(50% + 17px);
+  left: calc(-50% + 17px);
+  height: 2px;
+  border-radius: 1px;
+  background: var(--rule);
+}
+.fu-steps > li.fu-step-done::before,
+.fu-steps > li.fu-step-cur::before,
+.fu-steps > li.fu-step-stop::before {
+  background: var(--ok);
+}
+.fu-step-dot {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 26px;
+  height: 26px;
+  border: 2px solid var(--rule-2);
+  border-radius: 50%;
+  background: var(--bg);
+  color: var(--ink-3);
+  font-size: 11.5px;
+  font-weight: 650;
+}
+.fu-step-dot > .ic {
+  width: 14px;
+  height: 14px;
+  stroke-width: 2.8;
+}
+.fu-step-n {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+.fu-step-t {
+  min-height: 15px;
+  font-size: 11px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.fu-step-done .fu-step-dot {
+  border-color: var(--ok);
+  background: var(--ok);
+  color: var(--bg);
+}
+.fu-step-done .fu-step-n {
+  color: var(--ink);
+}
+.fu-step-cur .fu-step-dot {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+  color: var(--accent-ink);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.fu-step-cur .fu-step-n {
+  color: var(--accent-ink);
+}
+.fu-step-live .fu-step-dot {
+  animation: pulse 1.6s ease-in-out infinite;
+}
+.fu-step-stop .fu-step-dot {
+  border-color: var(--hi);
+  background: var(--hi);
+  color: var(--bg);
+}
+.fu-step-stop .fu-step-n {
+  color: var(--hi);
+}
+/* 프로그램 결과 카드: 결과 색 바탕에 둥근 아이콘, 결과 이름 크게, 밑에 까닭과 끝난 시각 */
+.fu-out {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 2px 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: var(--well);
+}
+.fu-out-ic {
+  display: grid;
+  grid-row: span 3;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: var(--ink-3);
+  color: var(--bg);
+}
+.fu-out-ic > .ic {
+  width: 20px;
+  height: 20px;
+  stroke-width: 2.6;
+}
+.fu-out-t {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.fu-out-why {
   font-size: 13px;
   color: var(--ink-2);
+}
+.fu-out-at {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.fu-out-fixed {
+  border-color: color-mix(in srgb, var(--ok) 35%, transparent);
+  background: var(--ok-bg);
+}
+.fu-out-fixed .fu-out-ic {
+  background: var(--ok);
+}
+.fu-out-reproduced {
+  border-color: color-mix(in srgb, var(--hi) 35%, transparent);
+  background: var(--hi-bg);
+}
+.fu-out-reproduced .fu-out-ic {
+  background: var(--hi);
+}
+/* 계획 확인 카드: 강조색 테두리, 계획 값 네 칸(2 x 2), 밑에 안내와 승인 단추 */
+.fu-plan {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--accent-line);
+  border-radius: 10px;
+  background: var(--accent-bg);
+}
+.fu-plan > p {
+  margin: 0;
+}
+.fu-plan-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.fu-plan-facts > li {
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--bg);
+}
+.fu-plan-facts > li > span {
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+.fu-plan-facts > li > b {
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--ink);
+}
+/* 실행 중 표시: 도는 고리 + 한 줄 */
+.fu-busy {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--accent-bg);
+  color: var(--accent-ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+.fu-spin {
+  flex: none;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  border: 2px solid color-mix(in srgb, var(--accent) 25%, transparent);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.9s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .fu-step-live .fu-step-dot,
+  .fu-spin {
+    animation: none;
+  }
+}
+/* 근거 관찰 고르기: 줄마다 테두리 칸, 고른 줄은 강조색(12/15) */
+.fu-ev {
+  padding: 8px 10px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
   cursor: pointer;
 }
-.fu-more > .help {
-  margin: 6px 0;
+.fu-ev:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+}
+/* 판정 결과 고르기는 색 단추 셋(12/15): 고르면 표의 결과 딱지 색으로 칠한다. 동그라미는 단추 밑에 덮어 두어 키보드, 화면 읽기는 그대로 */
+.fu-choices {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.fu-choice {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 6px 8px;
+  border: 1px solid var(--rule-2);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+  cursor: pointer;
+  transition:
+    background 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease;
+}
+.fu-choice > input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+.fu-choice:hover {
+  border-color: var(--ink-3);
+}
+.fu-choice:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.fu-choice:has(input:disabled) {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.fu-choice:has(input:disabled):hover {
+  border-color: var(--rule-2);
+}
+.fu-choice-fixed:has(input:checked) {
+  border-color: var(--ok);
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+.fu-choice-reproduced:has(input:checked) {
+  border-color: var(--hi);
+  background: var(--hi-bg);
+  color: var(--hi);
+}
+.fu-choice-inconclusive:has(input:checked) {
+  border-color: var(--ring-mid);
+  background: var(--warn-bg);
+  color: var(--warn);
 }
 .fu-mono {
   font-family: var(--mono);
@@ -4058,6 +4543,144 @@ select.inp {
 .lh.cov-cols,
 .lr.cov-cols {
   grid-template-columns: 56px minmax(180px, 2fr) minmax(96px, 1fr) minmax(120px, 1.2fr) 56px minmax(96px, 0.9fr);
+}
+/* 전송 통제 흐름: 시간 / 메서드 / 경로 / 결과(딱지 + 까닭) / 횟수 / 응답(사용자 12/15 가독성 — 판정과 사유를 한 칸으로,
+   같은 요청은 한 줄로 묶어 횟수). 남는 폭은 경로만 가져간다 — 결과 칸이 늘면 횟수, 응답이 오른쪽 끝에 붙어 횟수와 상태 코드가
+   한 덩어리로 읽혔다(사용자 12/15 '횟수 응답이 왜 저래'). 횟수는 가운데 */
+.lh.ef-cols,
+.lr.ef-cols {
+  grid-template-columns: 62px 56px minmax(140px, 1fr) 150px 48px 100px;
+}
+/* 오른쪽 패널이 열려 본문 칸이 좁을 때(1280 폭 등): 칸을 줄여 응답 칸이 상자 밖으로 나가지 않게, 경로 칸 폭을 남긴다 */
+@container (max-width: 760px) {
+  .lh.ef-cols,
+  .lr.ef-cols {
+    grid-template-columns: 56px 60px minmax(120px, 1fr) 96px 36px 84px;
+    column-gap: 8px;
+  }
+}
+/* 오른쪽 패널 제목(메서드 + 경로): 띄어쓰기 없는 긴 경로도 패널 안에서 줄을 바꾼다 */
+.ef-title {
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+/* 오른쪽 패널 '요청 n회': 시간 / 잘림 / 시도 ID 한 줄씩, 길면 칸 안에서 스크롤 */
+.ef-tries {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 320px;
+  overflow-y: auto;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--bg);
+}
+.ef-tries > li {
+  display: grid;
+  grid-template-columns: 62px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: baseline;
+  padding: 5px 10px;
+  border-top: 1px solid var(--rule);
+  font-size: 12.5px;
+}
+.ef-tries > li:first-child {
+  border-top: 0;
+}
+.ef-tries > li > code {
+  color: var(--ink-3);
+  font-size: 11.5px;
+}
+.ef-n {
+  text-align: center;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.lh .ef-n {
+  font-family: inherit;
+}
+.ef-codes {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 6px;
+}
+/* 위 숫자 칸 넷 = 거르기 버튼. 칸 모양은 그대로(.meters .cell), 누른 칸은 옅은 강조 바탕 + 밑줄 */
+.ef-cells {
+  overflow: hidden;
+}
+.ef-cells > button.cell {
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  background: none;
+  border-style: solid;
+  border-color: var(--rule);
+  border-width: 0 0 0 1px;
+  cursor: pointer;
+}
+.ef-cells > button.cell:first-child {
+  border-left-width: 0;
+}
+.ef-cells > button.cell:hover {
+  background: var(--well);
+}
+.ef-cells > button.cell[aria-pressed="true"] {
+  background: var(--accent-bg);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+/* (?) 안 딱지 뜻: 딱지 | 설명 두 칸 */
+.ef-legend {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 10px;
+  align-items: baseline;
+  font-weight: 400;
+}
+.ef-legend-note {
+  grid-column: 1 / -1;
+  color: var(--ink-3);
+}
+.help-tip-note:has(.ef-legend) {
+  width: min(460px, calc(100vw - 48px));
+}
+.ef-res {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  min-width: 0;
+}
+/* 결과 딱지는 글 길이와 상관없이 같은 폭, 글자 가운데(사용자 12/15 — 보냄과 자동 차단 크기가 달라 줄이 들쭉날쭉). 가장 긴 '승인 후 보냄'이 들어가는 폭 */
+.ef-res > .tag {
+  flex: none;
+  justify-content: center;
+  width: 80px;
+}
+.ef-why {
+  font-size: 12.5px;
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
+}
+/* 결과 딱지: 보냄 파랑, 막음 초록(막아야 할 것을 막음, 대시보드 원과 같은 뜻), 보내지 못함 주황, 결과 불명 회색 */
+.tag.ef-allow {
+  background: var(--lo-bg);
+  color: var(--lo);
+}
+.tag.ef-deny {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+.tag.ef-transient {
+  background: var(--mid-bg);
+  color: var(--mid);
+}
+.tag.ef-unknown {
+  background: var(--und-bg);
+  color: var(--und);
+}
+.ef-warn {
+  margin-top: 12px;
 }
 .lh {
   position: sticky;
@@ -5683,14 +6306,26 @@ button.smm:hover {
   text-align: left;
   cursor: pointer;
 }
+/*
+ * 메서드 + 경로는 한 줄로 다 보인다(사용자 12/15 — 계획 글이 폭을 다 가져가 '/robo ts.tx t'로 꺾였다). 남는 폭은 계획 글이
+ * 먼저 내준다(flex-basis 0). 아주 긴 경로만 줄 폭의 절반에서 …로 줄이고 전체는 마우스 글로 본다
+ */
+.apq-row > .m,
+.apq-row > .tag {
+  flex: none;
+}
 .apq-row .p {
   font-family: var(--mono);
   font-size: 12.5px;
+  flex: 0 1 auto;
   min-width: 0;
-  overflow-wrap: anywhere;
+  max-width: 50%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .apq-plan {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-width: 0;
   color: var(--ink-3);
   overflow: hidden;
@@ -5698,6 +6333,7 @@ button.smm:hover {
   white-space: nowrap;
 }
 .apq-at {
+  flex: none;
   font-family: var(--mono);
   font-size: 11.5px;
   color: var(--ink-3);
@@ -6420,6 +7056,16 @@ button.smm:hover {
 .pv-row > .vd {
   justify-content: center;
 }
+/* 재현 검증 결과의 확정은 채운 딱지로(사용자 12/15 시연 영상: 테두리만 있어 약해 보임). 의심, 판단 불가, 정책상 허용은 그대로 */
+.pv-row > .vd:not(.sus):not(.und):not(.neg) {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--bg);
+}
+/* 위 취약점 목록 상자에 제목이 붙어 보여 띄운다(사용자 12/15) */
+.sec.pv-sec {
+  margin-top: 24px;
+}
 .pv-main {
   display: flex;
   flex-direction: column;
@@ -6479,12 +7125,6 @@ button.smm:hover {
   font-size: 12px;
   color: var(--ink-3);
   padding-top: 3px;
-}
-.pv-src {
-  font-family: var(--sans);
-  text-decoration: underline dotted;
-  text-underline-offset: 3px;
-  cursor: help;
 }
 .pv-box > .empty {
   margin: 0;
@@ -7072,11 +7712,13 @@ button.smm:hover {
   }
   /*
    * 제목 '새 점검'은 폼 첫 줄('대상')의 왼쪽 끝에 맞춘다. 폼은 두 패널을 편 때의 내용 칸(화면 폭 - 패널 폭 - 양옆 28px)
-   * 안에서 760px 단으로 가운데라, 그 남는 폭의 절반만큼 더 민다. --panels-w = 편 레일 236px (+ 편 상세 패널 384px).
+   * 안에서 단 폭(.nform > *, 두 단이면 1100px)으로 가운데라, 그 남는 폭의 절반만큼 더 민다. 한 단(760px)은 내용 칸이 680px
+   * 아래일 때뿐이라 늘 남는 폭이 없다. 예전엔 760px 로 셈해 두 단 폼보다 제목이 오른쪽으로 밀렸다(사용자 12/15).
+   * --panels-w = 편 레일 236px (+ 편 상세 패널 384px).
    */
   .app .view[data-view="new"] .vh {
     --panels-w: 236px;
-    padding-left: calc(28px + var(--fold-l) + max(0px, (100vw - var(--panels-w) - 56px - 760px) / 2));
+    padding-left: calc(28px + var(--fold-l) + max(0px, (100vw - var(--panels-w) - 56px - 1100px) / 2));
   }
 }
 @media (min-width: 1200px) {

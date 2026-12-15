@@ -1269,6 +1269,10 @@ export const urlBusyReasonLabels: Record<URLBusyReason, string> = {
     "E② 감사 Host가 응답하지 않거나 다른 실행이 쓰고 있어 새 점검을 시작하지 않았어요. 잠시 뒤 다시 시작하고, 계속되면 운영자에게 알려 주세요.",
 };
 
+/** 준비 서비스 503 글. 새 점검 화면은 이 글을 띄우지 않는다(UrlNotices quiet, 사용자 12/15) */
+export const URL_SERVICE_UNAVAILABLE_TEXT =
+  "준비 서비스의 응답을 확인하지 못했어요. 같은 진단의 상태만 다시 조회해 주세요.";
+
 export function urlDiagnosisError(cause: unknown): string {
   if (cause instanceof ApiError) {
     if (cause.status === 401) return "로그인이 만료됐어요. 다시 로그인한 뒤 같은 진단의 상태를 조회해 주세요.";
@@ -1285,7 +1289,7 @@ export function urlDiagnosisError(cause: unknown): string {
     if (busy) return urlBusyReasonLabels[busy];
     if (cause.status === 409) return "승인 범위/설정 세대/실행 상태가 바뀌었어요. 현재 상태를 다시 조회해 주세요.";
     if (cause.status === 422) return "입력 또는 서버 응답 계약을 확인하지 못했어요. 실행/완료로 판단하지 않아요.";
-    if (cause.status === 503) return "준비 서비스의 응답을 확인하지 못했어요. 같은 진단의 상태만 다시 조회해 주세요.";
+    if (cause.status === 503) return URL_SERVICE_UNAVAILABLE_TEXT;
   }
   return "응답을 확인하지 못했어요. 자동 재전송하지 않고 같은 진단의 상태만 다시 조회해 주세요.";
 }

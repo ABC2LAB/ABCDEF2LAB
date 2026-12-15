@@ -4,18 +4,18 @@
 // 같은 코드는 어느 칸에서 와도 뜻이 같다. 표에 없는 코드는 뜻을 지어내지 않고 '서버 사유 있음'으로만 보인다.
 
 const REASON_TEXT: Readonly<Record<string, string>> = {
-  // 오라클 사유
-  policy_deny_resolved: "정책상 교차 계정 접근 금지",
+  // 오라클 사유(수평 확정 세 가지는 시연 영상에서 안 읽혀 쉬운 말로, 사용자 12/15)
+  policy_deny_resolved: "다른 계정은 볼 수 없어야 함",
   policy_allows: "정책이 접근을 허용",
   sharing_or_delegation_allows: "공유 / 위임으로 허용",
   expected_access_policy_missing: "접근 정책 없음",
   expected_access_policy_invalid: "접근 정책이 올바르지 않음",
   expected_access_unknown: "허용 여부를 알 수 없음",
   sharing_or_delegation_unknown: "공유 / 위임 여부를 알 수 없음",
-  subjects_distinct_verified: "두 계정이 서로 다른 사용자임을 확인",
+  subjects_distinct_verified: "두 계정은 서로 다른 사람",
   subject_not_verified: "계정 신원을 확인하지 못함",
   subjects_not_distinct: "두 계정이 같은 사용자",
-  data_nontrivial_match: "다른 계정이 소유자 데이터를 읽음",
+  data_nontrivial_match: "다른 계정에서 실제로 보임",
   data_no_match: "소유자 데이터가 보이지 않음",
   data_reflection_present: "요청 값이 그대로 되돌아온 응답일 수 있음",
   data_template_present: "누구에게나 같은 틀 응답일 수 있음",
