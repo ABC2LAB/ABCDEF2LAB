@@ -4991,20 +4991,16 @@ button.lr.on {
   font-weight: 600;
 }
 /*
- * 묶음 카드의 알약 칸: 알약이 많아도 카드(와 같은 줄 카드)가 끝없이 길어지지 않게 높이를 두고 칸 안에서 스크롤한다.
- * 묶음 이름 · 수 · 막대는 칸 밖이라 늘 보인다. 168px ≈ 알약 5줄 반 — 반쯤 걸린 줄로 더 있다는 걸 알린다.
- * 바깥 2px 여백은 초점 테두리가 스크롤 칸에 잘리지 않게 둔 것이다.
+ * 묶음 카드의 경로 칸: 높이를 묶지 않고 경로를 다 보인다. 전엔 168px 칸 안에서 스크롤해 마지막 줄이 반쯤 잘려 보였다
+ * (사용자 12/15 'API 카드 잘림'). 바깥 2px 여백은 초점 테두리가 카드 가장자리에 붙지 않게 둔 것이다.
  */
 .pills {
   display: flex;
   flex-wrap: wrap;
   align-content: flex-start;
   gap: 5px;
-  max-height: 168px;
-  overflow-y: auto;
   padding: 2px;
   margin: -2px;
-  scrollbar-width: thin;
 }
 .pp {
   display: inline-flex;

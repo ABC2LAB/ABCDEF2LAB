@@ -21,6 +21,12 @@ it("취약점 상세 AI 분석 문장은 띄어쓰기 없는 긴 값도 칸 안�
   const rule = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, sel]) => sel.trim() === ".isec .ai-sum p");
   expect(rule?.[2]).toMatch(/overflow-wrap:\s*anywhere/);
 });
+it("범위 확인 묶음 카드는 경로를 다 보인다 — 칸 높이를 묶어 마지막 줄이 반쯤 잘리지 않게(사용자 12/15)", () => {
+  const rule = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, sel]) => sel.trim() === ".pills");
+  expect(rule?.[2]).toBeDefined();
+  expect(rule?.[2]).not.toMatch(/max-height/);
+  expect(rule?.[2]).not.toMatch(/overflow-y:\s*auto/);
+});
 it("전송 통제 흐름 결과 딱지는 같은 폭, 글자 가운데(사용자 12/15 — 보냄과 자동 차단 크기 맞춤)", () => {
   const rule = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, sel]) =>
     sel.split(",").some((x) => x.trim() === ".ef-res > .tag"),
