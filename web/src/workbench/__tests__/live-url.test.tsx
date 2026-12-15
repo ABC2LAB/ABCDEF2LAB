@@ -2629,7 +2629,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     // 이행점검 대상으로 남기는 것뿐 — 사용자 12/02)
     const state = within(insp).getByRole("heading", { name: "상태" }).parentElement as HTMLElement;
     expect(state).toHaveTextContent(
-      /^상태IDcandidate-1위험도위험도 미평가판정검토 필요유형idor관련 경로GET \/api\/items\/\{id\}발견 시간\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}이행점검점검$/,
+      /^상태IDcandidate-1위험도위험도 미평가판정검토 필요취약점 유형IDOR관련 경로GET \/api\/items\/\{id\}발견 시간\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}이행점검점검$/,
     );
     expect(within(state).queryByRole("combobox")).toBeNull();
     // 상세는 정리했다(사용자 11/17): '연결 전' 자리(계정별 응답 비교 · 다음 단계)와 머리와 겹치는 분류는 두지 않는다
@@ -2751,7 +2751,8 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     // 상세 보고서 칸도 뺐다(사용자 12/15 '밑에 PoC 만 남겨')
     const side = within(page).getByRole("complementary", { name: "취약점 상태" });
     expect(side).toHaveTextContent(/IDcandidate-2/);
-    expect(side).toHaveTextContent(/유형idor/);
+    // 상태 카드는 모델이 적은 유형을 짧은 이름으로(사용자 12/15)
+    expect(side).toHaveTextContent(/취약점 유형IDOR/);
     expect(side).toHaveTextContent(/점검 대상target\.example/);
     expect(
       within(page)
@@ -3387,7 +3388,10 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(dl).not.toBeNull();
     const dd = (name: string) => within(dl).getByText(name).nextElementSibling as HTMLElement;
     // 마우스 글에 전체 값
-    expect(dd("유형")).toHaveAttribute("title", long);
+    // 칸 이름은 '취약점 유형', 값은 짧은 이름, 마우스 글에 모델이 적은 전체 값(사용자 12/15)
+    expect(within(dl).queryByText("유형")).toBeNull();
+    expect(dd("취약점 유형")).toHaveAttribute("title", long);
+    expect(dd("취약점 유형")).toHaveTextContent(/^CSRF$/);
     const path = dd("요청 경로");
     expect(path).toHaveAttribute("title", "POST /{segment}/{resource} 외 1개");
     expect(path.className).toMatch(/ep1/);

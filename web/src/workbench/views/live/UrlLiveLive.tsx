@@ -67,11 +67,12 @@ import { selectUrlRun, useUrl, useUrlGates } from "../../live/urlDiagnosis";
 import { factText, URL_ENDED_STATES, type UrlState, urlStateText } from "../../live/urlMap";
 import { useUrlRuns } from "../../live/urlRunList";
 import { type Poll, usePoll } from "../../live/usePoll";
+import { vulnShortNames } from "../../live/vulnName";
 import { flowStageText, MAX_FLOW_PLAN, type WorkflowSnapshot } from "../../live/workflow";
 import { useShell } from "../../shell";
 import { Icon, type IconName } from "../../ui/icons";
 import { Markdown } from "../../ui/Markdown";
-import { InspHead, InspOpenButton, Isec, PaneToggle, useScrollTopOnChange, vulnClassParts } from "../../ui/parts";
+import { InspHead, InspOpenButton, Isec, PaneToggle, useScrollTopOnChange } from "../../ui/parts";
 import s from "../../workbench.module.css";
 import { AgentActivity, SavedAgentActivity } from "./AgentActivity";
 import { ApprovalHistory, ApprovalQueue, useRequestApprovals } from "./approvals";
@@ -1563,11 +1564,12 @@ function StatusCard({ e, host, save }: { e: RemediationEntry; host?: string | nu
           </dd>
         </div>
         <div>
-          <dt>유형</dt>
+          {/* 모델이 적은 유형 글을 짧은 이름(IDOR, XSS …)으로, 원문은 마우스 글(사용자 12/15) */}
+          <dt>취약점 유형</dt>
           <dd title={e.vuln_class ?? undefined}>
             {e.vuln_class ? (
               <span className={s["chip-list"]}>
-                {vulnClassParts(e.vuln_class).map((part) => (
+                {vulnShortNames(e.vuln_class).map((part) => (
                   <span key={part} className={s.chip}>
                     {part}
                   </span>
