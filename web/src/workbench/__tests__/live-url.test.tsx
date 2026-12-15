@@ -27,7 +27,7 @@ vi.mock("../live/productVerdicts", async (original) => {
     },
   };
 });
-// 선택 검증(#950)은 제품 관리 중계에만 있다 — 이 시험들은 중계가 없는 서버(404)로 본다. 보고서 [재현·검증] 탭 시험만
+// 선택 검증(#950)은 제품 관리 중계에만 있다 — 이 시험들은 중계가 없는 서버(404)로 본다. 보고서 [재현 검증] 탭 시험만
 // cv.reply 로 이력 쪽을 준다(afterEach 가 되돌림)
 const cv = vi.hoisted(() => ({ reply: null as null | ((task: string, candidate: string) => unknown) }));
 vi.mock("../live/candidateVerification", async (original) => {
@@ -2614,15 +2614,15 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(header).not.toHaveTextContent("자산 커버리지");
     expect(within(header).getByText(/^토큰/)).toHaveTextContent(/^토큰 —$/);
     expect(header).toHaveTextContent("모델 합성 모델 / 로컬");
-    // 단계 줄: 결과 보기가 지금 단계이고, 앞 단계(자산 탐색 · 진단 · 재현·검증)로 눌러서 간다 (사용자 11/17).
+    // 단계 줄: 결과 보기가 지금 단계이고, 앞 단계(자산 탐색 · 진단 · 재현 검증)로 눌러서 간다 (사용자 11/17).
     // 마지막 단계 이름은 '결과 보기'(사용자 12/14) — 화면 제목 · 안쪽 [보고서] 탭은 '보고서' 그대로. 단계는 점검 흐름대로
-    // 자산 탐색 → 진단 → 재현·검증 → 결과 보기(사용자 12/15)
+    // 자산 탐색 → 진단 → 재현 검증 → 결과 보기(사용자 12/15)
     const steps = within(header).getByRole("navigation", { name: "점검 단계" });
     expect(within(steps).getByRole("link", { name: /결과 보기/ })).toHaveAttribute("aria-current", "step");
     expect(steps).not.toHaveTextContent("보고서");
     expect(within(steps).getByRole("link", { name: /자산 탐색/ })).toHaveAttribute("href", "#crawl");
     expect(within(steps).getByRole("link", { name: /진단/ })).toHaveAttribute("href", "#live");
-    expect(within(steps).getByRole("link", { name: /재현·검증/ })).toHaveAttribute("href", "#report");
+    expect(within(steps).getByRole("link", { name: /재현 검증/ })).toHaveAttribute("href", "#report");
     // 서버가 주지 않는 시작은 머리에서, 소요는 요약 줄에서 '연결 전'(값을 만들지 않음)
     expect(within(header).getByText("연결 전").parentElement).toHaveTextContent(/^시작 연결 전/);
     expect(cell("소요")).toHaveTextContent("연결 전");
@@ -2664,9 +2664,9 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
       expect(t.firstElementChild?.tagName.toLowerCase()).toBe("svg");
       expect(t.firstElementChild).toHaveAttribute("aria-hidden", "true");
     }
-    // 탭 순서는 점검 흐름대로 취약점 목록 다음이 재현·검증(사용자 12/15)
+    // 탭 순서는 점검 흐름대로 취약점 목록 다음이 재현 검증(사용자 12/15)
     fireEvent.keyDown(listTab, { key: "ArrowRight" });
-    expect(screen.getByRole("tab", { name: /재현·검증/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: /재현 검증/ })).toHaveAttribute("aria-selected", "true");
     expect(listTab).toHaveAttribute("tabindex", "-1");
     fireEvent.click(screen.getByRole("tab", { name: "자산 지식 그래프" }));
     // 자산 지식 그래프 탭은 자산 관계 그래프에 KG 조회 v1 포함 근거를 붙인다(그리기·실패는 kg-asset-detail.test.tsx). '연결 전' 자리는 없다
@@ -2751,7 +2751,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     await waitFor(() => expect(mapReads()).toBe(3));
   });
 
-  it("보고서 탭은 흐름대로 취약점 목록 → 재현·검증 → 접근통제 지도 → 보고서 순이고, [재현·검증]은 재현·검증 후보만 상태별로 모은다 (사용자 12/15)", async () => {
+  it("보고서 탭은 흐름대로 취약점 목록 → 재현 검증 → 접근통제 지도 → 보고서 순이고, [재현 검증]은 재현 검증 후보만 상태별로 모은다 (사용자 12/15)", async () => {
     saveHandle();
     u.readURLStatus.mockResolvedValue(completed);
     a.fetchRemediation.mockResolvedValue({ task_id: 42, entries: [candidate(1), candidate(2)] });
@@ -2773,22 +2773,22 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     const tabs = screen.getAllByRole("tab").map((t) => t.textContent ?? "");
     expect(tabs.slice(0, 5).map((t) => t.replace(/\d+$/, ""))).toEqual([
       "취약점 목록",
-      "재현·검증",
+      "재현 검증",
       "접근통제 지도",
       "보고서",
       "자산 지식 그래프",
     ]);
-    // 탭 수 = 재현·검증 후보 수(대상이 아니고 이력도 없는 후보 2는 세지 않는다)
-    await waitFor(() => expect(screen.getByRole("tab", { name: /재현·검증/ })).toHaveTextContent(/^재현·검증1$/));
-    fireEvent.click(screen.getByRole("tab", { name: /재현·검증/ }));
-    const panel = screen.getByRole("tabpanel", { name: "재현·검증" });
+    // 탭 수 = 재현 검증 후보 수(대상이 아니고 이력도 없는 후보 2는 세지 않는다)
+    await waitFor(() => expect(screen.getByRole("tab", { name: /재현 검증/ })).toHaveTextContent(/^재현 검증1$/));
+    fireEvent.click(screen.getByRole("tab", { name: /재현 검증/ }));
+    const panel = screen.getByRole("tabpanel", { name: "재현 검증" });
     expect(within(panel).getByRole("heading", { name: "요청 전 1건" })).toBeInTheDocument();
     expect(within(panel).getByRole("button", { name: /다른 계정 책 조회 1/ })).toBeInTheDocument();
     expect(within(panel).queryByRole("button", { name: /다른 계정 책 조회 2/ })).toBeNull();
     expect(within(panel).getByText(/기능 수준\(BFLA\) 후보는 아직 지도에 그리지 않아요\(미완\)/)).toBeInTheDocument();
-    // 머리 단계 줄은 재현·검증이 지금 단계
-    expect(screen.getByRole("link", { name: /재현·검증/ })).toHaveAttribute("aria-current", "step");
-    // 오른쪽 상세는 재현·검증 탭에서 고른 후보
+    // 머리 단계 줄은 재현 검증이 지금 단계
+    expect(screen.getByRole("link", { name: /재현 검증/ })).toHaveAttribute("aria-current", "step");
+    // 오른쪽 상세는 재현 검증 탭에서 고른 후보
     fireEvent.click(within(panel).getByRole("button", { name: /다른 계정 책 조회 1/ }));
     expect(screen.getByRole("complementary", { name: "취약점 상세" })).toHaveTextContent(/다른 계정 책 조회 1/);
     // 지도는 탭 하나: 따로 있던 지도 화면으로 가는 버튼은 없다
@@ -2796,7 +2796,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(screen.queryByRole("button", { name: /접근통제 지도 화면 열기/ })).toBeNull();
   });
 
-  it("[재현·검증] 후보 상태를 못 읽으면 '후보 없음' · 0건으로 보이지 않고 읽지 못했다고만 한다 (Codex 리뷰 P1)", async () => {
+  it("[재현 검증] 후보 상태를 못 읽으면 '후보 없음' · 0건으로 보이지 않고 읽지 못했다고만 한다 (Codex 리뷰 P1)", async () => {
     saveHandle();
     u.readURLStatus.mockResolvedValue(completed);
     a.fetchRemediation.mockResolvedValue({ task_id: 42, entries: [candidate(1)] });
@@ -2805,12 +2805,12 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     };
     mount("report");
     await screen.findByRole("tabpanel", { name: "취약점 목록" });
-    const tab = screen.getByRole("tab", { name: /재현·검증/ });
-    await waitFor(() => expect(tab).toHaveTextContent(/^재현·검증불러오지 못함$/));
+    const tab = screen.getByRole("tab", { name: /재현 검증/ });
+    await waitFor(() => expect(tab).toHaveTextContent(/^재현 검증불러오지 못함$/));
     fireEvent.click(tab);
-    const panel = screen.getByRole("tabpanel", { name: "재현·검증" });
-    expect(within(panel).getByText("후보 1건은 재현·검증 상태를 읽지 못했어요.")).toBeInTheDocument();
-    expect(within(panel).queryByText(/재현·검증할 후보가 없어요/)).toBeNull();
+    const panel = screen.getByRole("tabpanel", { name: "재현 검증" });
+    expect(within(panel).getByText("후보 1건은 재현 검증 상태를 읽지 못했어요.")).toBeInTheDocument();
+    expect(within(panel).queryByText(/재현 검증할 후보가 없어요/)).toBeNull();
   });
 
   it("오른쪽 발견 상세 머리의 '상세 보기'는 고른 발견의 상세 페이지(왼쪽 카드 · 오른쪽 상태 카드)로 가운데를 바꾸고, '발견 목록으로' 돌아온다", async () => {

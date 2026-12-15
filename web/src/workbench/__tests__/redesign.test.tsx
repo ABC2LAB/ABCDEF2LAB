@@ -204,7 +204,7 @@ describe("레일 현재 표시", () => {
 
 describe("점검 진행 단계 게이지", () => {
   // 사용자 11/23: 다 끝나면 '모든 단계를 마쳤습니다 · 결과 저장' 대신 '점검 완료'
-  // 단계는 자산 탐색 → 진단 → 재현·검증 → 결과(사용자 12/15): 결과가 저장되고 재현·검증할 후보가 없으면 결과까지 끝
+  // 단계는 자산 탐색 → 진단 → 재현 검증 → 결과(사용자 12/15): 결과가 저장되고 재현 검증할 후보가 없으면 결과까지 끝
   it("모든 단계가 끝나고 결과가 저장되면 '점검 완료'", async () => {
     const rem = vi.spyOn(api, "fetchRemediation").mockResolvedValue({ task_id: 42, entries: [] } as never);
     useUrl.setState({
@@ -253,7 +253,7 @@ describe("점검 단계 줄", () => {
   });
 
   // 사용자 11/23: 자산 탐색이 도는 중이면 '1' 테두리가 돈다(찾은 게 없어도 도는 중임을 보인다)
-  // 단계 줄은 점검 흐름대로 자산 탐색 → 진단 → 재현·검증 → 결과 보기(사용자 12/15)
+  // 단계 줄은 점검 흐름대로 자산 탐색 → 진단 → 재현 검증 → 결과 보기(사용자 12/15)
   it("진단 중이면 '2'가 돌고, 결과가 저장되면 멈춘다", () => {
     const ring = () => screen.getByRole("link", { name: /진단/ }).querySelector("span") as HTMLElement;
     useUrl.setState({
@@ -1902,11 +1902,11 @@ describe("점검 진행", () => {
       return g.map((x) => `${x.label}|${x.tone}|${x.pct}|${x.sub}`);
     };
     // 자산 탐색 중: 방문 1 / 페이지 상한 4 = 25%, 뒤 단계는 아직
-    // 단계는 점검 흐름대로 자산 탐색 → 진단 → 재현·검증 → 결과(사용자 12/15)
+    // 단계는 점검 흐름대로 자산 탐색 → 진단 → 재현 검증 → 결과(사용자 12/15)
     expect(seg({ ...flow, stage: "crawling", initial_completed: false })).toEqual([
       "자산 탐색|run|25|방문 1/4",
       "진단|wait|0|",
-      "재현·검증|wait|0|",
+      "재현 검증|wait|0|",
       "결과|wait|0|",
     ]);
     // 범위 확인 대기: 진단 칸의 작은 글, 사람을 기다리는 단계는 빗금(hold)
@@ -1926,16 +1926,16 @@ describe("점검 진행", () => {
     expect(seg({ ...flow, mode: "ai_auto_v1", stage: "awaiting_selection" })[1]).toBe("진단|hold|0|AI 범위 선택");
     // 끝났지만 결과 저장 미확인이면 진단 칸이 빗금
     expect(seg({ ...flow, stage: "completed" })[1]).toBe("진단|hold|100|결과 저장 확인 중");
-    // 결과가 저장되면 재현·검증 차례: 후보 상태를 아직 못 읽었으면 숫자 없이 기다림
+    // 결과가 저장되면 재현 검증 차례: 후보 상태를 아직 못 읽었으면 숫자 없이 기다림
     expect(seg({ ...flow, stage: "completed" }, true).slice(1)).toEqual([
       "진단|done|100|결과 저장",
-      "재현·검증|hold|0|보고서에서 후보 고르기",
+      "재현 검증|hold|0|보고서에서 후보 고르기",
       "결과|wait|0|",
     ]);
-    // 진단 중 멈추면 그 자리에서 멈춘 모양(재현·검증은 정상 종료된 점검만)
+    // 진단 중 멈추면 그 자리에서 멈춘 모양(재현 검증은 정상 종료된 점검만)
     expect(seg({ ...flow, mode: "ai_auto_v1", stage: "stopped", deep_runs: 2, deep_closed: 1 }).slice(1, 4)).toEqual([
       "진단|stop|50|중지됨",
-      "재현·검증|wait|0|",
+      "재현 검증|wait|0|",
       "결과|wait|0|",
     ]);
     // 서버가 계획을 상한(20개)만큼 꽉 채워 주면 앞부분만 받은 것일 수 있어 계획 수 대신 진단 마감 수로
@@ -2279,7 +2279,7 @@ describe("점검 진행", () => {
         <UrlLiveLive />
       </ShellContext.Provider>,
     );
-    // 맨 위 단계 게이지: 자산 탐색 끝, 진단 계획 1/2(단계는 자산 탐색 → 진단 → 재현·검증 → 결과, 사용자 12/15)
+    // 맨 위 단계 게이지: 자산 탐색 끝, 진단 계획 1/2(단계는 자산 탐색 → 진단 → 재현 검증 → 결과, 사용자 12/15)
     const gauge = document.getElementById("lGauge") as HTMLElement;
     expect(gauge).toHaveAttribute("aria-label", "점검 단계 진행: 단계 2/4 진단 / 계획 1/2");
     // 모양(사용자 11/18 '지금 단계 크게 + 작은 점'): 단계 점 넷(끝남 · 지금 · 아직 둘) · '단계 2/4' · 지금 단계 글 · 막대 하나
@@ -2287,7 +2287,7 @@ describe("점검 진행", () => {
     expect(dots.map((d) => d.getAttribute("title"))).toEqual([
       "자산 탐색 / 탐색 완료",
       "진단 / 계획 1/2",
-      "재현·검증",
+      "재현 검증",
       "결과",
     ]);
     expect(dots.map((d) => /done/.test(d.className))).toEqual([true, false, false, false]);

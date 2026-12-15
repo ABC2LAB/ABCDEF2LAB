@@ -534,11 +534,11 @@ type GaugeSeg = { label: string; tone: GaugeTone; pct: number; sub: string };
 
 /**
  * 점검 진행 맨 위 단계 게이지 (사용자 11/17 '상단에 게이지바'). 서버가 전체 진행률을 주지 않아 하나짜리 % 막대는 만들지
- * 않고, 단계마다 실제 값으로만 채운다. 단계는 점검 흐름 그대로 자산 탐색 → 진단 → 재현·검증 → 결과(사용자 12/15 — 전에는
+ * 않고, 단계마다 실제 값으로만 채운다. 단계는 점검 흐름 그대로 자산 탐색 → 진단 → 재현 검증 → 결과(사용자 12/15 — 전에는
  * 자산 탐색 → 범위 선택 → 진단 → 정리 / 저장). 범위 선택 · 결과 저장 확인은 진단 칸의 작은 글로 둔다.
  * 자산 탐색 = 방문 / 페이지 상한(서버가 탐색 완료라 하면 꽉), 진단 = 계획 완료 / 계획(계획이 없으면 마감 / 시작),
- * 재현·검증 = 고른 후보의 끝난 수 / 요청 수(후보 상태를 못 읽었으면 숫자 없이 기다림), 결과 = 재현·검증이 끝나면 꽉.
- * 사람 · 저장을 기다리는 단계는 빗금. 중지 · 실패면 그 자리에서 멈춘 모양(재현·검증은 정상 종료된 점검에서만 된다).
+ * 재현 검증 = 고른 후보의 끝난 수 / 요청 수(후보 상태를 못 읽었으면 숫자 없이 기다림), 결과 = 재현 검증이 끝나면 꽉.
+ * 사람 · 저장을 기다리는 단계는 빗금. 중지 · 실패면 그 자리에서 멈춘 모양(재현 검증은 정상 종료된 점검에서만 된다).
  * 상태를 모르면(unknown) null.
  */
 export function gaugeSegments(
@@ -574,11 +574,11 @@ export function gaugeSegments(
   const rows: [string, number, GaugeTone, string][] = [
     ["자산 탐색", crawlPct(flow), "run", `방문 ${flow.counts.visited}/${flow.limits.max_pages}`],
     ["진단", ...diag],
-    ["재현·검증", ...verify],
+    ["재현 검증", ...verify],
     ["결과", 0, "hold", ""],
   ];
   const doneSub = ["탐색 완료", "결과 저장", verify[2], "보고서"];
-  // 재현·검증이 끝났으면(요청한 것이 다 끝남 · 고를 후보 없음) 결과까지 꽉
+  // 재현 검증이 끝났으면(요청한 것이 다 끝남 · 고를 후보 없음) 결과까지 꽉
   const verifyDone = cur === 2 && verify[1] === "done";
   return rows.map(([label, pct, tone, sub], i): GaugeSeg => {
     if (i < cur || (verifyDone && i >= 2)) return { label, tone: "done", pct: 100, sub: doneSub[i] };
@@ -589,9 +589,9 @@ export function gaugeSegments(
 }
 
 /**
- * 재현·검증 칸(결과 저장 뒤): 진행 중이면 끝난 수 / 요청 수, 운영자 입력 대기 · 요청 전 · 실패 · 취소면 기다림, 요청한 것이 다
+ * 재현 검증 칸(결과 저장 뒤): 진행 중이면 끝난 수 / 요청 수, 운영자 입력 대기 · 요청 전 · 실패 / 취소면 기다림, 요청한 것이 다
  * 결과를 내고 끝났거나 고를 후보가 없으면 끝. 끝은 확인한 상태로만 짓는다(절대규칙 5): 후보 상태를 아직 못 읽었거나 · 일부를
- * 못 읽었거나 · 다시 읽기가 실패했거나 · 재현·검증 판이 아닌 후보가 있으면 끝으로 세지 않고, 실패 · 취소는 끝남과 섞지 않는다.
+ * 못 읽었거나 · 다시 읽기가 실패했거나 · 재현 검증 판이 아닌 후보가 있으면 끝으로 세지 않고, 실패 / 취소는 끝남과 섞지 않는다.
  */
 function reverifySeg(n: ReverifySummary | null): [number, GaugeTone, string] {
   if (!n) return [0, "hold", "보고서에서 후보 고르기"];
@@ -600,9 +600,9 @@ function reverifySeg(n: ReverifySummary | null): [number, GaugeTone, string] {
   if (n.active) return [asked ? Math.round((n.ended / asked) * 100) : 0, "run", `진행 ${n.active} / 끝남 ${n.ended}`];
   if (n.waiting) return [0, "hold", `입력 대기 ${n.waiting}건`];
   if (n.failed) return [0, "hold", `후보 ${n.failed}건 상태를 읽지 못함`];
-  if (n.stopped) return [0, "hold", `실패 · 취소 ${n.stopped}건`];
+  if (n.stopped) return [0, "hold", `실패 / 취소 ${n.stopped}건`];
   if (n.idle && !asked) return [0, "hold", `요청 전 ${n.idle}건`];
-  if (n.notCompleted) return [0, "hold", "재현·검증할 수 없는 후보 있음"];
+  if (n.notCompleted) return [0, "hold", "재현 검증할 수 없는 후보 있음"];
   if (!n.total) return [100, "done", "고를 후보 없음"];
   return [100, "done", `끝남 ${n.ended}건`];
 }
@@ -827,11 +827,11 @@ export function UrlLiveLive() {
   });
   const savedVerdicts = useProductVerdicts(savedTask, visible);
   const savedConfirmation = productConfirmationSummary(savedVerdicts);
-  // 단계 게이지 재현·검증 칸: 정상 종료하고 결과 저장을 확인한 점검의 후보 상태만 읽는다(보고서 [재현·검증] 탭과 같은 자료).
+  // 단계 게이지 재현 검증 칸: 정상 종료하고 결과 저장을 확인한 점검의 후보 상태만 읽는다(보고서 [재현 검증] 탭과 같은 자료).
   // 결과 목록을 읽기 전에는 부르지 않는다 — 빈 목록으로 '고를 후보 없음'을 짓지 않게
   const savedRead = !!saved.data && !saved.error;
   const savedIds = savedRead && saved.data ? saved.data.entries.map((e) => e.entry_id) : [];
-  // 점검 진행 화면은 들어올 때 한 번 읽고, 진행 중인 재현·검증이 있을 때만 다시 읽는다(후보 전체를 읽으므로 주기를 아낀다)
+  // 점검 진행 화면은 들어올 때 한 번 읽고, 진행 중인 재현 검증이 있을 때만 다시 읽는다(후보 전체를 읽으므로 주기를 아낀다)
   const reverify = useReverify(savedTask, savedIds, visible && savedRead && flow?.stage === "completed", {
     activeMs: REVERIFY_ACTIVE_POLL_MS,
     idleMs: 0,
@@ -2001,12 +2001,12 @@ export function FindingRows({
 
 /**
  * 보고서 탭 (시안 rTabs). 자산 지식 그래프는 KG 조회 v1, 접근통제 지도는 이 점검의 저장 지도를 읽는다. 순서는 점검 흐름대로
- * 취약점 목록 → 재현·검증 → 접근통제 지도 → 보고서, 그 뒤에 나머지(사용자 12/15).
+ * 취약점 목록 → 재현 검증 → 접근통제 지도 → 보고서, 그 뒤에 나머지(사용자 12/15).
  */
 const R_TABS: ReadonlyArray<readonly [ReportTab, string]> = [
   ["list", "취약점 목록"],
-  // 후보를 골라 재현·검증하는 자리(사용자 12/15): 취약점 상세 안의 재현·검증 칸을 후보 상태별로 모아 본다
-  ["verify", "재현·검증"],
+  // 후보를 골라 재현 검증하는 자리(사용자 12/15): 취약점 상세 안의 재현 검증 칸을 후보 상태별로 모아 본다
+  ["verify", "재현 검증"],
   ["map", "접근통제 지도"],
   ["doc", "보고서"],
   ["graph", "자산 지식 그래프"],
@@ -2031,17 +2031,17 @@ const R_TAB_ICON: Readonly<Record<RTab, IconName>> = {
   activity: "activity",
 };
 
-/** 재현·검증 탭의 묶음 이름(손이 필요한 것부터, REVERIFY_ORDER) */
+/** 재현 검증 탭의 묶음 이름(손이 필요한 것부터, REVERIFY_ORDER) */
 const REVERIFY_GROUP_TEXT: Readonly<Record<ReverifyState, string>> = {
   waiting: "입력 대기",
   active: "진행 중",
   idle: "요청 전",
-  stopped: "실패 · 취소",
+  stopped: "실패 / 취소",
   ended: "끝남",
 };
 
 /**
- * 재현·검증 탭 본문: 후보를 상태(입력 대기 · 진행 중 · 요청 전 · 끝남)별로 묶은 취약점 줄. 줄을 고르면 오른쪽 상세의 재현·검증 칸에서
+ * 재현 검증 탭 본문: 후보를 상태(입력 대기 · 진행 중 · 요청 전 · 끝남)별로 묶은 취약점 줄. 줄을 고르면 오른쪽 상세의 재현 검증 칸에서
  * 요청 · 질문 답 · 계획 승인을 한다(그 칸은 취약점 목록에서 고를 때와 같다). 상태를 못 읽은 후보는 묶음에 넣지 않고 따로 센다.
  */
 function ReverifyList({
@@ -2062,7 +2062,7 @@ function ReverifyList({
       <div className={cx(s.note, s.warn)} role="alert">
         <span
           className={s["lv-grow"]}
-        >{`재현·검증 상태를 읽지 못했어요${poll.error instanceof ApiError ? ` (HTTP ${poll.error.status})` : ""}.`}</span>
+        >{`재현 검증 상태를 읽지 못했어요${poll.error instanceof ApiError ? ` (HTTP ${poll.error.status})` : ""}.`}</span>
         <button className={cx(s.btn, s.sm)} type="button" onClick={poll.reload}>
           다시 읽기
         </button>
@@ -2074,13 +2074,13 @@ function ReverifyList({
     ([, list]) => list.length > 0,
   );
   // 못 읽은 후보가 있으면 '후보 없음'이라 하지 않는다(읽지 못한 안내만, Codex 리뷰 P1)
-  let empty: string | null = "재현·검증할 후보가 없어요.";
+  let empty: string | null = "재현 검증할 후보가 없어요.";
   if (read.failed.length) empty = null;
-  else if (read.notCompleted) empty = "정상 종료된 점검만 재현·검증할 수 있어요.";
+  else if (read.notCompleted) empty = "정상 종료된 점검만 재현 검증할 수 있어요.";
   return (
     <>
       <p className={s.help}>
-        후보를 고르면 오른쪽 칸에서 재현·검증을 요청해요. 접근통제(IDOR) 후보의 결과는 [접근통제 지도] 탭에도 그려져요.
+        후보를 고르면 오른쪽 칸에서 재현 검증을 요청해요. 접근통제(IDOR) 후보의 결과는 [접근통제 지도] 탭에도 그려져요.
         기능 수준(BFLA) 후보는 아직 지도에 그리지 않아요(미완).
       </p>
       {/* 다시 읽기가 실패하면 지난 상태를 지금 상태처럼 두지 않는다(Codex 리뷰 P2) */}
@@ -2088,7 +2088,7 @@ function ReverifyList({
         <div className={cx(s.note, s.warn)} role="alert">
           <span
             className={s["lv-grow"]}
-          >{`재현·검증 상태를 다시 읽지 못했어요${poll.error instanceof ApiError ? ` (HTTP ${poll.error.status})` : ""}. 아래는 마지막으로 읽은 상태예요.`}</span>
+          >{`재현 검증 상태를 다시 읽지 못했어요${poll.error instanceof ApiError ? ` (HTTP ${poll.error.status})` : ""}. 아래는 마지막으로 읽은 상태예요.`}</span>
           <button className={cx(s.btn, s.sm)} type="button" onClick={poll.reload}>
             다시 읽기
           </button>
@@ -2096,7 +2096,7 @@ function ReverifyList({
       ) : null}
       {read.failed.length ? (
         <div className={cx(s.note, s.warn)} role="alert">
-          <span className={s["lv-grow"]}>{`후보 ${read.failed.length}건은 재현·검증 상태를 읽지 못했어요.`}</span>
+          <span className={s["lv-grow"]}>{`후보 ${read.failed.length}건은 재현 검증 상태를 읽지 못했어요.`}</span>
           <button className={cx(s.btn, s.sm)} type="button" onClick={poll.reload}>
             다시 읽기
           </button>
@@ -2146,10 +2146,10 @@ export function UrlReportLive() {
   const verdicts = useProductVerdicts(taskId, visible);
   // 승인 기록 탭: 끝난 점검의 저장 승인 이력(계약 saved-request-approvals). 기록이 없으면 탭을 두지 않는다
   const savedAp = useSavedApprovals(taskId, visible);
-  // 고른 탭은 화면 밖에 둔다: 머리 단계 줄 [재현·검증] · [결과 보기]가 이 화면의 탭을 연다(사용자 12/15)
+  // 고른 탭은 화면 밖에 둔다: 머리 단계 줄 [재현 검증] · [결과 보기]가 이 화면의 탭을 연다(사용자 12/15)
   const tab = useReportTab((st) => st.tab);
   const setTab = showReportTab;
-  // 재현·검증 탭: 후보마다 선택 검증 이력을 읽는다. 탭 수를 보이려고 보고서를 열면 한 번 읽고, 탭을 보는 동안만 다시 읽는다
+  // 재현 검증 탭: 후보마다 선택 검증 이력을 읽는다. 탭 수를 보이려고 보고서를 열면 한 번 읽고, 탭을 보는 동안만 다시 읽는다
   // 결과 목록을 읽기 전에는 부르지 않는다(빈 목록으로 '후보 없음'을 짓지 않게)
   const remRead = !!rem.data && !rem.error;
   const rvIds = remRead && rem.data ? rem.data.entries.map((e) => e.entry_id) : [];
@@ -2263,7 +2263,7 @@ export function UrlReportLive() {
     findings[0] ??
     sorted[0];
   const detailEntry = detail ? (sorted.find((e) => e.entry_id === detail) ?? null) : null;
-  // 재현·검증 탭에서 고른 후보(탭의 묶음 순서 안에서 찾고, 없으면 첫 줄)
+  // 재현 검증 탭에서 고른 후보(탭의 묶음 순서 안에서 찾고, 없으면 첫 줄)
   const rvState = new Map((rv.data?.rows ?? []).map((r) => [r.entryId, r.state]));
   const rvShown = REVERIFY_ORDER.flatMap((st) => sorted.filter((e) => rvState.get(e.entry_id) === st));
   const verifyChosen = (sel ? rvShown.find((e) => e.entry_id === sel) : undefined) ?? rvShown[0];
@@ -2498,7 +2498,7 @@ export function UrlReportLive() {
                 {/* 제품 확정 단계 판정은 위 목록(평가 · 일반 발견)과 섞지 않고 따로(#801 §3). 제품 관리 중계가 아니면(404) 두지 않는다 */}
                 <ProductVerdictReport taskId={taskId} active={visible && tab === "list"} poll={verdicts} />
               </div>
-              <div role="tabpanel" id="rp-verify" aria-label="재현·검증" hidden={tab !== "verify"}>
+              <div role="tabpanel" id="rp-verify" aria-label="재현 검증" hidden={tab !== "verify"}>
                 {rem.error ? <ReportReadError error={rem.error} onRetry={rem.reload} /> : null}
                 {!rem.error && !rem.data ? <LoadingRow /> : null}
                 {!rem.error && rem.data ? (

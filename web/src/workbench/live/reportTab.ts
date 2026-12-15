@@ -5,8 +5,8 @@ import { create } from "zustand";
 import { useUrl } from "./urlDiagnosis";
 
 /**
- * 보고서 탭(보고서 화면 안쪽). 머리 단계 줄의 [재현·검증] · [결과 보기]가 같은 보고서 화면의 다른 탭을 열어서 화면 밖에
- * 둔다(사용자 12/15 — 단계 줄을 탐색 → 진단 → 재현·검증 → 결과 흐름에 맞춤). 탭 이름 · 순서는 보고서 화면(R_TABS)이 정한다.
+ * 보고서 탭(보고서 화면 안쪽). 머리 단계 줄의 [재현 검증] · [결과 보기]가 같은 보고서 화면의 다른 탭을 열어서 화면 밖에
+ * 둔다(사용자 12/15 — 단계 줄을 탐색 → 진단 → 재현 검증 → 결과 흐름에 맞춤). 탭 이름 · 순서는 보고서 화면(R_TABS)이 정한다.
  */
 export type ReportTab = "list" | "verify" | "map" | "doc" | "graph" | "approvals" | "followup" | "activity";
 

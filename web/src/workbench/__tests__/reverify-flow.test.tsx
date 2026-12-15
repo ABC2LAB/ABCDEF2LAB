@@ -1,4 +1,4 @@
-// 점검 흐름(탐색 → 진단 → 재현·검증 → 결과)에 맞춘 화면(사용자 12/15): 재현·검증 모아 보기 자료, 단계 게이지의 재현·검증 칸,
+// 점검 흐름(탐색 → 진단 → 재현 검증 → 결과)에 맞춘 화면(사용자 12/15): 재현 검증 모아 보기 자료, 단계 게이지의 재현 검증 칸,
 // 머리 단계 줄.
 import "@testing-library/jest-dom/vitest";
 
@@ -72,7 +72,7 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-describe("재현·검증 모아 보기 자료", () => {
+describe("재현 검증 모아 보기 자료", () => {
   it("후보 하나의 상태는 마지막 이력(id 가 가장 큰 것)으로: 입력 대기 · 진행 중 · 끝남 · 요청 전", () => {
     expect(reverifyRow("candidate-7", page([]))).toEqual({
       entryId: "candidate-7",
@@ -93,7 +93,7 @@ describe("재현·검증 모아 보기 자료", () => {
     ).toBe("ended");
   });
 
-  it("실패 · 취소 · 만료 · 거부로 멈춘 것은 끝남과 섞지 않는다(절대규칙 5, Codex 리뷰 P1)", () => {
+  it("실패 / 취소 · 만료 · 거부로 멈춘 것은 끝남과 섞지 않는다(절대규칙 5, Codex 리뷰 P1)", () => {
     for (const name of ["failed", "cancelled", "expired"])
       expect(reverifyRow("candidate-7", page([verification("101", name)]))?.state).toBe("stopped");
     // 판정이 판단 불가여도 검증을 마친 것은 끝남(판정은 오른쪽 칸에 있다)
@@ -107,7 +107,7 @@ describe("재현·검증 모아 보기 자료", () => {
     expect(reverifyRow("candidate-7", page([verification("101", "requested")]))?.state).toBe("active");
   });
 
-  it("선택 검증 대상이 아니고 이력도 없으면 재현·검증 후보가 아니다. 이력이 있으면 대상이 아니어도 남긴다", () => {
+  it("선택 검증 대상이 아니고 이력도 없으면 재현 검증 후보가 아니다. 이력이 있으면 대상이 아니어도 남긴다", () => {
     const off = { automatic: { status: "confirmed", reason: "automatic_confirmed" } };
     expect(reverifyRow("candidate-7", page([], off))).toBeNull();
     expect(reverifyRow("candidate-7", page([verification("101", "model_supported")], off))?.state).toBe("ended");
@@ -196,7 +196,7 @@ describe("다시 읽기 주기 (후보 전체를 읽으므로 보이는 자리�
         await vi.advanceTimersByTimeAsync(20000);
       });
       expect(reads()).toBe(2);
-      // [재현·검증] 탭을 열면 바로 한 번, 그 뒤 진행 중 주기로
+      // [재현 검증] 탭을 열면 바로 한 번, 그 뒤 진행 중 주기로
       rerender({ p: on });
       await act(async () => {
         await vi.advanceTimersByTimeAsync(10);
@@ -239,43 +239,43 @@ const sum = (over: Partial<ReverifySummary>): ReverifySummary => ({
 const verifyCells = (n: ReverifySummary | null) =>
   (gaugeSegments(flow, true, n) ?? []).slice(2).map((x) => `${x.label}|${x.tone}|${x.pct}|${x.sub}`);
 
-describe("단계 게이지의 재현·검증 칸 (결과 저장 뒤)", () => {
+describe("단계 게이지의 재현 검증 칸 (결과 저장 뒤)", () => {
   it("진행 중이면 끝난 수 / 요청 수로 채우고, 입력 대기 · 요청 전은 빗금으로 기다린다", () => {
     expect(verifyCells(sum({ active: 1, ended: 1, idle: 3, total: 5 }))).toEqual([
-      "재현·검증|run|50|진행 1 / 끝남 1",
+      "재현 검증|run|50|진행 1 / 끝남 1",
       "결과|wait|0|",
     ]);
-    expect(verifyCells(sum({ waiting: 2, idle: 1, total: 3 }))[0]).toBe("재현·검증|hold|0|입력 대기 2건");
-    expect(verifyCells(sum({ idle: 4, total: 4 }))[0]).toBe("재현·검증|hold|0|요청 전 4건");
+    expect(verifyCells(sum({ waiting: 2, idle: 1, total: 3 }))[0]).toBe("재현 검증|hold|0|입력 대기 2건");
+    expect(verifyCells(sum({ idle: 4, total: 4 }))[0]).toBe("재현 검증|hold|0|요청 전 4건");
   });
 
   it("요청한 것이 다 끝났거나 고를 후보가 없으면 결과까지 꽉 찬다", () => {
     expect(verifyCells(sum({ ended: 2, idle: 1, total: 3 }))).toEqual([
-      "재현·검증|done|100|끝남 2건",
+      "재현 검증|done|100|끝남 2건",
       "결과|done|100|보고서",
     ]);
-    expect(verifyCells(sum({}))).toEqual(["재현·검증|done|100|고를 후보 없음", "결과|done|100|보고서"]);
+    expect(verifyCells(sum({}))).toEqual(["재현 검증|done|100|고를 후보 없음", "결과|done|100|보고서"]);
   });
 
   it("후보 상태를 못 읽었으면 숫자를 짓지 않는다(절대규칙 5)", () => {
-    expect(verifyCells(null)[0]).toBe("재현·검증|hold|0|보고서에서 후보 고르기");
+    expect(verifyCells(null)[0]).toBe("재현 검증|hold|0|보고서에서 후보 고르기");
     expect(verifyCells(sum({ failed: 1, total: 0 }))).toEqual([
-      "재현·검증|hold|0|후보 1건 상태를 읽지 못함",
+      "재현 검증|hold|0|후보 1건 상태를 읽지 못함",
       "결과|wait|0|",
     ]);
     // 일부만 못 읽어도 나머지가 끝났다고 끝으로 세지 않는다
-    expect(verifyCells(sum({ failed: 1, ended: 2, total: 2 }))[0]).toBe("재현·검증|hold|0|후보 1건 상태를 읽지 못함");
+    expect(verifyCells(sum({ failed: 1, ended: 2, total: 2 }))[0]).toBe("재현 검증|hold|0|후보 1건 상태를 읽지 못함");
   });
 
-  it("실패 · 취소 · 다시 읽기 실패 · 재현·검증 판이 아닌 후보가 있으면 끝으로 세지 않는다(Codex 리뷰 P1 · P2)", () => {
+  it("실패 / 취소 · 다시 읽기 실패 · 재현 검증 판이 아닌 후보가 있으면 끝으로 세지 않는다(Codex 리뷰 P1 · P2)", () => {
     expect(verifyCells(sum({ stopped: 1, ended: 1, total: 2 }))).toEqual([
-      "재현·검증|hold|0|실패 · 취소 1건",
+      "재현 검증|hold|0|실패 / 취소 1건",
       "결과|wait|0|",
     ]);
-    expect(verifyCells(sum({ ended: 2, total: 2, stale: true }))[0]).toBe("재현·검증|hold|0|상태를 다시 읽지 못함");
-    expect(verifyCells(sum({ notCompleted: true }))[0]).toBe("재현·검증|hold|0|재현·검증할 수 없는 후보 있음");
+    expect(verifyCells(sum({ ended: 2, total: 2, stale: true }))[0]).toBe("재현 검증|hold|0|상태를 다시 읽지 못함");
+    expect(verifyCells(sum({ notCompleted: true }))[0]).toBe("재현 검증|hold|0|재현 검증할 수 없는 후보 있음");
     expect(verifyCells(sum({ ended: 1, total: 1, notCompleted: true }))[0]).toBe(
-      "재현·검증|hold|0|재현·검증할 수 없는 후보 있음",
+      "재현 검증|hold|0|재현 검증할 수 없는 후보 있음",
     );
   });
 });
@@ -287,16 +287,16 @@ function setRun(over: { stage: string; result_ready: boolean }) {
   });
 }
 
-describe("머리 단계 줄: 자산 탐색 → 진단 → 재현·검증 → 결과 보기", () => {
-  it("단계 칸은 넷이고 범위 확인 칸은 없다. 결과 저장 전에는 재현·검증 · 결과 보기를 누를 수 없다", () => {
+describe("머리 단계 줄: 자산 탐색 → 진단 → 재현 검증 → 결과 보기", () => {
+  it("단계 칸은 넷이고 범위 확인 칸은 없다. 결과 저장 전에는 재현 검증 · 결과 보기를 누를 수 없다", () => {
     setRun({ stage: "diagnosing", result_ready: false });
     const { container } = render(<Phases phase="live" />);
     const nav = container.querySelector("nav") as HTMLElement;
     // 자산 탐색은 끝나 번호 대신 체크
-    expect(nav).toHaveTextContent(/^자산 탐색2진단3재현·검증4결과 보기$/);
+    expect(nav).toHaveTextContent(/^자산 탐색2진단3재현 검증4결과 보기$/);
     expect(screen.queryByRole("link", { name: /범위 확인/ })).toBeNull();
     expect(screen.getByRole("link", { name: /진단/ })).toHaveAttribute("aria-current", "step");
-    expect(screen.queryByRole("link", { name: /재현·검증/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: /재현 검증/ })).toBeNull();
     expect(screen.queryByRole("link", { name: /결과 보기/ })).toBeNull();
   });
 
@@ -308,15 +308,15 @@ describe("머리 단계 줄: 자산 탐색 → 진단 → 재현·검증 → 결
     expect(diag).toHaveAttribute("href", "#scope");
   });
 
-  it("결과가 저장되면 재현·검증 · 결과 보기가 보고서의 그 탭을 연다", () => {
+  it("결과가 저장되면 재현 검증 · 결과 보기가 보고서의 그 탭을 연다", () => {
     setRun({ stage: "completed", result_ready: true });
     render(<Phases phase="live" />);
-    const verify = screen.getByRole("link", { name: /재현·검증/ });
+    const verify = screen.getByRole("link", { name: /재현 검증/ });
     const result = screen.getByRole("link", { name: /결과 보기/ });
     expect(verify).toHaveAttribute("href", "#report");
     expect(result).toHaveAttribute("href", "#report");
-    // 재현·검증은 운영자가 고르는 단계라 체크하지 않는다. 앞 두 단계는 끝남
-    expect(verify).toHaveTextContent(/^3재현·검증$/);
+    // 재현 검증은 운영자가 고르는 단계라 체크하지 않는다. 앞 두 단계는 끝남
+    expect(verify).toHaveTextContent(/^3재현 검증$/);
     expect(screen.getByRole("link", { name: /진단/ })).toHaveAttribute("title", "이 점검에서 끝난 단계");
     fireEvent.click(verify);
     expect(useReportTab.getState().tab).toBe("verify");
@@ -324,11 +324,11 @@ describe("머리 단계 줄: 자산 탐색 → 진단 → 재현·검증 → 결
     expect(useReportTab.getState().tab).toBe("list");
   });
 
-  it("보고서 화면에서는 고른 탭에 따라 재현·검증 · 결과 보기 중 하나가 지금 단계다", () => {
+  it("보고서 화면에서는 고른 탭에 따라 재현 검증 · 결과 보기 중 하나가 지금 단계다", () => {
     setRun({ stage: "completed", result_ready: true });
     const onCurrent = vi.fn();
     render(<Phases phase="verify" onCurrent={onCurrent} />);
-    expect(screen.getByRole("link", { name: /재현·검증/ })).toHaveAttribute("aria-current", "step");
+    expect(screen.getByRole("link", { name: /재현 검증/ })).toHaveAttribute("aria-current", "step");
     // 같은 보고서 화면의 다른 탭 칸을 눌러도 안쪽 페이지(발견 상세)를 닫는다
     fireEvent.click(screen.getByRole("link", { name: /결과 보기/ }));
     expect(onCurrent).toHaveBeenCalledTimes(1);
