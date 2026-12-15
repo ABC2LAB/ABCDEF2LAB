@@ -1733,9 +1733,8 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     mount("live");
     const finds = await screen.findByRole("region", { name: "발견한 취약점" });
     expect(await within(finds).findByText("최근 200건만 표시 / 전체 수 미상 / 최근 순")).toBeInTheDocument();
-    expect(
-      within(finds).getByText(/취약점이 많아 최근 200건만 받았고, 위 집계도 받은 200건 기준입니다/),
-    ).toBeInTheDocument();
+    // 목록 밑 안내 문장은 두지 않는다(사용자 12/15) — 일부만 받았다는 건 머리 수 글로만
+    expect(within(finds).queryByText(/위 집계도|검증 전 취약점/)).toBeNull();
     expect((document.getElementById("lFinds") as HTMLElement).children).toHaveLength(200);
     // 상태 카드 숫자 칸도 받은 수 + '+' (받은 수를 전체로 쓰지 않는다)
     const stat = within(document.getElementById("lMeta") as HTMLElement).getByText("발견한 취약점")

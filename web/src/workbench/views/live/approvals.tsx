@@ -149,11 +149,8 @@ export function useRequestApprovals(taskId: string, active: boolean): Approvals 
       await decideRequestApproval(taskId, fresh, decision);
       if (!mine()) return;
       setUnconfirmed(null);
-      setMessage(
-        decision === "allow"
-          ? "이 요청 한 번만 승인했습니다. 실제 전송 결과는 진행 기록에서 따로 확인하세요."
-          : "이 요청을 거부했습니다.",
-      );
+      // 승인 / 거부가 받아들여지면 안내 문장은 두지 않는다(사용자 12/15 — '이 요청 한 번만 승인했습니다' 등). 목록을 다시 읽어
+      // 그 요청이 대기에서 빠지는 것으로 보인다. 보내지 않음 / 결과 불명 안내는 그대로다
       poll.reload();
     } catch (error) {
       if (!mine()) return;

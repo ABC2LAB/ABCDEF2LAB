@@ -27,9 +27,15 @@ vi.mock("../live/workflowEvents", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../live/workflowEvents")>()),
   readWorkflowEvents: vi.fn(),
 }));
+vi.mock("@/lib/diagnosis/request-approvals", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/diagnosis/request-approvals")>()),
+  getRequestApproval: vi.fn(),
+  decideRequestApproval: vi.fn(),
+}));
 
 import { ApiError } from "@/lib/diagnosis/api";
 import { catalog, handle, running, scope } from "@/lib/diagnosis/diagnosis-url-fixtures";
+import * as ra from "@/lib/diagnosis/request-approvals";
 
 import * as api from "../live/api";
 import * as cands from "../live/diagnosticCandidates";
@@ -2323,7 +2329,8 @@ describe("점검 진행", () => {
       /^검토 필요심각 0높음 1중간 0낮음 0위험도 미평가 2$/,
     );
     expect(within(finds).getByText("3건 / 최근 순")).toBeInTheDocument();
-    expect(within(finds).getByText(/검증 전 취약점입니다/)).toBeInTheDocument();
+    // 목록 밑 안내 문장(검증 전 / 등급은 확정 아님)은 두지 않는다(사용자 12/15)
+    expect(within(finds).queryByText(/검증 전 취약점|확정 여부는/)).toBeNull();
     const rows = [...(document.getElementById("lFinds") as HTMLElement).children] as HTMLElement[];
     expect(rows.map((r) => r.textContent?.replace(/\d{2}:\d{2}:\d{2}/, "HH:MM:SS"))).toEqual([
       "높음취약점 #12관측 HH:MM:SS / 검토 필요",
@@ -2337,7 +2344,6 @@ describe("점검 진행", () => {
     expect(within(finds).queryByText("새로")).toBeNull();
     // 확정처럼 읽히는 말은 두지 않는다 (절대규칙 5)
     expect(finds).not.toHaveTextContent(/확정 높음|검토 확인|오탐 처리|취약점 없음/);
-    expect(within(finds).getByText(/등급은 Worker 가 붙인 값이라 확정이 아니고/)).toBeInTheDocument();
     expect(cands.fetchLiveCandidates).toHaveBeenCalledWith("42", expect.any(AbortSignal));
     // 활동 기록은 두지 않는다(사용자 11/17): 서버가 원문 대신 고정 문장만 줘 보여 줄 내용이 없다
     expect(screen.queryByRole("region", { name: "활동 기록" })).toBeNull();
@@ -2370,5 +2376,20 @@ describe("점검 진행", () => {
     expect(screen.queryByText(/다시 연 점검/)).toBeNull();
     // 다시 연 점검에서도 지금 요청을 승인할 수 있다
     expect(within(queue).getByRole("button", { name: "승인" })).toBeEnabled();
+    // 승인이 받아들여져도 안내 문장('이 요청 한 번만 승인했습니다 …')은 두지 않는다(사용자 12/15)
+    const listed = (await vi.mocked(api.fetchRequestApprovals).mock.results[0].value) as {
+      approvals: ra.RequestApproval[];
+    };
+    vi.mocked(ra.getRequestApproval).mockImplementation(
+      async (_task, id) => listed.approvals.find((r) => r.id === id) as ra.RequestApproval,
+    );
+    vi.mocked(ra.decideRequestApproval).mockImplementation(async (_task, r) => ({
+      ...(r as ra.RequestApproval),
+      state: "allowed",
+    }));
+    fireEvent.click(within(queue).getByRole("button", { name: "승인" }));
+    await waitFor(() => expect(ra.decideRequestApproval).toHaveBeenCalledTimes(1));
+    await act(() => Promise.resolve());
+    expect(screen.queryByText(/승인했습니다|거부했습니다|진행 기록에서 따로/)).toBeNull();
   });
 });
