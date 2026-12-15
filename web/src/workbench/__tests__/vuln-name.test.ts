@@ -38,6 +38,39 @@ describe("취약점 유형 짧은 이름(사용자 12/15 — IDOR 이면 IDOR, X
     for (const [raw, name] of cases) expect([raw, vulnShortNames(raw)]).toEqual([raw, [name]]);
   });
 
+  it("괄호 밖 이름으로 먼저 찾는다 — 괄호 안 설명('unauthenticated …')에 끌려가지 않게, 밑줄 이름도(12/15 VAmPI 실제 결과 9건)", () => {
+    const cases: [string, string][] = [
+      [
+        "token_handling (weak JWT signing secret -> authentication bypass / privilege escalation)",
+        "Broken Authentication",
+      ],
+      [
+        "broken_access_control / sensitive_data_exposure (unauthenticated debug endpoint dumping plaintext credentials)",
+        "Broken Access Control",
+      ],
+      [
+        "security misconfiguration (unauthenticated state-changing GET endpoint / database reset trigger)",
+        "Security Misconfiguration",
+      ],
+      [
+        "security_config (missing security headers, server/framework banner, unauthenticated API docs)",
+        "Security Misconfiguration",
+      ],
+      ["data_exposure (unauthenticated user list exposing all users' emails)", "Sensitive Data Exposure"],
+      ["token_handling (JWT expiry not enforced consistently across endpoints)", "Broken Authentication"],
+      [
+        "security misconfiguration (unauthenticated state-changing GET /createdb with confirmed destructive effect)",
+        "Security Misconfiguration",
+      ],
+      ["user_enumeration", "User Enumeration"],
+      ["weak_jwt_signing_secret", "Broken Authentication"],
+    ];
+    for (const [raw, name] of cases) expect([raw, vulnLabel(raw)]).toEqual([raw, name]);
+    expect(vulnShortNames("user_enumeration")).toEqual([{ name: "User Enumeration", ko: "사용자 열거" }]);
+    // 괄호 밖에 이름이 없으면 괄호 안을 본다
+    expect(vulnLabel("finding (Stored XSS in comments)")).toBe("XSS");
+  });
+
   it("CWE 가 여러 개면 CWE 마다 이름을 붙이고, 같은 이름은 한 번만", () => {
     expect(
       vulnShortNames(

@@ -25,15 +25,20 @@ const NAMES: readonly (readonly [string, string | null, RegExp])[] = [
   [
     "Broken Authentication",
     "취약한 인증",
-    /authenticat|\bjwt\b|brute[\s_-]*force|weak[\s_-]*password|credential|session|cwe-(?:287|307|384)\b/i,
+    /authenticat|\bjwt\b|\btoken[\s_-]*handling|brute[\s_-]*force|weak[\s_-]*password|credential|session|cwe-(?:287|307|384)\b/i,
   ],
   ["Missing Rate Limit", "요청 제한 없음", /rate[\s_-]*limit|resource[\s_-]*consumption|cwe-770\b/i],
+  ["User Enumeration", "사용자 열거", /(?:user|account|username)[\s_-]*enumeration|cwe-204\b/i],
   [
     "Sensitive Data Exposure",
     "정보 노출",
     /information[\s_-]*(?:exposure|disclosure|leak)|sensitive[\s_-]*(?:data|information)|data[\s_-]*exposure|cwe-(?:200|209|532)\b/i,
   ],
-  ["Security Misconfiguration", "보안 설정 오류", /misconfig|security[\s_-]*headers?\b|\bcors\b|cwe-(?:16|693)\b/i],
+  [
+    "Security Misconfiguration",
+    "보안 설정 오류",
+    /misconfig|security[\s_-]*(?:config|headers?\b)|\bcors\b|cwe-(?:16|693)\b/i,
+  ],
   ["Business Logic", "비즈니스 로직", /business[\s_-]*logic|price[\s_-]*manipulation|negative[\s_-]*quantit/i],
 ];
 
@@ -56,11 +61,20 @@ function dropParens(part: string): string {
 export function vulnShortNames(raw: string): VulnName[] {
   const out: VulnName[] = [];
   for (const part of vulnClassParts(raw)) {
-    const hit = NAMES.find(([, , re]) => re.test(part));
+    const hit = nameOf(dropParens(part)) ?? nameOf(part);
     const v: VulnName = hit ? { name: hit[0], ko: hit[1] } : { name: dropParens(part), ko: null };
     if (!out.some((o) => o.name === v.name)) out.push(v);
   }
   return out;
+}
+
+/**
+ * 표에서 이름을 찾는다. 밑줄은 띄어쓰기로 보고(weak_jwt_signing_secret 의 jwt 처럼 \b 가 안 걸리던 것), 부르는 쪽은 괄호 밖
+ * 글로 먼저 찾고 없을 때만 괄호 안까지 본다 — 괄호 안 설명('unauthenticated …')이 이름을 바꾸지 않게(12/15 VAmPI 실제 결과)
+ */
+function nameOf(text: string): (typeof NAMES)[number] | undefined {
+  const t = text.replace(/_/g, " ");
+  return NAMES.find(([, , re]) => re.test(t));
 }
 
 /** 한 줄 글로 쓰는 곳(목록 줄, 패널 머리, 대시보드, 이행점검): 영어 이름만 쉼표로 */
