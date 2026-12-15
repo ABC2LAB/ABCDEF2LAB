@@ -4068,17 +4068,16 @@ it.each([
   expect(screen.queryByText("암호화하지 않는 주소 (http)") !== null).toBe(warned);
 });
 
-// 전송 통제 정책은 결과가 아니라 범위라 안전 장치 제목 옆에서 연다(작업대 실데이터 계약 §7-(1)).
-it("안전 장치 제목 옆 '정책 전체 보기'는 전송 통제 정책 화면으로 간다", async () => {
+// 전송 통제 정책 화면(#controlpolicy)을 걷어 안전 장치 제목 옆 [정책 전체 보기]가 없다(사용자 12/15). 범위는 이 칸이 보인다
+it("안전 장치 제목 옆에 '정책 전체 보기'가 없다", async () => {
   u.readURLStatus.mockResolvedValue(ready);
   saveHandle(handle);
-  const { goTo } = mount("new");
+  mount("new");
   await screen.findByRole("heading", { name: "안전 장치" });
-  fireEvent.click(screen.getByRole("button", { name: "정책 전체 보기" }));
-  expect(goTo).toHaveBeenCalledWith("controlpolicy");
+  expect(screen.queryByRole("button", { name: "정책 전체 보기" })).toBeNull();
 });
 
-// 정책 선언 화면은 들어가는 버튼이 없어 주소(#declaration)로만 열렸다(사용자 12/14). 안전 장치 제목 옆 [정책 전체 보기] 앞에 둔다
+// 정책 선언 화면은 들어가는 버튼이 없어 주소(#declaration)로만 열렸다(사용자 12/14). 안전 장치 제목 옆에 둔다
 it("안전 장치 제목 옆 '정책 선언'은 정책 선언 화면으로 간다", async () => {
   u.readURLStatus.mockResolvedValue(ready);
   saveHandle(handle);
@@ -4088,7 +4087,7 @@ it("안전 장치 제목 옆 '정책 선언'은 정책 선언 화면으로 간�
     within(head)
       .getAllByRole("button")
       .map((b) => b.textContent),
-  ).toEqual(["정책 선언", "정책 전체 보기"]);
+  ).toEqual(["정책 선언"]);
   fireEvent.click(within(head).getByRole("button", { name: "정책 선언" }));
   expect(goTo).toHaveBeenCalledWith("declaration");
 });

@@ -86,7 +86,7 @@ const MODES = [
 const MODE_NAME: Readonly<Record<WorkflowMode, string>> = Object.fromEntries(MODES) as Record<WorkflowMode, string>;
 
 // 요약 '진단 모드' 줄 밑 짧은 말 (범위 확인 뒤 scope.approval_mode). 안전 장치 목록의 긴 승인 방식 줄은 이 줄과 겹쳐
-// 뺐다(사용자 11/18) — 임의 query 등 자세한 건 '정책 전체 보기'
+// 뺐다(사용자 11/18)
 const APPROVAL_MODE_SHORT: Readonly<Record<ApprovalMode, string>> = {
   preauthorized_scope: "쓰기 요청 없음 (읽기만)",
   confirm_every_request: "모든 요청 한 건씩 승인",
@@ -1165,7 +1165,6 @@ export function UrlNewScanLive() {
           </div>
           <div className={s.isec}>
             {/* 범위 확인 뒤 서버가 결속한 상한과 승인 만료는 시작 결정을 위해 이 화면에 보인다(이경준 #709 P2). */}
-            {/* 전송 통제 정책은 결과가 아니라 범위라 여기서 연다(작업대 실데이터 계약 §7-(1)) */}
             <div className={s.sh}>
               <h3>안전 장치</h3>
               <div className={s["sh-acts"]}>
@@ -1173,9 +1172,6 @@ export function UrlNewScanLive() {
                     선언이라 시작 전 이 자리에서 연다 — 그 화면의 돌아가기도 새 점검이다 */}
                 <button className={cx(s.btn, s.sm)} type="button" onClick={() => goTo("declaration")}>
                   정책 선언
-                </button>
-                <button className={cx(s.btn, s.sm)} type="button" onClick={() => goTo("controlpolicy")}>
-                  정책 전체 보기
                 </button>
               </div>
             </div>

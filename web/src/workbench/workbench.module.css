@@ -1413,7 +1413,7 @@ a.ph:hover {
   gap: 10px;
   flex-wrap: wrap;
 }
-/* 소제목 줄 오른쪽 버튼 묶음 (새 점검 안전 장치 [정책 선언] [정책 전체 보기]) */
+/* 소제목 줄 오른쪽 버튼 묶음 (새 점검 안전 장치 [정책 선언]) */
 .sh-acts {
   display: flex;
   flex-wrap: wrap;

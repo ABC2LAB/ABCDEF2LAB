@@ -207,9 +207,6 @@ export function UrlE2FlowLive() {
         crumb="전송 통제 흐름"
         acts={
           <>
-            <button className={s.btn} type="button" onClick={() => goTo("controlpolicy")}>
-              전송 통제 정책
-            </button>
             {/* 점검별 대시보드 '전송 통제' 카드 [흐름 보기]로 오므로 돌아가는 버튼을 둔다(사용자 12/14) */}
             <BackButton to="대시보드" onClick={() => goTo("dashboard")} />
           </>
