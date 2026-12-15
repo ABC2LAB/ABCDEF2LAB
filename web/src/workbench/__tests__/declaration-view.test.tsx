@@ -1,7 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 import { useContext } from "react";
 
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { readFileSync } from "node:fs";
@@ -131,6 +131,8 @@ async function pick(id: string) {
   fireEvent.change(await screen.findByLabelText("선언할 대상"), { target: { value: id } });
 }
 const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+/** 저장된 선언은 읽기 화면이라 [수정]을 눌러야 입력 칸이 열린다(사용자 12/15). */
+const edit = () => fireEvent.click(screen.getByRole("button", { name: "수정" }));
 
 /** 빈 선언에서 정상 소유자 전용 종류 하나를 채운다. */
 function fillValid() {
@@ -158,7 +160,7 @@ describe("PolicyDeclarationLive (대상 · 조회 상태)", () => {
     useWb.setState({ focusTarget: null });
   });
 
-  it("승인된 대상만 고를 수 있고, 현재 선언을 서버 값 그대로 보이고 입력에 채운다", async () => {
+  it("승인된 대상만 고를 수 있고, 현재 선언은 서버 값 그대로 읽기 화면, [수정]을 눌러야 입력에 채워 연다(사용자 12/15)", async () => {
     serve({ [GET_T]: [TARGETS], [GET_D("t1")]: [active(stored())] });
     mount();
     const select = await screen.findByLabelText("선언할 대상");
@@ -166,8 +168,40 @@ describe("PolicyDeclarationLive (대상 · 조회 상태)", () => {
     await pick("t1");
     expect((await screen.findByText("선언자")).parentElement).toHaveTextContent("operator-1");
     expect(screen.getByText(/시험 대상 1개/)).toBeInTheDocument();
+    // 읽기 화면: 입력 칸 없이 줄과 표
+    expect(screen.queryByRole("region", { name: "선언 입력" })).toBeNull();
+    expect(screen.queryByLabelText("자원 종류 1 이름")).toBeNull();
+    const summary = screen.getByRole("region", { name: "현재 선언" });
+    expect(within(summary).getByText("신원 확인").parentElement).toHaveTextContent("GET /api/me→id");
+    const row = within(summary).getByRole("row", { name: /^note/ });
+    expect(row).toHaveTextContent("소유자 전용");
+    expect(row).toHaveTextContent("POST /api/notes");
+    expect(row).toHaveTextContent("표식 body");
+    expect(row).toHaveTextContent("GET /api/notes/{id}");
+    expect(within(row).getByText("확정 시험")).toBeInTheDocument();
+    edit();
     expect(screen.getByLabelText("자원 종류 1 이름")).toHaveValue("note");
     expect(screen.getByText("확정 단계 시험 대상")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "수정" })).toBeNull();
+  });
+
+  it("[취소]는 고친 입력을 버리고 읽기 화면으로, 저장하면 다시 읽은 서버 값을 읽기 화면으로 보인다", async () => {
+    serve({ [GET_T]: [TARGETS], [GET_D("t1")]: [active(stored())], [PUT_D("t1")]: [undefined] });
+    mount();
+    await pick("t1");
+    await screen.findByText("선언자");
+    edit();
+    type("자원 종류 1 이름", "memo");
+    fireEvent.click(screen.getByRole("button", { name: "취소" }));
+    expect(screen.queryByRole("region", { name: "선언 입력" })).toBeNull();
+    edit();
+    expect(screen.getByLabelText("자원 종류 1 이름")).toHaveValue("note");
+    type("신원 확인 경로", "/api/whoami");
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "선언 저장" })));
+    const put = api.mock.calls.find(([, init]) => init?.method === "PUT");
+    expect(JSON.parse(String(put?.[1]?.body)).declaration).toMatchObject({ identity: { path: "/api/whoami" } });
+    await waitFor(() => expect(screen.queryByRole("region", { name: "선언 입력" })).toBeNull());
+    expect(screen.getByRole("status")).toHaveTextContent("저장했습니다");
   });
 
   it("현재 선언과 승인 범위는 이름 / 값 칸, 선언 시간은 로컬 시간, 입력은 화면 폭을 다 쓰는 격자와 자원 종류 카드로 묶고 설명 글은 두지 않는다(사용자 12/15)", async () => {
@@ -176,12 +210,19 @@ describe("PolicyDeclarationLive (대상 · 조회 상태)", () => {
     await pick("t1");
     const summary = await screen.findByRole("region", { name: "현재 선언" });
     const when = await within(summary).findByText("선언 시간");
-    expect(when.closest("dl")).toHaveClass(s["decl-facts"]);
+    expect(when.closest("dl")).toHaveClass(s["decl-meta"]);
+    expect(within(summary).getByText("신원 확인").closest("dl")).toHaveClass(s["decl-rows"]);
+    expect(within(summary).getByRole("table")).toHaveClass(s["decl-tbl"]);
     // 서버 값(UTC ISO)을 그대로 늘어놓지 않는다
     expect(when.nextElementSibling).toHaveTextContent(/^2026-11-1[78] \d\d:\d\d:\d\d$/);
     expect(summary.textContent).not.toContain("T00:00:00");
     const scope = screen.getByRole("region", { name: "대상 선택" });
-    expect((await within(scope).findByText("승인 메서드")).closest("dl")).toHaveClass(s["decl-facts"]);
+    const scopeFacts = (await within(scope).findByText("승인 메서드")).closest("dl");
+    expect(scopeFacts).toHaveClass(s["decl-facts"]);
+    // 대상 고르기와 승인 범위는 한 줄
+    expect(scopeFacts?.parentElement).toBe(screen.getByLabelText("선언할 대상").parentElement);
+    expect(scopeFacts?.parentElement).toHaveClass(s["decl-target"]);
+    edit();
     // 이어진 칸끼리 한 격자: 신원 확인 두 칸, 조회 경로 틀과 ID 위치
     const grid = (label: string) => screen.getByLabelText(label).closest(`.${s["decl-grid"]}`);
     expect(grid("신원 확인 경로")).not.toBeNull();
@@ -482,6 +523,7 @@ describe("PolicyDeclarationLive (입력 · 저장)", () => {
     mount();
     await pick("t1");
     await screen.findByText(/선언자/);
+    edit();
     expect(screen.getByLabelText("자원 종류 1 조회 ID 위치")).toHaveValue("query");
     expect(screen.getByLabelText("자원 종류 1 쿼리 ID 키")).toHaveValue("report_id");
     expect(screen.getByLabelText("자원 종류 1 조회 경로 틀")).toHaveValue("/api/note_report");
@@ -496,6 +538,7 @@ describe("PolicyDeclarationLive (입력 · 저장)", () => {
     const v = mount();
     await pick("t1");
     await screen.findByText(/선언자/);
+    edit();
     type("자원 종류 1 이름", "memo");
     act(() => v.at("dashboard"));
     act(() => v.at("declaration"));
@@ -617,6 +660,7 @@ describe("PolicyDeclarationLive (확정 단계 계정 역할, 계약 §4)", () =
     expect(within(summary).getByText("소유 / 생성 계정").parentElement).toHaveTextContent("tester-a");
     expect(within(summary).getByText("교차 조회 계정").parentElement).toHaveTextContent("tester-b");
     expect(summary).toHaveTextContent("같은 권한 등급이라는 확인이 없습니다");
+    edit();
     expect(screen.getByLabelText("소유 / 생성 계정")).toHaveValue("tester-a");
     expect(screen.getByLabelText("교차 조회 계정")).toHaveValue("tester-b");
     expect(screen.getByLabelText("두 계정이 같은 권한 등급")).not.toBeChecked();
@@ -689,6 +733,7 @@ describe("PolicyDeclarationLive (객체 ID 출처, #757 · #766)", () => {
     mount();
     await pick("t1");
     await screen.findByText(/선언자/);
+    edit();
     expect(screen.getByLabelText(ID_SOURCE)).toHaveValue("field");
     expect(screen.getByLabelText(ID_NAME)).toHaveValue("title_id");
     type("신원 확인 경로", "/api/whoami");
@@ -701,6 +746,7 @@ describe("PolicyDeclarationLive (객체 ID 출처, #757 · #766)", () => {
     mount();
     await pick("t1");
     await screen.findByText(/선언자/);
+    edit();
     expect(screen.getByLabelText(ID_SOURCE)).toHaveValue("field");
     type(ID_NAME, "");
     // 비운 순간에도 출처는 그대로(응답 경로로 떨어지지 않음)

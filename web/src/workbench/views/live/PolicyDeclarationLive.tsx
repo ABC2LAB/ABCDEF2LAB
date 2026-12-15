@@ -32,6 +32,7 @@ import {
   normalizeDraft,
   type RoleReadiness,
   readComparable,
+  readOnlyType,
   rejectedFieldOf,
   roleReadiness,
   SAVE_FAILURE_TEXT,
@@ -433,32 +434,125 @@ const ROLE_READINESS_TEXT: Record<RoleReadiness, string> = {
   declared: "계정 역할 정함 — 두 계정이 실행 때 인증되어야 확정 단계가 돕니다",
 };
 
-/** 저장된 선언 요약(서버 값). */
-function StoredSummary({ d }: { d: StoredDeclaration }) {
+/** 표 맨 끝 칸: 이 종류를 확정 단계가 어떻게 시험하는지 짧게(입력 화면의 TypeBadge 와 같은 기준). */
+function TypeTestTag({ t }: { t: TypeDraft }) {
+  if (t.sharing !== "owner_only") return <span className={cx(s.tag, s.ex)}>건너뜀</span>;
+  if (confirmable(t)) return <span className={cx(s.tag, s.in)}>확정 시험</span>;
+  if (readComparable(t)) return <span className={cx(s.tag, s.in)}>읽기 비교</span>;
+  return <span className={cx(s.tag, s.ap)}>시험 불가</span>;
+}
+
+/** 표의 시험 객체 생성 칸: 공유는 —, 읽기 비교만이면 없음, 그 밖엔 메서드와 경로 + 표식 칸. */
+function CreateCell({ t }: { t: TypeDraft }) {
+  if (t.sharing !== "owner_only") return "—";
+  if (readOnlyType(t)) return "없음";
   return (
     <>
-      <dl className={s["decl-facts"]}>
+      <span className={s.mono}>
+        {t.create.method} {t.create.path}
+      </span>
+      <small>
+        표식 <span className={s.mono}>{t.create.markerField}</span>
+      </small>
+    </>
+  );
+}
+
+/** 조회 경로 틀을 한 줄로: 쿼리 칸 조회면 키를 붙여 보인다. */
+const readPathOf = (t: TypeDraft): string =>
+  t.read.idQuery !== undefined ? `${t.read.pathTemplate}?${t.read.idQuery}={id}` : t.read.pathTemplate;
+
+/**
+ * 저장된 선언을 읽기 화면으로(서버 값, 사용자 12/15 '가독성'): 신원 확인, 시험 계정, 확정 단계 줄과 자원 종류 표.
+ * 입력 칸은 [수정]을 눌러야 열린다.
+ */
+function StoredView({ d }: { d: StoredDeclaration }) {
+  const tested = d.types.filter((t) => confirmable(t) || readComparable(t)).length;
+  return (
+    <>
+      <dl className={s["decl-meta"]}>
         <Fact k="선언자">
           <span className={s.mono}>{d.declaredBy}</span>
         </Fact>
         {/* 서버 값(UTC ISO)을 로컬 시간으로. 못 읽으면 서버 값 그대로 */}
         <Fact k="선언 시간">{dateTimeOf(d.declaredAt) || d.declaredAt}</Fact>
         <Fact k="대상 승인 판">{d.targetApprovalRevision}</Fact>
-        <Fact k="자원 종류">
-          {d.types.length}개(시험 대상 {d.types.filter((t) => confirmable(t) || readComparable(t)).length}개)
-        </Fact>
-        {d.roles ? (
-          <>
-            <Fact k="소유 / 생성 계정">
-              <span className={s.mono}>{d.roles.ownerAccountLabel}</span>
-            </Fact>
-            <Fact k="교차 조회 계정">
-              <span className={s.mono}>{d.roles.crossAccountLabel}</span>
-            </Fact>
-          </>
-        ) : null}
       </dl>
-      <p className={s.help}>{ROLE_READINESS_TEXT[roleReadiness(d.roles)]}</p>
+      <dl className={s["decl-rows"]}>
+        <Fact k="신원 확인">
+          <span className={s.mono}>GET {d.identity.path}</span>
+          <span className={s["decl-arrow"]} aria-hidden="true">
+            →
+          </span>
+          <span className={s.mono}>{d.identity.subjectIdPath}</span>
+        </Fact>
+        <Fact k="시험 계정">
+          {d.roles ? (
+            <>
+              <span className={s["decl-acct"]}>
+                <small>소유 / 생성 계정</small> <span className={s.mono}>{d.roles.ownerAccountLabel}</span>
+              </span>
+              <span className={s["decl-acct"]}>
+                <small>교차 조회 계정</small> <span className={s.mono}>{d.roles.crossAccountLabel}</span>
+              </span>
+            </>
+          ) : (
+            "정하지 않음"
+          )}
+        </Fact>
+        <Fact k="확정 단계">{ROLE_READINESS_TEXT[roleReadiness(d.roles)]}</Fact>
+      </dl>
+      <h3 className={s["decl-cap"]}>
+        자원 종류 {d.types.length}개(시험 대상 {tested}개)
+      </h3>
+      <div className={s.tblwrap}>
+        <table className={s["decl-tbl"]}>
+          <thead>
+            <tr>
+              <th scope="col">자원 종류</th>
+              <th scope="col">공유</th>
+              <th scope="col">소유자 전용 필드</th>
+              <th scope="col">시험 객체 생성</th>
+              <th scope="col">객체 조회</th>
+              <th scope="col">시험</th>
+            </tr>
+          </thead>
+          <tbody>
+            {d.types.map((t) => {
+              const owner = t.sharing === "owner_only";
+              return (
+                <tr key={t.type}>
+                  <th scope="row" className={s.mono}>
+                    {t.type}
+                  </th>
+                  <td>{SHARING_LABEL[t.sharing]}</td>
+                  <td className={s.mono}>{owner ? t.ownerOnlyFields.join(", ") : "—"}</td>
+                  <td>
+                    <CreateCell t={t} />
+                  </td>
+                  <td>
+                    {owner ? (
+                      <>
+                        <span className={s.mono}>GET {readPathOf(t)}</span>
+                        {t.read.ownerPath ? (
+                          <small>
+                            소유자 ID <span className={s.mono}>{t.read.ownerPath}</span>
+                          </small>
+                        ) : null}
+                      </>
+                    ) : (
+                      "—"
+                    )}
+                  </td>
+                  <td>
+                    <TypeTestTag t={t} />
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
     </>
   );
 }
@@ -557,6 +651,8 @@ export function PolicyDeclarationLive() {
   const [serverField, setServerField] = useState<string | null>(null);
   // 저장 결과 문구: clean = 저장한 내용 그대로, newer = 저장을 기다리는 동안 더 고친 입력이 있어 그 입력을 남김
   const [saved, setSaved] = useState<"" | "clean" | "newer">("");
+  // 저장된 선언이 있으면 읽기 화면으로 보이고, [수정]을 눌러야 입력 칸을 연다(사용자 12/15 '가독성')
+  const [editing, setEditing] = useState(false);
   // 지금 화면 대상. 저장 응답은 저장을 시작한 대상이 아직 화면 대상일 때만 반영한다(대상을 바꾼 뒤 늦게 온 응답은 버림)
   const currentTarget = useRef("");
   currentTarget.current = targetId;
@@ -648,9 +744,13 @@ export function PolicyDeclarationLive() {
     now !== null &&
     now !== "failed" &&
     (now.state === "none" || now.state === "current" || now.state === "invalidated");
+  // 저장된 유효 선언은 [수정]을 누르거나 저장 안 한 입력이 있을 때만 입력을 연다. 없음, 무효는 바로 입력
+  const isCurrent = now !== null && now !== "failed" && now.state === "current";
+  const showForm = canEdit && (!isCurrent || editing || touched);
 
   const pickTarget = (id: string) => {
     setTargetId(id);
+    setEditing(false);
     setSaveError(null);
     setServerField(null);
     setSaved("");
@@ -689,6 +789,8 @@ export function PolicyDeclarationLive() {
         const clean = editGen.current === startGen;
         setSaved(clean ? "clean" : "newer");
         reseedAfterSave.current = clean;
+        // 저장한 그대로면 다시 읽은 서버 값을 읽기 화면으로 보인다
+        if (clean) setEditing(false);
         setAttempt((n) => n + 1);
       })
       .catch((e: unknown) => {
@@ -697,6 +799,18 @@ export function PolicyDeclarationLive() {
         setServerField(rejectedFieldOf(e));
       })
       .finally(() => setBusy(false));
+  };
+
+  // 고치던 입력을 버리고 저장된 선언(읽기 화면)으로 돌아간다
+  const cancelEdit = () => {
+    if (now === null || now === "failed" || now.state !== "current") return;
+    editGen.current++;
+    setDraft(draftFromStored(now.declaration));
+    setTouched(false);
+    setEditing(false);
+    setSaveError(null);
+    setServerField(null);
+    setSaved("");
   };
 
   return (
@@ -712,32 +826,34 @@ export function PolicyDeclarationLive() {
             {Array.isArray(targets) && targets.length === 0 ? (
               <p className={s.empty}>승인된 대상이 없습니다. 대상을 먼저 등록 / 승인하세요.</p>
             ) : null}
-            {Array.isArray(targets) && targets.length > 0 ? (
-              <select
-                className={cx(s.inp, s["w-url"])}
-                aria-label="선언할 대상"
-                value={targetId}
-                onChange={(e) => pickTarget(e.target.value)}
-              >
-                <option value="">대상 선택…</option>
-                {targets.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.origin}
-                  </option>
-                ))}
-              </select>
-            ) : null}
-            {target?.scopeKnown ? (
-              <dl className={s["decl-facts"]}>
-                <Fact k="승인 경로">
-                  <span className={s.mono}>{target.pathPrefixes.join(", ") || "—"}</span>
-                </Fact>
-                <Fact k="승인 메서드">
-                  <span className={s.mono}>{target.methods.join("/") || "—"}</span>
-                </Fact>
-                <Fact k="승인 판">{target.revision}</Fact>
-              </dl>
-            ) : null}
+            <div className={s["decl-target"]}>
+              {Array.isArray(targets) && targets.length > 0 ? (
+                <select
+                  className={cx(s.inp, s["w-url"])}
+                  aria-label="선언할 대상"
+                  value={targetId}
+                  onChange={(e) => pickTarget(e.target.value)}
+                >
+                  <option value="">대상 선택…</option>
+                  {targets.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.origin}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
+              {target?.scopeKnown ? (
+                <dl className={s["decl-facts"]}>
+                  <Fact k="승인 경로">
+                    <span className={s.mono}>{target.pathPrefixes.join(", ") || "—"}</span>
+                  </Fact>
+                  <Fact k="승인 메서드">
+                    <span className={s.mono}>{target.methods.join("/") || "—"}</span>
+                  </Fact>
+                  <Fact k="승인 판">{target.revision}</Fact>
+                </dl>
+              ) : null}
+            </div>
             {target && !target.scopeKnown ? (
               <p className={s.help}>
                 {scopeNow === "failed"
@@ -750,7 +866,14 @@ export function PolicyDeclarationLive() {
 
           {target ? (
             <section className={s.isec} aria-label="현재 선언">
-              <h2>현재 선언</h2>
+              <div className={s["decl-vh"]}>
+                <h2>현재 선언</h2>
+                {isCurrent && canEdit && !showForm ? (
+                  <button className={cx(s.btn, s.sm)} type="button" onClick={() => setEditing(true)}>
+                    수정
+                  </button>
+                ) : null}
+              </div>
               {now === null ? <p className={s.empty}>불러오는 중…</p> : null}
               {now === "failed" ? (
                 <div className={cx(s.note, s.warn)} role="alert">
@@ -794,11 +917,16 @@ export function PolicyDeclarationLive() {
                   <span>{invalidatedReasonText(now.reason)} — 다시 선언해야 확정 단계가 돕니다.</span>
                 </div>
               ) : null}
-              {stored ? <StoredSummary d={stored} /> : null}
+              {stored ? <StoredView d={stored} /> : null}
+              {saved === "clean" && !saveError && !showForm ? (
+                <p className={s.help} role="status">
+                  저장했습니다. 서버에 저장된 선언을 다시 읽어 보입니다.
+                </p>
+              ) : null}
             </section>
           ) : null}
 
-          {canEdit ? (
+          {showForm ? (
             <section className={s.isec} aria-label="선언 입력">
               <h2>선언 입력</h2>
               <div className={s["decl-grp"]}>
@@ -864,6 +992,11 @@ export function PolicyDeclarationLive() {
                 >
                   {busy ? "저장 중…" : "선언 저장"}
                 </button>
+                {isCurrent ? (
+                  <button className={cx(s.btn, s.sm)} type="button" disabled={busy} onClick={cancelEdit}>
+                    취소
+                  </button>
+                ) : null}
               </div>
               {saveError ? (
                 <p className={s.err} role="alert">
