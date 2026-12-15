@@ -1344,23 +1344,18 @@ export function Download({ taskId }: { taskId: string }) {
       {st.busy === format ? busyText(label, format) : label}
     </button>
   );
+  // 따로 된 '다운로드' 칸 대신 보고서 머리의 [복사] 옆에 버튼만 붙인다(사용자 12/15). 안내 문장은 뺐다
   return (
-    <section className={s.sec} aria-labelledby="rvDlH">
-      <div className={s.sh}>
-        {/* 이름은 '다운로드', 밑 안내 문장은 뺐다(사용자 12/15) */}
-        <h2 id="rvDlH">다운로드</h2>
-      </div>
-      <div className={s.acts}>
+    <>
+      <fieldset className={s["poc-dl"]} aria-label="다운로드">
         {btn("html", "HTML 보고서", true)}
         {btn("docx", "Word 보고서")}
-      </div>
+      </fieldset>
       {st.err ? <ReportReadError error={st.err} /> : null}
       {st.done ? (
-        <p className={s.help} role="status">
-          {`${st.done === "docx" ? "Word" : "HTML"} 보고서 파일을 저장했습니다.`}
-        </p>
+        <span role="status">{`${st.done === "docx" ? "Word" : "HTML"} 보고서 파일을 저장했습니다.`}</span>
       ) : null}
-    </section>
+    </>
   );
 }
 
@@ -1822,7 +1817,16 @@ export function buildPocMarkdown(entries: readonly RemediationEntry[], info: Poc
 }
 
 /** 보고서 탭: 점검 보고서 (ARTEX 모양 — 문서 아이콘 · 제목, [복사], 테두리 상자 안 스크롤). 화면은 가리지 않고, 복사만 그려진 글을 가린다. */
-function PocReport({ entries, info }: { entries: readonly RemediationEntry[]; info: PocInfo }) {
+function PocReport({
+  entries,
+  info,
+  download,
+}: {
+  entries: readonly RemediationEntry[];
+  info: PocInfo;
+  /** [복사] 옆에 붙일 다운로드 버튼(사용자 12/15) */
+  download?: ReactNode;
+}) {
   const box = useRef<HTMLDivElement>(null);
   const [msg, setMsg] = useState("");
   // 원문 Markdown 이 아니라 그려진 글을 가려서 복사한다: 클립보드는 화면 밖(팀 채팅 · 이슈)으로 나가므로 가리고(#975 이동찬 P2),
@@ -1849,6 +1853,7 @@ function PocReport({ entries, info }: { entries: readonly RemediationEntry[]; in
           <Icon name="copy" />
           복사
         </button>
+        {download}
         {msg ? <span role="status">{msg}</span> : null}
       </div>
       <div ref={box} className={s.pocbox}>
@@ -2130,6 +2135,7 @@ export function UrlReportLive() {
     else if (mode === "user_approval_v1") modeText = "사용자 승인";
     docBody = (
       <PocReport
+        download={<Download taskId={taskId} />}
         entries={sorted}
         info={{
           targetUrl: job.input.target_url,
@@ -2362,8 +2368,7 @@ export function UrlReportLive() {
                 style={{ display: tab === "doc" ? "flex" : undefined, flexDirection: "column", gap: 26 }}
               >
                 {docBody}
-                {/* 그 밑 '탐색 / 선택 범위' 칸은 뺐다(사용자 12/15) */}
-                <Download taskId={taskId} />
+                {/* 다운로드는 보고서 머리의 [복사] 옆으로 올렸고, 밑의 '탐색 / 선택 범위' 칸은 뺐다(사용자 12/15) */}
               </div>
               <div role="tabpanel" id="rp-approvals" aria-label="승인 기록" hidden={tab !== "approvals"}>
                 {tab === "approvals" ? (

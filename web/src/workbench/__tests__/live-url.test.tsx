@@ -2668,10 +2668,18 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     // 화면 어디에도 없다)
     expect(screen.queryByRole("region", { name: "실행 종료 기록" })).toBeNull();
     expect(screen.queryByText(/요청 접수|실행 종료 기록|run-1/)).toBeNull();
-    // 다운로드는 보고서 탭 문서 아래, 안내 문장과 '탐색 / 선택 범위' 칸은 없다(사용자 12/15)
+    // 다운로드 버튼은 보고서 머리 [복사] 바로 옆, 따로 된 칸, 안내 문장, '탐색 / 선택 범위' 칸은 없다(사용자 12/15)
     fireEvent.click(screen.getByRole("tab", { name: "보고서" }));
     const docTab = screen.getByRole("tabpanel", { name: "보고서" });
-    expect(within(docTab).getByRole("heading", { name: "다운로드" })).toBeInTheDocument();
+    expect(within(docTab).queryByRole("heading", { name: /다운로드|내려받기/ })).toBeNull();
+    const copyBtn = within(docTab).getByRole("button", { name: "복사" });
+    const dl = within(docTab).getByRole("group", { name: "다운로드" });
+    expect(copyBtn.nextElementSibling).toBe(dl);
+    expect(
+      within(dl)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["HTML 보고서", "Word 보고서"]);
     expect(within(docTab).queryByText(/종합 HTML/)).toBeNull();
     expect(within(docTab).queryByRole("heading", { name: /탐색 \/ 선택 범위/ })).toBeNull();
     expect(within(docTab).getByRole("button", { name: "HTML 보고서" })).toBeInTheDocument();

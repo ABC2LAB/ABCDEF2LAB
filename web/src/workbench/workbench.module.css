@@ -1923,10 +1923,20 @@ a.ph:hover {
 }
 .poc-a {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   font-size: 12.5px;
   color: var(--ink-3);
+}
+/* 보고서 머리 [복사] 옆의 다운로드 버튼 묶음(사용자 12/15) */
+.poc-dl {
+  display: inline-flex;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
 }
 .pocbox {
   border: 1px solid var(--rule);
