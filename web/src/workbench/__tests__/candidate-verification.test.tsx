@@ -481,8 +481,9 @@ describe("취약점 상세 선택 검증 칸", () => {
     });
     serve(page([unconfirmed]));
     render(<SelectedVerificationCard taskId="42" entryId="candidate-7" />);
-    // 내부 관찰 ID 는 글에 두지 않고 건수만, ID 는 마우스 글(사용자 12/15)
-    expect(await screen.findByText("관찰 1건")).toHaveAttribute("title", "call-followup / attempt-followup");
+    // 내부 관찰 ID 는 글에도 마우스 글에도 두지 않고 건수만(사용자 12/15)
+    expect(await screen.findByText("관찰 1건")).not.toHaveAttribute("title");
+    expect(card().innerHTML).not.toContain("attempt-followup");
     expect(card()).not.toHaveTextContent("call-followup");
     expect(within(card()).getByText(/이번 실행에서는 인증을 확인하지 못함/)).toBeInTheDocument();
     expect(within(card()).getByText(/이 관찰로는 판정하지 않았어요/)).toBeInTheDocument();

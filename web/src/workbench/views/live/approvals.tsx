@@ -243,14 +243,13 @@ export function ApprovalRequestCode({ row }: { row: RequestApproval }) {
   );
 }
 
-/** 승인 정보: 본문 크기 · 만료(일시정지로 연장 안 함) · 실제 attempt · 상태. 모두 서버 값. */
+/** 승인 정보: 본문 크기 · 만료(일시정지로 연장 안 함) · 상태. 모두 서버 값. 시도 ID(16진)는 화면에 내지 않는다(사용자 12/15). */
 export function ApprovalFacts({ row }: { row: RequestApproval }) {
   return (
     <Kv
       rows={[
         ["본문 크기", `${row.body_bytes} bytes`],
         ["승인 만료", `${clockOf(row.expires_at) || row.expires_at} / 일시정지로 연장하지 않음`],
-        ["실제 attempt", row.attempt_id],
         ["상태", `${APPROVAL_STATE_TEXT[row.state]} / ${row.execution_state}`],
         ...(row.closed_reason ? [["닫힌 까닭", APPROVAL_CLOSED_REASON_TEXT[row.closed_reason]] as const] : []),
       ]}

@@ -70,12 +70,7 @@ function ApprovalBody({ r, sent, task }: { r: SavedApproval; sent: E2RequestRow 
           ["요청 시간", at(r.created_at)],
           ["결정 시간", at(r.decided_at)],
           ["만료 시간", at(r.expires_at)],
-          [
-            "승인 ID",
-            <span key="id" className={s.mono}>
-              {r.id}
-            </span>,
-          ],
+          // 승인 ID(시도 ID와 같은 16진)는 화면에 내지 않는다(사용자 12/15)
         ]}
       />
       {sent ? (

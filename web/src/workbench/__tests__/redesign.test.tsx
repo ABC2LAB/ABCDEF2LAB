@@ -1825,10 +1825,11 @@ describe("대시보드", () => {
     expect(within(detail).getByText(/body\.role: "customer"/)).toBeInTheDocument();
     expect(within(detail).getByText(/body\.password: "seeded-pass-77"/)).toBeInTheDocument();
     expect(within(detail).queryByRole("note")).toBeNull();
-    // 승인 정보: 크기 · 만료(연장 안 함) · attempt · 상태
+    // 승인 정보: 크기 · 만료(연장 안 함) · 상태. 시도 ID는 화면에 내지 않는다(사용자 12/15)
     expect(within(detail).getByText("19 bytes")).toBeInTheDocument();
     expect(within(detail).getByText(/일시정지로 연장하지 않음$/)).toBeInTheDocument();
-    expect(within(detail).getByText("attempt-1")).toBeInTheDocument();
+    expect(within(detail).queryByText("attempt-1")).toBeNull();
+    expect(within(detail).queryByText("실제 attempt")).toBeNull();
     expect(within(detail).getByRole("button", { name: "이 요청 승인" })).toBeInTheDocument();
     expect(within(detail).getByRole("button", { name: "거부" })).toBeInTheDocument();
     act(() =>

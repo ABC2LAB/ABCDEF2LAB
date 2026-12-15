@@ -107,10 +107,10 @@ function Steps({ v }: { v: Verification }) {
   );
 }
 
-/** 관찰 참조: 'call-… / attempt-…' 같은 내부 ID 대신 건수, ID 는 마우스 글(사용자 12/15 시연 영상) */
+/** 관찰 참조: 'call-… / attempt-…' 같은 내부 ID 대신 건수만(사용자 12/15 시연 영상). ID 는 마우스 글로도 내지 않는다(사용자 12/15) */
 function Sources({ refs }: { refs: SourceRef[] }) {
   if (!refs.length) return <>—</>;
-  return <span title={refs.map((r) => `${r.call_ref} / ${r.attempt_ref}`).join("\n")}>{`관찰 ${refs.length}건`}</span>;
+  return <span>{`관찰 ${refs.length}건`}</span>;
 }
 
 /** 완료된 결과: 모델 판정 딱지(프로그램 확정과 다름) + 판정 근거 */

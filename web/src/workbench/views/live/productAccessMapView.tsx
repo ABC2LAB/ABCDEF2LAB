@@ -217,7 +217,7 @@ export function ProductMapSummary({ map, reload }: { map: ProductAccessMap; relo
   return (
     <>
       <p className={s.help}>
-        <span className={s.pill}>제품</span> {`출처: 정책 선언 ${map.policySource.ref} / 수평(종류 × A/B)`}
+        <span className={s.pill}>제품</span> {`출처: 정책 선언 / 수평(종류 × A/B)`}
         {c ? (
           <>
             {` / ${CONFIRMATION_TEXT[c.status]}`}

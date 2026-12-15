@@ -269,7 +269,9 @@ export function endedStatOf(
       entry: null,
       fix: false,
       at: r.observedAt,
-      where: { m: null, p: r.resourceRef, more: 0 },
+      // 제품 판정의 resource_ref는 '<종류>:<객체 ID digest>'라 경로 칸에 내지 않는다(사용자 12/15 '해시 값은 사용자 화면에
+      // 보일 필요 없음'). 종류는 제목에 있다
+      where: null,
     })),
   ];
   return {

@@ -222,7 +222,8 @@ it("승인 미리보기는 서버가 준 경로 · 질의 · 본문 칸을 가�
   expect(screen.getByText(/body\.bio: .*…\(뒤 352바이트 잘림\)/)).toBeInTheDocument();
   expect(screen.queryByRole("note")).toBeNull();
   expect(screen.getByText(/일시정지로 연장하지 않음$/)).toBeInTheDocument();
-  expect(screen.getByText("attempt-owned")).toBeInTheDocument();
+  // 시도 ID는 화면에 내지 않는다(사용자 12/15)
+  expect(screen.queryByText("attempt-owned")).toBeNull();
   expect(screen.getByText("24 bytes")).toBeInTheDocument();
   expect(screen.queryByText(/원문 비공개/)).toBeNull();
 });

@@ -38,6 +38,9 @@ const runRow = (id: string, scope: ParentNode = document) => scope.querySelector
 const getRunRow = (id: string, scope: ParentNode = document) => {
   const el = runRow(id, scope);
   if (!el) throw new Error(`점검 줄 ${id} 없음`);
+  // 줄은 누를 수 있는 버튼이고 접근성 이름이 있어야 한다(ID로 찾아도 역할 · 이름 검사는 남긴다, Codex 리뷰 P3)
+  expect(el.tagName).toBe("BUTTON");
+  expect(el).toHaveAccessibleName(/\S/);
   return el;
 };
 const noop = () => undefined;
