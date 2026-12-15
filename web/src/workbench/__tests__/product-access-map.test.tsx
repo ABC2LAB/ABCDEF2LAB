@@ -635,6 +635,21 @@ describe("후속 검토 지도(§2.5)", () => {
     expect(vi.mocked(apiFetch).mock.calls.length).toBe(calls);
   });
 
+  // 접근통제 지도 탭은 IDOR 재현 검증 실시간 보기(사용자 12/15): 재현 검증이 끝난 후보가 생기면(refresh 가 바뀌면) 본 지도와
+  // 후속 검토 지도를 다시 읽어 판정 칸을 옮겨 온다. 같은 값이면 다시 읽지 않는다
+  it("refresh 가 바뀌면 본 지도와 후속 검토 지도를 다시 읽고, 같은 값이면 읽지 않는다", async () => {
+    serve(cases.completed);
+    const followupCalls = () => vi.mocked(apiFetch).mock.calls.filter(([p]) => FOLLOWUPS_PATH.test(String(p))).length;
+    const { rerender } = render(<ProductAccessMapSection taskId="9" active refresh="" />);
+    await waitFor(() => expect(mainMapCalls()).toBe(1));
+    await waitFor(() => expect(followupCalls()).toBe(1));
+    rerender(<ProductAccessMapSection taskId="9" active refresh="" />);
+    await waitFor(() => expect(mainMapCalls()).toBe(1));
+    rerender(<ProductAccessMapSection taskId="9" active refresh="candidate-30" />);
+    await waitFor(() => expect(mainMapCalls()).toBe(2));
+    await waitFor(() => expect(followupCalls()).toBe(2));
+  });
+
   it("후속 회차가 없으면 구획을 덧붙이지 않고, 목록을 못 읽으면 본 지도와 따로 경고한다", async () => {
     serve(cases.completed);
     const a = render(<ProductAccessMapSection taskId={cases.completed.task_id} active />);

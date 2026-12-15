@@ -226,7 +226,7 @@ type Read = { key: string; map: AccessMap | null; error: unknown };
  * 접근통제 지도 본문(운영자 전용 · 현재 Job 의 task). active 일 때만 읽는다 — 보고서 '접근통제 지도' 탭이 보일 때(따로 있던
  * 지도 화면은 없앴다, 사용자 12/15). 다시 active 가 되면 지난 결과를 버리고 새로 읽는다(진입 세대).
  */
-export function AccessMapPanel({ active }: { active: boolean }) {
+export function AccessMapPanel({ active, refresh = "" }: { active: boolean; refresh?: string }) {
   // 서버에서 확인된(verified) 현재 Job 의 task 만. 없으면 부르지 않고 예시도 그리지 않는다.
   const taskId = useUrl((st) => (st.verified ? (st.job?.task_id ?? null) : null));
   // 점검 상태가 바뀌면(결속 · 실행 준비 · 마감) 열린 화면에서 다시 읽는다 — 처음 409 뒤 준비가 끝난 같은 task 도 새 응답을 본다
@@ -386,7 +386,7 @@ export function AccessMapPanel({ active }: { active: boolean }) {
         </section>
       ) : null}
       {/* 제품 접근통제 지도는 평가 KG 격자와 축 출처가 달라 따로 둔다(product-access-map §3). 평가 지도가 409(KG 미등록)여도 읽는다 */}
-      <ProductAccessMapSection taskId={taskId} active={active} />
+      <ProductAccessMapSection taskId={taskId} active={active} refresh={refresh} />
       {/* 계정별 진단 현황 · 접근 행렬(관찰, multi-account-authorization §3-1). 판정 지도와 출처가 달라 따로 둔다 */}
       <AccountCoverageSection taskId={taskId} active={active} />
     </>

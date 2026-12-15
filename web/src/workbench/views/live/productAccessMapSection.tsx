@@ -37,13 +37,16 @@ export function ProductAccessMapSection({
   taskId,
   active,
   defaultView = "grid",
+  refresh = "",
 }: {
   taskId: string | null;
   active: boolean;
   defaultView?: ProductMapView;
+  /** 바뀌면 지도를 다시 읽는다(재현 검증이 끝난 후보가 생길 때, 보고서 접근통제 지도 탭) */
+  refresh?: string;
 }) {
-  const poll = useProductAccessMap(taskId, active);
-  const followups = useProductAccessMapFollowups(taskId, active);
+  const poll = useProductAccessMap(taskId, active, refresh);
+  const followups = useProductAccessMapFollowups(taskId, active, refresh);
   const [view, setView] = useState<ProductMapView>(defaultView);
   if (!taskId) return null;
   // 404 = 제품 관리 중계가 아니라 이 경로가 없다(소스 서버 등) → 구획을 두지 않는다

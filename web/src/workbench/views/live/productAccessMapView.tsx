@@ -103,15 +103,20 @@ const chipBase: CSSProperties = {
 };
 
 /** 탭이 보일 때만, 작업마다 한 번 읽는다(저장 자료라 다시 읽기 버튼으로만 갱신). */
-export function useProductAccessMap(taskId: string | null, active: boolean): Poll<ProductAccessMap> {
-  return usePoll((signal) => getProductAccessMap(taskId as string, signal), [taskId], {
+/** refresh 가 바뀌면 다시 읽는다(접근통제 지도 탭: 재현 검증이 끝난 후보가 생기면 그 판정을 지도에 옮겨 온다) */
+export function useProductAccessMap(taskId: string | null, active: boolean, refresh = ""): Poll<ProductAccessMap> {
+  return usePoll((signal) => getProductAccessMap(taskId as string, signal), [taskId, refresh], {
     enabled: active && !!taskId,
   });
 }
 
 /** 원래 작업에서 고른 후속 검토 회차들의 지도(§2.5). 본 지도와 같은 때(탭이 보일 때 · 작업마다 한 번) 읽는다. */
-export function useProductAccessMapFollowups(taskId: string | null, active: boolean): Poll<ProductAccessMapFollowups> {
-  return usePoll((signal) => getProductAccessMapFollowups(taskId as string, signal), [taskId], {
+export function useProductAccessMapFollowups(
+  taskId: string | null,
+  active: boolean,
+  refresh = "",
+): Poll<ProductAccessMapFollowups> {
+  return usePoll((signal) => getProductAccessMapFollowups(taskId as string, signal), [taskId, refresh], {
     enabled: active && !!taskId,
   });
 }

@@ -2796,6 +2796,42 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(screen.queryByRole("button", { name: /접근통제 지도 화면 열기/ })).toBeNull();
   });
 
+  it("접근통제 지도 탭 머리는 IDOR 후보의 재현 검증 단계를 실시간으로 보이고, BFLA 는 두지 않으며, 줄을 누르면 오른쪽 칸에 그 후보 (사용자 12/15)", async () => {
+    saveHandle();
+    u.readURLStatus.mockResolvedValue(completed);
+    a.fetchRemediation.mockResolvedValue({ task_id: 42, entries: [candidate(1), candidate(2), candidate(3)] });
+    // 후보 1은 IDOR(객체 수준), 2는 BFLA(기능 수준), 3은 접근통제 분류 없음 — 셋 다 재현 검증 대상이고 이력은 없다(요청 전)
+    const access: Record<string, unknown> = {
+      "1": { class: "bola", direct_object_reference: true, source: "candidate" },
+      "2": { class: "bfla", direct_object_reference: false, source: "candidate" },
+    };
+    cv.reply = (_task, id) => ({
+      task_id: "42",
+      candidate_id: id,
+      evidence_digest: "9".repeat(64),
+      automatic: { status: "insufficient", reason: "selected_verification_required" },
+      stored_evidence: { state: "available", observation_count: 1 },
+      ...(access[id] ? { access_class: access[id] } : {}),
+      verifications: [],
+      truncated: false,
+    });
+    mount("report");
+    await screen.findByRole("tabpanel", { name: "취약점 목록" });
+    fireEvent.click(screen.getByRole("tab", { name: "접근통제 지도" }));
+    const panel = screen.getByRole("tabpanel", { name: "접근통제 지도" });
+    const live = await within(panel).findByRole("region", { name: "IDOR 재현 검증 진행" });
+    await waitFor(() => expect(within(live).getByRole("heading")).toHaveTextContent("IDOR 재현 검증 진행 1건"));
+    const row = within(live).getByRole("button", { name: /다른 계정 책 조회 1/ });
+    expect(row).toHaveTextContent("요청 전");
+    expect(within(live).queryByRole("button", { name: /다른 계정 책 조회 2/ })).toBeNull();
+    expect(within(live).queryByRole("button", { name: /다른 계정 책 조회 3/ })).toBeNull();
+    expect(within(live).getByText(/기능 수준\(BFLA\) 후보는 아직 지도에/)).toBeInTheDocument();
+    // 지도 탭의 오른쪽 칸은 지도 탭에서 고른 IDOR 후보(처음엔 첫 줄)
+    expect(screen.getByRole("complementary", { name: "취약점 상세" })).toHaveTextContent(/다른 계정 책 조회 1/);
+    fireEvent.click(row);
+    expect(row).toHaveAttribute("aria-current", "true");
+  });
+
   it("[재현 검증] 후보 상태를 못 읽으면 '후보 없음' · 0건으로 보이지 않고 읽지 못했다고만 한다 (Codex 리뷰 P1)", async () => {
     saveHandle();
     u.readURLStatus.mockResolvedValue(completed);

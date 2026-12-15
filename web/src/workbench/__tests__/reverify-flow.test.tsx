@@ -22,6 +22,7 @@ import {
   type ReverifySummary,
   readReverify,
   reverifyRow,
+  reverifyStep,
   summarizeReverify,
   useReverify,
 } from "../live/reverifyQueue";
@@ -105,6 +106,19 @@ describe("재현 검증 모아 보기 자료", () => {
     expect(reverifyRow("candidate-7", page([access]))?.state).toBe("waiting");
     // 모델 검증(llm/v1)의 요청됨은 서버가 바로 처리하는 진행 중
     expect(reverifyRow("candidate-7", page([verification("101", "requested")]))?.state).toBe("active");
+  });
+
+  it("지도 탭의 단계 글: 요청 전 · 기준 답 대기(e3 요청됨) · 처리 상태 글 그대로 (사용자 12/15 — 지도는 IDOR 재현 검증 실시간 보기)", () => {
+    const step = (rows: unknown[]) => {
+      const r = reverifyRow("candidate-7", page(rows));
+      if (!r) throw new Error("no row");
+      return reverifyStep(r);
+    };
+    expect(step([])).toBe("요청 전");
+    expect(step([{ ...verification("101", "requested"), method: "e3/v1" }])).toBe("기준 답 대기");
+    expect(step([verification("101", "requested")])).toBe("요청됨");
+    expect(step([verification("101", "failed")])).toBe("실패");
+    expect(step([verification("101", "model_supported")])).toBe("완료");
   });
 
   it("선택 검증 대상이 아니고 이력도 없으면 재현 검증 후보가 아니다. 이력이 있으면 대상이 아니어도 남긴다", () => {

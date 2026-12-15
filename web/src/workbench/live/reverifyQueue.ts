@@ -12,6 +12,7 @@ import {
   type AccessClass,
   type ProcessState,
   readVerifications,
+  STATE_TEXT,
   type VerificationPage,
   WAITING_STATES,
 } from "./candidateVerification";
@@ -99,6 +100,16 @@ export async function readReverify(task: string, entryIds: readonly string[], si
     notCompleted,
   };
   return read;
+}
+
+/**
+ * 후보 한 줄의 지금 단계 글(접근통제 지도 탭의 실시간 보기, 사용자 12/15). 처리 상태 글(STATE_TEXT)을 그대로 쓰고, 접근통제 재현
+ * 검증(e3/v1)의 요청됨은 조건 답(권한 정책 · 비교 기준)을 기다리는 것이라 그렇게 부른다(reverifyRow 와 같은 분류).
+ */
+export function reverifyStep(r: ReverifyRow): string {
+  if (!r.latest) return "요청 전";
+  if (r.state === "waiting" && r.latest === "requested") return "기준 답 대기";
+  return STATE_TEXT[r.latest];
 }
 
 export type ReverifySummary = Record<ReverifyState, number> & {

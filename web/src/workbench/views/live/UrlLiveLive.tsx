@@ -67,8 +67,10 @@ import {
   REVERIFY_IDLE_POLL_MS,
   REVERIFY_ORDER,
   type ReverifyRead,
+  type ReverifyRow,
   type ReverifyState,
   type ReverifySummary,
+  reverifyStep,
   summarizeReverify,
   useReverify,
 } from "../../live/reverifyQueue";
@@ -1946,6 +1948,7 @@ export function FindingRows({
   chosen = null,
   onPick,
   scroll = false,
+  status,
 }: {
   entries: readonly RemediationEntry[];
   id?: string;
@@ -1954,6 +1957,8 @@ export function FindingRows({
   onPick?: (e: RemediationEntry) => void;
   /** 줄을 다 그리고 이 목록 칸 안에서만 스크롤(보고서 취약점 목록, 사용자 12/07) */
   scroll?: boolean;
+  /** 있으면 오른쪽 결과 칸 대신 이 글(접근통제 지도 탭의 재현 검증 단계) */
+  status?: (e: RemediationEntry) => ReactNode;
 }) {
   return (
     <div className={cx(s.list, scroll && s["list-scroll"])} id={id}>
@@ -1978,9 +1983,7 @@ export function FindingRows({
               <span className={s.ft}>{e.title || e.entry_id}</span>
               {feBody}
             </span>
-            <span className={s.fs}>
-              <Outcome o={o} short />
-            </span>
+            <span className={s.fs}>{status ? status(e) : <Outcome o={o} short />}</span>
           </>
         );
         if (!onPick)
@@ -2124,6 +2127,100 @@ function ReverifyList({
   );
 }
 
+/** 재현 검증 단계 꼬리표 색: 손이 필요함(노랑) · 진행 중(강조) · 요청 전(점선) · 실패 / 취소(빨강) · 끝남(초록) */
+const REVERIFY_TAG: Readonly<Record<ReverifyState, string>> = {
+  waiting: "ap",
+  active: "lg",
+  idle: "ex",
+  stopped: "deny",
+  ended: "in",
+};
+
+/**
+ * 접근통제 지도 탭 머리: IDOR(객체 수준) 후보의 재현 검증을 실시간으로 본다(사용자 12/15 — 접근통제 지도는 IDOR 후보를 재현
+ * 검증하는 것을 실시간으로 보는 시각화). 후보마다 지금 단계를 꼬리표로 보이고, 탭을 보는 동안 진행 중이면 4초 · 아니면 15초마다
+ * 다시 읽는다([재현 검증] 탭과 같은 자료). 판정이 나면 아래 제품 접근통제 지도(후속 검토 지도)를 다시 읽어 칸을 칠한다. 줄을 누르면
+ * 오른쪽 칸에서 요청 · 질문 답을 한다. 기능 수준(BFLA)은 지도에 그리지 않아 여기에도 두지 않는다(미완).
+ */
+function AccessReviewLive({
+  entries,
+  poll,
+  chosen,
+  onPick,
+}: {
+  entries: readonly RemediationEntry[];
+  poll: Poll<ReverifyRead>;
+  chosen: string | null;
+  onPick: (e: RemediationEntry) => void;
+}) {
+  const read = poll.data;
+  let body: ReactNode = null;
+  if (!read && !poll.error) body = <LoadingRow />;
+  else if (!read)
+    body = (
+      <div className={cx(s.note, s.warn)} role="alert">
+        <span
+          className={s["lv-grow"]}
+        >{`재현 검증 상태를 읽지 못했어요${poll.error instanceof ApiError ? ` (HTTP ${poll.error.status})` : ""}.`}</span>
+        <button className={cx(s.btn, s.sm)} type="button" onClick={poll.reload}>
+          다시 읽기
+        </button>
+      </div>
+    );
+  else {
+    const rows = new Map<string, ReverifyRow>(read.rows.filter((r) => r.access === "bola").map((r) => [r.entryId, r]));
+    const list = REVERIFY_ORDER.flatMap((st) => entries.filter((e) => rows.get(e.entry_id)?.state === st));
+    // 못 읽은 후보가 있으면 '후보 없음'이라 하지 않는다(그 후보가 IDOR 일 수 있다)
+    let empty: string | null = "재현 검증할 IDOR 후보가 없어요.";
+    if (read.failed.length) empty = null;
+    else if (read.notCompleted) empty = "이 점검은 재현 검증을 받을 수 없는 상태로 끝났어요(실패, 마감 확인 실패 등).";
+    body = (
+      <>
+        {poll.error ? (
+          <div className={cx(s.note, s.warn)} role="alert">
+            <span className={s["lv-grow"]}>재현 검증 상태를 다시 읽지 못했어요. 아래는 마지막으로 읽은 단계예요.</span>
+            <button className={cx(s.btn, s.sm)} type="button" onClick={poll.reload}>
+              다시 읽기
+            </button>
+          </div>
+        ) : null}
+        {read.failed.length ? (
+          <div className={cx(s.note, s.warn)} role="alert">
+            <span className={s["lv-grow"]}>{`후보 ${read.failed.length}건은 재현 검증 상태를 읽지 못했어요.`}</span>
+            <button className={cx(s.btn, s.sm)} type="button" onClick={poll.reload}>
+              다시 읽기
+            </button>
+          </div>
+        ) : null}
+        {list.length ? (
+          <FindingRows
+            entries={list}
+            chosen={chosen}
+            onPick={onPick}
+            status={(e) => {
+              const r = rows.get(e.entry_id);
+              return r ? <span className={cx(s.tag, s[REVERIFY_TAG[r.state]])}>{reverifyStep(r)}</span> : null;
+            }}
+          />
+        ) : null}
+        {!list.length && empty ? <p className={s.empty}>{empty}</p> : null}
+      </>
+    );
+  }
+  const count = read ? read.rows.filter((r) => r.access === "bola").length : null;
+  return (
+    <section className={s.isec} aria-label="IDOR 재현 검증 진행">
+      <h2>{count === null ? "IDOR 재현 검증 진행" : `IDOR 재현 검증 진행 ${count}건`}</h2>
+      <p className={s.help}>
+        IDOR 후보마다 재현 검증이 지금 어느 단계인지 보여요. 진행 중이면 4초마다 새로 읽고, 판정이 나면 아래 제품
+        접근통제 지도에 칠해져요. 줄을 누르면 오른쪽 칸에서 재현 검증을 요청하거나 질문에 답해요. 기능 수준(BFLA) 후보는
+        아직 지도에 그리지 않아요(미완).
+      </p>
+      {body}
+    </section>
+  );
+}
+
 /** 회차 요약 칸 하나: 이름 · 값 · (있을 때만) 보조 글 */
 function RunStat({ k, v, note }: { k: string; v: ReactNode; note?: string | null }) {
   return (
@@ -2166,7 +2263,8 @@ export function UrlReportLive() {
     taskId,
     rvIds,
     visible && remRead,
-    tab === "verify"
+    // [재현 검증] 탭과 접근통제 지도 탭(IDOR 재현 검증 실시간 보기)을 보는 동안만 다시 읽는다
+    tab === "verify" || tab === "map"
       ? { activeMs: REVERIFY_ACTIVE_POLL_MS, idleMs: REVERIFY_IDLE_POLL_MS }
       : { activeMs: 0, idleMs: 0 },
   );
@@ -2276,6 +2374,18 @@ export function UrlReportLive() {
   const rvState = new Map((rv.data?.rows ?? []).map((r) => [r.entryId, r.state]));
   const rvShown = REVERIFY_ORDER.flatMap((st) => sorted.filter((e) => rvState.get(e.entry_id) === st));
   const verifyChosen = (sel ? rvShown.find((e) => e.entry_id === sel) : undefined) ?? rvShown[0];
+  // 접근통제 지도 탭에서 고른 IDOR 후보(같은 묶음 순서), 그리고 재현 검증이 끝난 IDOR 후보 — 바뀌면 지도를 다시 읽는다
+  const idorRows = (rv.data?.rows ?? []).filter((r) => r.access === "bola");
+  const idorState = new Map(idorRows.map((r) => [r.entryId, r.state]));
+  const mapShown = REVERIFY_ORDER.flatMap((st) => sorted.filter((e) => idorState.get(e.entry_id) === st));
+  const mapChosen = (sel ? mapShown.find((e) => e.entry_id === sel) : undefined) ?? mapShown[0];
+  const mapRefresh = idorRows
+    .filter((r) => r.state === "ended" || r.state === "stopped")
+    .map((r) => r.entryId)
+    .join(",");
+  let inspEntry = chosen;
+  if (tab === "verify") inspEntry = verifyChosen;
+  else if (tab === "map") inspEntry = mapChosen;
   const profile = cap.kind === "v2" ? cap.catalog.profiles.find((p) => p.id === job.input.profile_id) : undefined;
 
   // 탭: 화살표로 옮기고 고른 탭만 Tab 순서에 둔다 (시안 selTab)
@@ -2540,7 +2650,18 @@ export function UrlReportLive() {
                     미등록 · 실행 전 · 세대 무효)·503 은 그 뜻대로 보인다 — 빈 격자 · 예시로 대신하지 않는다. 제품 회차는 이 경로가
                     늘 409("현재 세대의 지도 조회 범위를 확인할 수 없습니다", #875 §3.4)라 패널이 제품 지도를 [격자 | 그래프]로 따로 그린다.
                     따로 있던 지도 화면(#accessmap)은 이 탭과 같은 지도라 없앴다(사용자 12/15 — 지도는 탭 하나) */}
-                <AccessMapPanel active={visible && tab === "map"} />
+                {!rem.error && rem.data ? (
+                  <AccessReviewLive
+                    entries={sorted}
+                    poll={rv}
+                    chosen={mapChosen?.entry_id ?? null}
+                    onPick={(e) => {
+                      setSel(e.entry_id);
+                      openInsp();
+                    }}
+                  />
+                ) : null}
+                <AccessMapPanel active={visible && tab === "map"} refresh={mapRefresh} />
               </div>
               {/* '증거 · 요청 기록' 탭은 없앴다(사용자 11/19 — 취약점 목록과 겹치고 볼 게 적음). 내려받기 · 진단으로
                   고른 경로는 보고서 문서 아래로, 요청 · 탐색 수는 머리 줄로 */}
@@ -2589,7 +2710,7 @@ export function UrlReportLive() {
             {fuMode ? fu.panel : null}
             {apMode || fuMode ? null : (
               <FindingDetail
-                e={tab === "verify" ? verifyChosen : chosen}
+                e={inspEntry}
                 host={host}
                 taskId={taskId}
                 onReload={rem.reload}
