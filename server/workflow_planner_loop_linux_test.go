@@ -164,9 +164,12 @@ func TestPlannerLoopCarriesByteCutEndpointListOwnedPostgres(t *testing.T) {
 		return e2runner.Result{ToolOutput: "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n" + page.String(), Trusted: e2runner.TrustedResult{Version: e2proxy.Version, Final: true, ProcessDrained: true, ProxyDrained: true, Call: e2proxy.CallResult{Final: true, AuditComplete: true, Counts: e2proxy.Counts{ForwardAttempted: 1}}}}, nil
 	})
 	snap, snapErr := flow.Snapshot()
-	// 공개 목록은 바이트로 잘리고(omitted>0), 모델 목록은 공개 목록 전부를 받는다(§5: 모델 상한 = 공개 투영 상한).
-	if err != nil || snapErr != nil || snap.Stage != "diagnosing" || snap.Counts.Omitted == 0 || snap.Counts.ModelOmitted != 0 {
-		t.Fatalf("fixture must cut only the public list: stage=%s omitted=%d model_omitted=%d err=%v/%v", snap.Stage, snap.Counts.Omitted, snap.Counts.ModelOmitted, err, snapErr)
+	// 엔진 목록은 개수 상한(256)까지 받고(나머지는 omitted), 공개 투영은 48KiB로 끝점을 숨긴다(projection_omitted>0).
+	// 모델 목록은 공개 투영이 아니라 엔진 목록에서 만들고 자기 상한(MaxSelectedDataBytes) 안이다(2026-12-15 투영 분리).
+	if err != nil || snapErr != nil || snap.Stage != "diagnosing" || snap.Counts.Found != diagnosisflow.MaxWorkflowEndpoints || snap.Counts.Omitted == 0 ||
+		snap.Counts.ProjectionOmitted == 0 || len(snap.Endpoints)+int(snap.Counts.ProjectionOmitted) != int(snap.Counts.Found) || snap.Counts.ModelOmitted != 0 {
+		t.Fatalf("fixture must fill the engine list and hide only projection rows: stage=%s found=%d omitted=%d public=%d hidden=%d model_omitted=%d err=%v/%v",
+			snap.Stage, snap.Counts.Found, snap.Counts.Omitted, len(snap.Endpoints), snap.Counts.ProjectionOmitted, snap.Counts.ModelOmitted, err, snapErr)
 	}
 	runtime, _ := e2HTTPRuntimeFixture(t, func(o *E2HTTPRuntimeOptions) { o.Workflow = flow; o.Expected = firstDiagnosisExpectedE2() })
 	if err = runtime.AdmitTask(ctx, task); err != nil {
@@ -228,14 +231,9 @@ func TestPlannerLoopCarriesByteCutEndpointListOwnedPostgres(t *testing.T) {
 	for _, message := range request.Messages {
 		all += "\n" + message.Text()
 	}
-	selected := 0
-	for _, e := range snap.Endpoints {
-		if e.Selected {
-			selected++
-		}
+	// 자동 모드는 엔진 목록 256개를 모두 고른다(관찰 링크 + 읽기 접두 안 추정 GET, #610). 공개 투영에서 숨은 끝점도 모델에 간다.
+	if len(rows) != int(snap.Counts.Found) || strings.Contains(all, "left out") {
+		t.Fatalf("planner must receive every engine-selected endpoint, hidden projection rows included: rows=%d found=%d public=%d", len(rows), snap.Counts.Found, len(snap.Endpoints))
 	}
-	if len(rows) != selected || strings.Contains(all, "left out") {
-		t.Fatalf("planner must receive every selected endpoint: rows=%d selected=%d", len(rows), selected)
-	}
-	t.Logf("public=%d omitted=%d model_rows=%d model_omitted=%d model_bytes=%d", len(snap.Endpoints), snap.Counts.Omitted, len(rows), snap.Counts.ModelOmitted, len(data))
+	t.Logf("found=%d omitted=%d public=%d projection_omitted=%d model_rows=%d model_omitted=%d model_bytes=%d", snap.Counts.Found, snap.Counts.Omitted, len(snap.Endpoints), snap.Counts.ProjectionOmitted, len(rows), snap.Counts.ModelOmitted, len(data))
 }
