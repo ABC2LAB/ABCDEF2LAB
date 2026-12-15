@@ -39,6 +39,8 @@ var (
 type Config struct {
 	// Zero resource values use bounded defaults. Scratch is an ephemeral tmpfs;
 	// Workspace is only a private host lifecycle directory and stays empty.
+	// TempBytes는 /tmp tmpfs 크기다. SaveWorkspace면 /tmp가 /work/.tmp를 가리켜 /work와 함께 이어지고 ScratchBytes를
+	// 같이 쓰므로 TempBytes는 쓰지 않는다(docs/workspace-decision.md §2).
 	ScratchBytes, TempBytes, MaxFileBytes uint64
 	// MaxProcesses caps all tasks in the isolated user namespace, including
 	// the trusted helper; it is not an extra Bash-process allowance.

@@ -128,3 +128,77 @@ func TestSandboxWorkspaceLimits(t *testing.T) {
 		t.Fatal("invalid workspace input launched")
 	}
 }
+
+// 작업 공간을 잇는 호출에서는 /tmp에 둔 파일도 다음 호출로 이어진다(/tmp → /work/.tmp). /tmp는 그대로 noexec이고, 명령은
+// 읽기 전용 루트의 /tmp 링크를 바꿀 수 없다.
+func TestSandboxWorkspaceCarriesTmpToTheNextCall(t *testing.T) {
+	first := newSandboxFixture(t, strings.Join([]string{
+		"mkdir -p /tmp/d && printf token-a > /tmp/ta && printf nested > /tmp/d/n",
+		"printf '#!/bin/sh\\necho ran\\n' > /tmp/x.sh && chmod +x /tmp/x.sh",
+		"(/tmp/x.sh) 2>/dev/null && echo tmp-exec || echo tmp-noexec",
+		"(rm /tmp && mkdir /tmp) 2>/dev/null && echo tmp-replaced || echo tmp-pinned",
+		"echo first-done",
+	}, "; "))
+	first.cfg.SaveWorkspace = true
+	r := first.run(t)
+	if r.WorkspaceState != "saved" || !bytes.Contains(r.Output, []byte("first-done")) ||
+		!bytes.Contains(r.Output, []byte("tmp-noexec")) || !bytes.Contains(r.Output, []byte("tmp-pinned")) {
+		t.Fatalf("first call: state=%q output=%q", r.WorkspaceState, r.Output)
+	}
+	dst := t.TempDir()
+	if err := unpackWorkspace(r.Workspace, dst, 1<<30); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dst, ".tmp", "ta")); string(got) != "token-a" {
+		t.Fatalf("archived /tmp file: %q", got)
+	}
+	second := newSandboxFixture(t, "cat /tmp/ta; echo; cat /tmp/d/n; echo; cat .tmp/ta")
+	second.cfg.WorkspaceIn = r.Workspace
+	second.cfg.SaveWorkspace = true
+	out := second.run(t)
+	if !bytes.Contains(out.Output, []byte("token-a\nnested\ntoken-a")) || out.WorkspaceState != "saved" {
+		t.Fatalf("second call did not see /tmp files: state=%q output=%q", out.WorkspaceState, out.Output)
+	}
+}
+
+// 잇지 않는 호출의 /tmp는 지금처럼 따로 비우는 tmpfs 디렉터리다(링크가 아님).
+func TestSandboxTmpStaysSeparateWithoutWorkspace(t *testing.T) {
+	f := newSandboxFixture(t, "test -L /tmp && echo tmp-link || echo tmp-dir; printf x > /tmp/y && test ! -e /work/.tmp && echo work-clean")
+	r := f.run(t)
+	if !bytes.Contains(r.Output, []byte("tmp-dir")) || !bytes.Contains(r.Output, []byte("work-clean")) || r.WorkspaceState != "" {
+		t.Fatalf("state=%q output=%q", r.WorkspaceState, r.Output)
+	}
+}
+
+// 앞 호출이 /work/.tmp 자리에 일반 파일을 남겼어도 다음 호출의 /tmp는 쓸 수 있는 디렉터리다.
+func TestSandboxWorkspaceTmpReplacesPlainFile(t *testing.T) {
+	src := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, ".tmp"), []byte("not a directory"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	archive, err := packWorkspace(src, defaultScratchBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newSandboxFixture(t, "printf ok > /tmp/z && cat /tmp/z")
+	f.cfg.WorkspaceIn = archive
+	f.cfg.SaveWorkspace = true
+	r := f.run(t)
+	if !bytes.Contains(r.Output, []byte("ok")) || r.WorkspaceState != "saved" || r.ExitCode != 0 {
+		t.Fatalf("state=%q exit=%d output=%q", r.WorkspaceState, r.ExitCode, r.Output)
+	}
+}
+
+// /tmp를 쓰지 않은 호출의 보관본에는 빈 .tmp가 없다(전과 같은 작업 공간).
+func TestSandboxWorkspaceOmitsEmptyTmp(t *testing.T) {
+	f := newSandboxFixture(t, "printf a > a.txt")
+	f.cfg.SaveWorkspace = true
+	r := f.run(t)
+	if r.WorkspaceState != "saved" {
+		t.Fatalf("state=%q output=%q", r.WorkspaceState, r.Output)
+	}
+	entries, err := ListWorkspace(r.Workspace, "", defaultScratchBytes)
+	if err != nil || len(entries) != 1 || entries[0].Name != "a.txt" {
+		t.Fatalf("entries=%+v err=%v", entries, err)
+	}
+}

@@ -28,6 +28,10 @@ const (
 	rootTmpfsOptions     = "mode=0755,size=32m"
 	maxRelayConnections  = 128
 	relayDialTimeout     = 3 * time.Second
+	// workspaceTempPath는 작업 공간을 잇는 호출(SaveWorkspace)에서 /tmp가 가리키는 /work 안 디렉터리다. /tmp에 둔 파일도
+	// /work와 같이 다음 호출로 이어진다(12/15 qwen4 회차: 진단 Bash의 약 40%가 /tmp에 토큰·응답을 두고 다음 명령에서 못 읽어
+	// 빈 토큰 401과 토큰 손복사가 났다). 크기·항목 상한은 /work와 같이 쓴다.
+	workspaceTempPath = "/work/.tmp"
 )
 
 // HelperMain is the trusted executable entry. It refuses execution outside
@@ -154,6 +158,12 @@ func HelperMain() int {
 	if restoreWorkspace(cfg.Limits.ScratchBytes) != nil {
 		return fail()
 	}
+	if cfg.SaveWorkspace {
+		stage = "workspace_tmp"
+		if ensureWorkspaceTemp() != nil {
+			return fail()
+		}
+	}
 	unix.CloseOnExec(helperWorkspaceOutFD)
 	if enc.Encode(helperStatus{State: "ready"}) != nil {
 		return 2
@@ -227,6 +237,23 @@ func restoreWorkspace(contentLimit uint64) error {
 	return unpackWorkspace(data, "/work", contentLimit)
 }
 
+// ensureWorkspaceTemp는 /tmp가 가리키는 /work/.tmp를 디렉터리로 둔다. 보관본에서 풀었으면 그대로 쓰고 없으면 만든다. 앞
+// 명령이 그 이름에 일반 파일을 남겼으면(보관본은 일반 파일·디렉터리만 담는다) 지우고 디렉터리를 만든다.
+func ensureWorkspaceTemp() error {
+	info, err := os.Lstat(workspaceTempPath)
+	switch {
+	case err == nil && info.IsDir():
+		return nil
+	case err == nil:
+		if err := os.Remove(workspaceTempPath); err != nil {
+			return err
+		}
+	case !errors.Is(err, fs.ErrNotExist):
+		return err
+	}
+	return os.Mkdir(workspaceTempPath, 0o700)
+}
+
 // saveWorkspace는 namespace 안의 다른 프로세스를 모두 끝내고 회수한 뒤 /work를 묶어 빼는 pipe에 쓴다. 명령의
 // 프로세스 그룹만이 아니라 분리된 세션·이중 fork로 남은 것까지 PID namespace init(이 helper)이 끝낸다.
 // 돌려주는 값은 호스트에 알리는 상태다.
@@ -248,6 +275,11 @@ func saveWorkspace(contentLimit uint64) string {
 		if err != nil && err != unix.EINTR {
 			return "workspace_failed"
 		}
+	}
+	// 비어 있는 /work/.tmp는 묶지 않는다. /tmp를 쓰지 않은 호출의 보관본은 전과 같다(파일 도구 LS에 빈 .tmp가 보이지
+	// 않게). 비어 있지 않거나 명령이 그 자리를 일반 파일로 바꿨으면 그대로 묶는다.
+	if err := unix.Rmdir(workspaceTempPath); err != nil && err != unix.ENOTEMPTY && err != unix.EEXIST && err != unix.ENOENT && err != unix.ENOTDIR {
+		return "workspace_failed"
 	}
 	data, err := packWorkspace("/work", contentLimit)
 	if errors.Is(err, ErrWorkspaceTooLarge) {
@@ -430,10 +462,19 @@ func setupJail(cfg helperConfig) error {
 	if err := unix.Mount("tmpfs", root, "tmpfs", unix.MS_NOSUID|unix.MS_NODEV, rootTmpfsOptions); err != nil {
 		return jailError("root_tmpfs", err)
 	}
-	for _, path := range []string{"usr/bin", "usr/lib", "usr/lib64", "bin", "lib", "lib64", "etc", "dev", "proc", "tmp", "work", "run/e2", ".oldroot"} {
+	for _, path := range []string{"usr/bin", "usr/lib", "usr/lib64", "bin", "lib", "lib64", "etc", "dev", "proc", "work", "run/e2", ".oldroot"} {
 		if err := os.MkdirAll(filepath.Join(root, path), 0755); err != nil {
 			return jailError("directories", err)
 		}
+	}
+	// 작업 공간을 잇는 호출은 /tmp를 /work/.tmp로 돌린다(workspaceTempPath). 링크는 읽기 전용이 되는 루트에 있어 명령이 바꿀
+	// 수 없고, 가리키는 곳은 크기 상한·noexec가 있는 /work tmpfs다. 잇지 않는 호출은 지금처럼 따로 비우는 tmpfs다.
+	if cfg.SaveWorkspace {
+		if err := os.Symlink(workspaceTempPath, filepath.Join(root, "tmp")); err != nil {
+			return jailError("tmp_link", err)
+		}
+	} else if err := os.Mkdir(filepath.Join(root, "tmp"), 0755); err != nil {
+		return jailError("directories", err)
 	}
 	// Mount only user-space runtime libraries. Kernel module trees and WSL
 	// host-integration mounts are not tool runtime inputs and remain absent.
@@ -550,8 +591,10 @@ func setupJail(cfg helperConfig) error {
 	if err := os.WriteFile(filepath.Join(root, "etc/nsswitch.conf"), []byte("hosts: files\n"), 0444); err != nil {
 		return jailError("nsswitch_file", err)
 	}
-	if err := unix.Mount("tmpfs", filepath.Join(root, "tmp"), "tmpfs", unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, fmt.Sprintf("mode=1777,size=%d", cfg.Limits.TempBytes)); err != nil {
-		return jailError("tmp_tmpfs", err)
+	if !cfg.SaveWorkspace {
+		if err := unix.Mount("tmpfs", filepath.Join(root, "tmp"), "tmpfs", unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, fmt.Sprintf("mode=1777,size=%d", cfg.Limits.TempBytes)); err != nil {
+			return jailError("tmp_tmpfs", err)
+		}
 	}
 	if err := unix.Mount("proc", filepath.Join(root, "proc"), "proc", unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC|unix.MS_RDONLY, ""); err != nil {
 		return jailError("private_proc", err)

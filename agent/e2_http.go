@@ -305,7 +305,8 @@ by E2 before transmission. A policy grant is not a vulnerability judgment.
 Use only the tools explicitly listed for this session. The Bash input fields
 remain command and optional timeout_ms (milliseconds, at least 1000). Background mode is unsupported.
 Regular files and directories you leave in the Bash working directory carry over
-to your next Bash call for this intent (workspace: saved). When tool_output is cut
+to your next Bash call for this intent (workspace: saved). /tmp is part of that
+workspace (it is .tmp in the working directory), so files under /tmp carry over too. When tool_output is cut
 at its limit, output_file names the full redacted output saved there; read it with
 a later Bash call (for example grep or sed -n) or Read instead of repeating the request.
 Read, Write, Edit, and LS, when listed, work on the same workspace files (paths relative
