@@ -386,6 +386,16 @@ it("요약 끝 정상 동작 설명 문장('정상적인 설명:', '정상 동�
   // 판본 표기의 점에서 끊지 않고, 머리말 없는 '정상 동작'은 그대로
   expect(withoutNormalNote("D. 정상적인 설명: Python/3.11.15 가 보임. E")).toBe("D. E");
   expect(withoutNormalNote("정상 동작을 확인했다.")).toBe("정상 동작을 확인했다.");
+  // '정상적인 동작 …', '일반적인 …'으로 여는 문장도 그 문장만(가운데 있어도) 뺀다(사용자 12/15)
+  expect(
+    withoutNormalNote(
+      "A 를 읽을 수 있음. 정상적인 동작이라면 각 사용자는 자신의 소유 서적만 접근 가능해야 함. 또한 B 가 노출됨.",
+    ),
+  ).toBe("A 를 읽을 수 있음. 또한 B 가 노출됨.");
+  expect(
+    withoutNormalNote("C 가능함. 일반적인 JSON API라면 script 실행은 제한되지만, DOM XSS 벡터가 될 수 있음."),
+  ).toBe("C 가능함.");
+  expect(withoutNormalNote("D 는 일반적인 경우와 다르다. 끝.")).toBe("D 는 일반적인 경우와 다르다. 끝.");
 });
 
 it("복사 글: '사전 조건: 미확인 …'은 넣지 않는다 (사용자 12/15)", () => {
