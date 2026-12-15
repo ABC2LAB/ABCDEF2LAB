@@ -40,13 +40,32 @@ const NAMES: readonly (readonly [string, string | null, RegExp])[] = [
 /** 짧은 이름: 영어 표준 이름(약어 포함)과, 약어가 아니면 한국어 이름 */
 export type VulnName = { readonly name: string; readonly ko: string | null };
 
-/** 유형 글 하나(CWE 여러 개면 CWE 마다)를 짧은 이름으로. 같은 이름은 한 번만. 표에 없으면 모델 글 그대로(한국어 없음) */
+/** 괄호 덧말을 걷는다(사용자 12/15 '괄호는 다 지워 그냥 취약점 이름만'). 다 걷혀 비면 원문 그대로 */
+function dropParens(part: string): string {
+  const bare = part
+    .replace(/\s*[(（][^()（）]*[)）]/g, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+  return bare || part;
+}
+
+/**
+ * 유형 글 하나(CWE 여러 개면 CWE 마다)를 짧은 이름으로. 같은 이름은 한 번만. 표에 없으면 모델 글에서 괄호 덧말만 걷어
+ * 그대로 둔다(한국어 없음)
+ */
 export function vulnShortNames(raw: string): VulnName[] {
   const out: VulnName[] = [];
   for (const part of vulnClassParts(raw)) {
     const hit = NAMES.find(([, , re]) => re.test(part));
-    const v: VulnName = hit ? { name: hit[0], ko: hit[1] } : { name: part, ko: null };
+    const v: VulnName = hit ? { name: hit[0], ko: hit[1] } : { name: dropParens(part), ko: null };
     if (!out.some((o) => o.name === v.name)) out.push(v);
   }
   return out;
+}
+
+/** 한 줄 글로 쓰는 곳(목록 줄, 패널 머리, 대시보드, 이행점검): 영어 이름만 쉼표로 */
+export function vulnLabel(raw: string): string {
+  return vulnShortNames(raw)
+    .map((v) => v.name)
+    .join(", ");
 }

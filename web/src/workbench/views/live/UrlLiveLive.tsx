@@ -67,7 +67,7 @@ import { selectUrlRun, useUrl, useUrlGates } from "../../live/urlDiagnosis";
 import { factText, URL_ENDED_STATES, type UrlState, urlStateText } from "../../live/urlMap";
 import { useUrlRuns } from "../../live/urlRunList";
 import { type Poll, usePoll } from "../../live/usePoll";
-import { vulnShortNames } from "../../live/vulnName";
+import { vulnLabel, vulnShortNames } from "../../live/vulnName";
 import { flowStageText, MAX_FLOW_PLAN, type WorkflowSnapshot } from "../../live/workflow";
 import { useShell } from "../../shell";
 import { Icon, type IconName } from "../../ui/icons";
@@ -1403,7 +1403,7 @@ export function FindingDetail({
       <InspHead
         eyebrow={
           <>
-            {`${e.vuln_class ? e.vuln_class : diagnosticOutcomeLabels[o]} / `}
+            {`${e.vuln_class ? vulnLabel(e.vuln_class) : diagnosticOutcomeLabels[o]} / `}
             <span className={s.host}>{host}</span>
           </>
         }
@@ -1901,7 +1901,7 @@ export function FindingRows({
           feBody = (
             <span className={s.fe}>
               <EntryEp e={e} />
-              {e.vuln_class ? <span>{e.vuln_class}</span> : null}
+              {e.vuln_class ? <span title={e.vuln_class}>{vulnLabel(e.vuln_class)}</span> : null}
             </span>
           );
         else if (e.summary) feBody = <span className={s.fe}>{e.summary}</span>;

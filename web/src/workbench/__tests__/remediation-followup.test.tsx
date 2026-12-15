@@ -511,7 +511,8 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
     expect(within(side).getByText("이행점검")).toBeInTheDocument();
     expect(side).not.toHaveTextContent("후속 #");
     expect(within(side).getByText("GET /api/orders/{id}")).toBeInTheDocument();
-    expect(within(side).getByText("idor")).toBeInTheDocument();
+    // 취약점 유형은 짧은 이름(사용자 12/15)
+    expect(within(side).getByText("IDOR")).toBeInTheDocument();
     // 아래 칸 이름(사용자 12/15 '말 고쳐'): 처음 점검 / 관찰 내용 / 요청 / 검증 기준 / 조치 방법, '원래'를 되풀이하지 않는다
     expect(within(side).getByRole("heading", { name: "점검" })).toBeInTheDocument();
     expect(side).not.toHaveTextContent("처음 점검");

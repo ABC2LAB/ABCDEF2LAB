@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { type VulnName, vulnShortNames } from "../live/vulnName";
+import { type VulnName, vulnLabel, vulnShortNames } from "../live/vulnName";
 
 describe("취약점 유형 짧은 이름(사용자 12/15 — IDOR 이면 IDOR, XSS 면 XSS, 약어 말고는 영어 이름 옆에 한국어)", () => {
   it("저장된 실제 점검에서 모델이 적은 유형 글을 짧은 이름 하나로", () => {
@@ -49,8 +49,22 @@ describe("취약점 유형 짧은 이름(사용자 12/15 — IDOR 이면 IDOR, X
     ]);
   });
 
-  it("표에 없는 글은 지어내지 않고 모델 글 그대로 둔다", () => {
-    expect(vulnShortNames("권한 우회 (읽기, 쓰기)")).toEqual([{ name: "권한 우회 (읽기, 쓰기)", ko: null }]);
+  it("표에 없는 글은 지어내지 않고 모델 글에서 괄호 덧말만 걷는다(사용자 12/15 '괄호는 다 지워')", () => {
+    expect(vulnShortNames("권한 우회 (읽기, 쓰기)")).toEqual([{ name: "권한 우회", ko: null }]);
     expect(vulnShortNames("Unusual Behaviour")).toEqual([{ name: "Unusual Behaviour", ko: null }]);
+    expect(vulnShortNames("Odd Flow (A) and More (B)")).toEqual([{ name: "Odd Flow and More", ko: null }]);
+    // 괄호뿐이면 비지 않게 원문 그대로
+    expect(vulnShortNames("(unknown)")).toEqual([{ name: "(unknown)", ko: null }]);
+  });
+
+  it("한 줄 글은 영어 이름만 쉼표로, 괄호 없이", () => {
+    expect(vulnLabel("Insecure Direct Object Reference (IDOR)")).toBe("IDOR");
+    expect(vulnLabel("Stored Cross-Site Scripting (XSS)")).toBe("XSS");
+    expect(vulnLabel("Sensitive Information Exposure")).toBe("Sensitive Data Exposure");
+    expect(vulnLabel("CWE-200 (Sensitive Information Exposure), CWE-287 (Improper Authentication)")).toBe(
+      "Sensitive Data Exposure, Broken Authentication",
+    );
+    for (const raw of ["CSRF (Cross-Site Request Forgery) — crapi_b 계정에서도 동일", "권한 우회 (읽기, 쓰기)"])
+      expect(vulnLabel(raw)).not.toMatch(/[()]/);
   });
 });

@@ -2231,7 +2231,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     const rows = [...(document.getElementById("lSaved") as HTMLElement).children] as HTMLElement[];
     expect(rows).toHaveLength(2);
     expect(rows[0].tagName).toBe("BUTTON");
-    expect(rows[0]).toHaveTextContent(/^위험도 미평가다른 계정 책 조회 1\/api\/items\/\{id\}idor검토 필요$/);
+    expect(rows[0]).toHaveTextContent(/^위험도 미평가다른 계정 책 조회 1\/api\/items\/\{id\}IDOR검토 필요$/);
     expect(a.fetchRemediation).toHaveBeenCalledWith("42");
     // 끝난 점검은 제품 서버가 점검 중 후보 조회를 닫으므로(409) 부르지 않는다. '점검이 끝나 진행 중 후보 목록을 …' 안내
     // 문장은 뺐다(사용자 11/23)
@@ -2619,11 +2619,12 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(row.firstElementChild).toHaveTextContent("위험도 미평가");
     // 위험도 미평가는 회색 딱지(사용자 11/23)
     expect(row.firstElementChild?.className).toMatch(/sev-none/);
-    expect(row).toHaveTextContent("GET /api/items/{id}idor");
+    // 유형은 짧은 이름만(괄호 덧말 없이, 사용자 12/15)
+    expect(row).toHaveTextContent("GET /api/items/{id}IDOR");
     expect(within(row).getByText("{id}").tagName).toBe("I");
     // 상세 머리: 유형 · 주소, 엔드포인트 (시안 findingHtml)
     const insp = screen.getByRole("complementary", { name: "취약점 상세" });
-    expect(within(insp).getByText(/^idor \//)).toBeInTheDocument();
+    expect(within(insp).getByText(/^IDOR \//)).toBeInTheDocument();
     expect(within(insp).getByText("GET")).toBeInTheDocument();
     // 대표 경로는 취약점 확정이 아닌 관련 경로로 표시한다. 위험도 · 판정을 바꾸는 손잡이는 없다(끝 줄의 [조치 저장]은
     // 이행점검 대상으로 남기는 것뿐 — 사용자 12/02)
