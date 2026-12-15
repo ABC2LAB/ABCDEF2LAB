@@ -9,6 +9,8 @@
 
 import { type ReactNode, useState } from "react";
 
+import { ApiError } from "@/lib/diagnosis/api";
+
 import { cx } from "../../lib/cx";
 import { dateTimeOf } from "../../live/map";
 import type { ProductAccessMap, ProductAccessMapFollowup } from "../../live/productAccessMap";
@@ -26,6 +28,14 @@ import {
 import { ProductMapGraph } from "./productKgGraphView";
 
 export type ProductMapView = "grid" | "graph";
+
+/**
+ * 최초 회차 본 지도가 '동결본 없음'(409)인가. 정책 선언 화면을 뺀 뒤(사용자 12/15) 최초 회차는 선언 없이 돌아 늘 이렇다 — 오류가
+ * 아니라 아직 그릴 판정이 없는 것이다. 접근통제 판정은 운영자가 고른 후보의 재현 검증(후속 검토 회차)에서 나와 아래에 붙는다.
+ */
+function mainMapPending(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 409 && error.message === "product_access_map_no_declaration";
+}
 
 const VIEWS: readonly (readonly [ProductMapView, string])[] = [
   ["grid", "격자"],
@@ -63,17 +73,42 @@ export function ProductAccessMapSection({
           </button>
         ))}
       </div>
-      <ProductMapBody poll={poll}>
-        {(map, reload) =>
-          view === "graph" ? (
-            <ProductMapGraph map={map} reload={reload} />
-          ) : (
-            <ProductMapGrid map={map} reload={reload} />
-          )
-        }
-      </ProductMapBody>
+      {mainMapPending(poll.error) ? (
+        <PendingNote followups={followups} />
+      ) : (
+        <ProductMapBody poll={poll}>
+          {(map, reload) =>
+            view === "graph" ? (
+              <ProductMapGraph map={map} reload={reload} />
+            ) : (
+              <ProductMapGrid map={map} reload={reload} />
+            )
+          }
+        </ProductMapBody>
+      )}
       <FollowupMaps poll={followups} view={view} />
     </section>
+  );
+}
+
+/**
+ * 최초 회차 본 지도가 아직 없을 때(mainMapPending)의 안내. '만들 수 없다'는 오류 글 대신 재현 검증으로 이끈다. 후속 검토 지도가
+ * 하나라도 있으면 그 지도가 본문이라 안내를 두지 않고, 후속 목록을 읽는 중이면 깜빡이지 않게 기다린다(못 읽으면 아래 경고와 같이).
+ */
+function PendingNote({ followups }: { followups: ReturnType<typeof useProductAccessMapFollowups> }) {
+  if (!followups.data && !followups.error) return null;
+  if (followups.data?.followups.length) return null;
+  return (
+    <div className={s.note} role="note">
+      <Icon name="info" />
+      <span className={s["lv-grow"]}>
+        아직 재현 검증을 마친 접근통제 후보가 없어 그릴 지도가 없어요. 보고서에서 접근통제(IDOR) 후보를 골라 재현 검증을
+        마치면 그 결과가 여기에 지도로 그려져요.
+      </span>
+      <button className={cx(s.btn, s.sm)} type="button" onClick={followups.reload}>
+        제품 지도 다시 읽기
+      </button>
+    </div>
   );
 }
 

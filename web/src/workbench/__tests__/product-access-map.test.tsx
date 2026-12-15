@@ -625,7 +625,8 @@ describe("후속 검토 지도(§2.5)", () => {
     const second = screen.getByRole("region", { name: "후속 검토 지도 후보 #31" });
     expect(within(second).queryByRole("table")).toBeNull();
     expect(within(second).getByRole("note")).toHaveTextContent("재현 검증 기준 없이 시작해");
-    // 원래 작업 안내는 그대로 안내(경고 아님)
+    // 후속 검토 지도가 있으면 본 지도 자리의 '아직 그릴 지도가 없다' 안내는 두지 않는다(경고도 아님)
+    expect(screen.queryByText(/아직 재현 검증을 마친 접근통제 후보가 없어/)).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
     // 보기 전환은 후속 회차 지도에도 같이 적용되고 다시 읽지 않는다
     const calls = vi.mocked(apiFetch).mock.calls.length;
@@ -633,6 +634,24 @@ describe("후속 검토 지도(§2.5)", () => {
     expect(within(first).getByTestId("product-kg-graph")).toBeInTheDocument();
     expect(within(first).queryByRole("table")).toBeNull();
     expect(vi.mocked(apiFetch).mock.calls.length).toBe(calls);
+  });
+
+  // 정책 선언 화면을 뺀 뒤(사용자 12/15) 최초 회차 본 지도는 늘 동결본 없음(409)이다 — '만들 수 없다'는 오류 글 대신 재현 검증으로 이끈다
+  it("후속 검토 지도가 아직 없으면 본 지도 자리에 재현 검증 안내를 두고, 다시 읽기는 후속 목록을 다시 읽는다", async () => {
+    serve(new ApiError(409, "product_access_map_no_declaration"));
+    render(<ProductAccessMapSection taskId="9" active />);
+    const note = await screen.findByRole("note");
+    expect(note).toHaveTextContent("아직 재현 검증을 마친 접근통제 후보가 없어 그릴 지도가 없어요");
+    expect(note).toHaveTextContent("접근통제(IDOR) 후보를 골라 재현 검증을 마치면");
+    expect(note).not.toHaveTextContent(/만들 수 없습니다/);
+    expect(screen.queryByRole("alert")).toBeNull();
+    const followupCalls = () => vi.mocked(apiFetch).mock.calls.filter(([p]) => FOLLOWUPS_PATH.test(String(p))).length;
+    const before = followupCalls();
+    serve(new ApiError(409, "product_access_map_no_declaration"), followups());
+    fireEvent.click(within(note).getByRole("button", { name: "제품 지도 다시 읽기" }));
+    await screen.findByRole("region", { name: "후속 검토 지도 후보 #30" });
+    expect(followupCalls()).toBe(before + 1);
+    expect(screen.queryByText(/아직 재현 검증을 마친 접근통제 후보가 없어/)).toBeNull();
   });
 
   // 선언 없이 돈 후속 검토(계약 §2.1, selected-access-review §4-3): 축은 검토 명세로 만든 계획 선언 동결본 — 행은 그 후보의 조회 객체,
