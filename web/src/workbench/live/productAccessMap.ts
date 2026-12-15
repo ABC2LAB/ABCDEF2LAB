@@ -63,7 +63,8 @@ export interface ProductMapResource {
 
 export interface ProductAccessMap {
   taskId: string;
-  policySource: { ref: string; digest: string };
+  /** basis: 축 출처 — declaration(운영자 정책 선언 동결본, 이전 호환) · review_spec(검토 명세로 만든 계획 선언 동결본, 계약 §2.1) */
+  policySource: { ref: string; digest: string; basis: ProductMapBasis };
   /** 결과 파일이 없으면 null — 확정 단계가 아직 끝나지 않았다(§3 O2). '꺼짐'으로 추정하지 않는다. */
   confirmation: { status: ConfirmationStatus; reason: string | null } | null;
   owner: string;
@@ -304,11 +305,14 @@ export function parseProductAccessMap(raw: unknown, taskId: string): ProductAcce
     top.axis !== "horizontal"
   )
     throw new ProductAccessMapShapeError("envelope");
-  const p = obj(top.policy_source, ["ref", "digest_sha256"], "policy_source");
+  const p = obj(top.policy_source, ["ref", "digest_sha256", "basis"], "policy_source");
   const ref = typeof p.ref === "string" ? p.ref : "";
   if (!ref.startsWith(POLICY_REF_PREFIX) || !PRODUCT_REF.test(ref.slice(POLICY_REF_PREFIX.length)))
     throw new ProductAccessMapShapeError("policy_source.ref");
-  const policySource = { ref, digest: str(p.digest_sha256, HEX64, "policy_source.digest_sha256") };
+  if (p.basis !== "declaration" && p.basis !== "review_spec")
+    throw new ProductAccessMapShapeError("policy_source.basis");
+  const basis: ProductMapBasis = p.basis;
+  const policySource = { ref, digest: str(p.digest_sha256, HEX64, "policy_source.digest_sha256"), basis };
 
   let confirmation: ProductAccessMap["confirmation"] = null;
   if (top.confirmation !== null) {
@@ -515,3 +519,20 @@ export const PRODUCT_MAP_ERROR_TEXT: Record<ProductMapError, string> = {
   observation_unavailable: "관측 근거 없음",
   na_evidence_mismatch: "공유 선언과 확정 단계 건너뜀 기록이 맞지 않음",
 };
+
+export type ProductMapBasis = "declaration" | "review_spec";
+
+/** 검토 명세 동결본의 종류 이름은 서버가 후보 번호로 만든다(candidate_<후보>, 계약 selected-access-review §4-3) */
+const REVIEW_SPEC_TYPE = /^candidate_([1-9][0-9]*)$/;
+
+/** 행 이름: 검토 명세 지도는 그 후보의 조회 객체, 운영자 선언 지도는 선언한 종류 이름 그대로 */
+export function productMapResourceLabel(basis: ProductMapBasis, resourceType: string): string {
+  const m = basis === "review_spec" ? REVIEW_SPEC_TYPE.exec(resourceType) : null;
+  return m ? `후보 #${m[1]} 조회 객체` : resourceType;
+}
+
+/** 행 아래 작은 글: 검토 명세는 운영자 · 모델 대조로 정한 '소유자만', 운영자 선언은 선언의 공유 방식 */
+export function productMapSharingText(basis: ProductMapBasis, sharing: ProductMapResource["sharing"]): string {
+  if (sharing === "shared") return "공유 선언";
+  return basis === "review_spec" ? "소유자만(재현 검증 기준)" : "소유자 전용 선언";
+}

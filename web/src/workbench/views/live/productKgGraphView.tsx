@@ -265,7 +265,7 @@ function Principal({ node, at }: { node: ProductKgPrincipalNode; at: Point | und
 /** 자원 종류 상자: 첫 줄은 이름 · 선언, 아래 두 줄은 그 종류에 닿는 간선 글(A · B — Edge 가 그린다). */
 function Resource({ node, at }: { node: ProductKgResourceNode; at: Point | undefined }) {
   if (!at) return null;
-  const sub = node.sharing === "shared" ? "공유 선언" : "소유자 전용 선언";
+  const sub = node.sub;
   return (
     <g data-node={node.kind} data-node-id={node.id}>
       <title>{`${node.label} / ${sub}`}</title>

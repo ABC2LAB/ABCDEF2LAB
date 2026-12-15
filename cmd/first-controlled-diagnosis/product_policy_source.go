@@ -149,8 +149,15 @@ func readPolicySource(runsDir, jobID string) (*diagnosisprep.ProductPolicySource
 	}
 	sum := sha256.Sum256(raw)
 	source := &diagnosisprep.ProductPolicySource{Present: true, SHA256: hex.EncodeToString(sum[:])}
+	// 검토 명세 동결본(계약 selected-access-review §4-3)은 표식 생성 칸이 없는 소유자 전용 종류 하나다. 그 종류는 읽기 기반
+	// 비교(R1)로 시험하므로 지도·판정 목록에는 시험 대상으로 싣는다. 운영자 선언 동결본은 지금처럼 표식 생성 가능 여부 그대로다.
+	reviewSpec := d.DeclaredBy == reviewSpecDeclaredBy
+	if reviewSpec {
+		source.Basis = diagnosisprep.PolicyBasisReviewSpec
+	}
 	for _, t := range d.Types {
-		source.Types = append(source.Types, diagnosisprep.ProductDeclaredType{Type: t.Type, Sharing: string(t.Sharing), Confirmable: t.Confirmable()})
+		testable := t.Confirmable() || reviewSpec && t.Sharing == e3contract.SharingOwnerOnly
+		source.Types = append(source.Types, diagnosisprep.ProductDeclaredType{Type: t.Type, Sharing: string(t.Sharing), Confirmable: testable})
 	}
 	if !diagnosisprep.ValidProductPolicySourceValue(*source) {
 		return nil, errPreparation

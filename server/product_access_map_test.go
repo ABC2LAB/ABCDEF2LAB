@@ -200,6 +200,26 @@ func TestProductAccessMapAssemble(t *testing.T) {
 	if status != http.StatusOK || env.Confirmation != nil || cellError(env.Cells[1]) != "observation_unavailable" || env.Cells[5].State != "na" {
 		t.Fatalf("확정 단계 전: %d %+v", status, env)
 	}
+	// 축 출처(§2.1): 운영자 선언 동결본은 declaration, 검토 명세 동결본은 review_spec이다. 검토 명세 종류(표식 생성 없이 읽기 기반 비교)는
+	// 시험 대상이라 B 칸에 판정이 놓인다. 확정 결과에 건너뛴 종류가 없어도(R1은 completed·건너뜀 없음) 칸이 깨지지 않는다.
+	if env.PolicySource.Basis != "declaration" {
+		t.Fatalf("운영자 선언 출처: %+v", env.PolicySource)
+	}
+	spec := matchedProductSource()
+	spec.Basis = diagnosisprep.PolicyBasisReviewSpec
+	spec.Types = []diagnosisprep.ProductDeclaredType{{Type: "candidate_7", Sharing: "owner_only", Confirmable: true}}
+	item := productMapItem(oracle.Confirmed, oracle.StateYes, oracle.StateYes, oracle.StateYes)
+	item.ResourceType = strPtr("candidate_7")
+	completed := &diagnosisprep.ProductConfirmationState{Present: true, Status: "completed"}
+	cross := productMapCrossCell("tester-b", "candidate_7", []productVerdictListItem{item}, 0, "completed")
+	env, status, _ = assembleProductAccessMap(42, 7, nil, productListContext(spec, completed), nil)
+	if status != http.StatusOK || env.PolicySource.Basis != diagnosisprep.PolicyBasisReviewSpec || len(env.Resources) != 1 ||
+		!env.Resources[0].Confirmable || len(env.Cells) != 2 || env.Cells[0].State != "owner_control" || cellError(env.Cells[1]) != "record_missing_after_attempt" {
+		t.Fatalf("검토 명세 지도: %d %+v", status, env)
+	}
+	if cross.State != "confirmed" || cellError(cross) != "" {
+		t.Fatalf("검토 명세 종류 B 칸: %+v", cross)
+	}
 }
 
 // productMapInTx는 한 transaction에서 변조를 적용하고 지도를 읽은 뒤 롤백한다.

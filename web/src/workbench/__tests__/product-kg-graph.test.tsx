@@ -118,7 +118,7 @@ describe("productKgGraph — 투영", () => {
     const g = productKgGraph(parse(cases.completed));
     for (const n of g.nodes) {
       expect(Object.keys(n).sort()).toEqual(
-        n.kind === "principal" ? ["id", "kind", "label", "role"] : ["id", "kind", "label", "sharing"],
+        n.kind === "principal" ? ["id", "kind", "label", "role"] : ["id", "kind", "label", "sharing", "sub"],
       );
       expect(n.id).toMatch(/^[pr]:/);
     }
@@ -217,7 +217,7 @@ function wideMap(n: number): ProductAccessMap {
   });
   return {
     taskId: "7",
-    policySource: { ref: "declaration-job", digest: "0".repeat(64) },
+    policySource: { ref: "declaration-job", digest: "0".repeat(64), basis: "declaration" },
     confirmation: { status: "completed", reason: null },
     owner: "tester-a",
     cross: "tester-b",

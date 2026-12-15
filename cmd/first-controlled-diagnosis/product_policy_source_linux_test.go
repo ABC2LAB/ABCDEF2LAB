@@ -336,3 +336,42 @@ func TestProductPolicySourceAccessReviewJobNeedsBinding(t *testing.T) {
 		})
 	}
 }
+
+// 검토 명세 동결본(계약 selected-access-review §4-3, product-access-map §2.1): 표식 생성 칸이 없는 소유자 전용 종류 하나를 읽기
+// 기반 비교(R1)로 시험하므로 지도·판정 목록에는 시험 대상으로 싣고 출처를 review_spec으로 둔다. 운영자 선언은 출처가 비고 그대로다.
+func TestReadPolicySourceReviewSpecBasis(t *testing.T) {
+	runs := policySourceRuns(t)
+	path := filepath.Join(runs, liveJob, productFrozenDeclarationFile)
+	spec := frozenForPolicySource(t, func(d *e3contract.Declaration) {
+		d.DeclaredBy = reviewSpecDeclaredBy
+		d.OwnerAccountLabel, d.CrossAccountLabel = "tester-b", "tester-a"
+		d.Types = []e3contract.TypeDeclaration{{Type: "candidate_7", Sharing: e3contract.SharingOwnerOnly, OwnerOnlyFields: []string{"address"},
+			Read: e3contract.ReadSpec{PathTemplate: "/app/orders/" + e3contract.IDPlaceholder, DataPath: ".", OwnerPath: "owner.email"}}}
+	})
+	if os.WriteFile(path, spec, 0o600) != nil {
+		t.Fatal("동결본 쓰기")
+	}
+	got, err := readPolicySource(runs, liveJob)
+	if err != nil || !got.Present || got.Basis != diagnosisprep.PolicyBasisReviewSpec || got.OwnerAccountLabel != "tester-b" ||
+		got.CrossAccountLabel != "tester-a" ||
+		!reflect.DeepEqual(got.Types, []diagnosisprep.ProductDeclaredType{{Type: "candidate_7", Sharing: "owner_only", Confirmable: true}}) {
+		t.Fatalf("검토 명세 동결본 요약: %+v %v", got, err)
+	}
+	if os.WriteFile(path, frozenForPolicySource(t, nil), 0o600) != nil {
+		t.Fatal("동결본 쓰기")
+	}
+	if got, err := readPolicySource(runs, liveJob); err != nil || got.Basis != "" {
+		t.Fatalf("운영자 선언 동결본의 출처: %+v %v", got, err)
+	}
+	// 같은 모양(표식 칸 없는 소유자 전용)이어도 운영자 선언이면 지금처럼 시험 대상이 아니라 요약을 만들지 않는다(이전 호환).
+	operator := frozenForPolicySource(t, func(d *e3contract.Declaration) {
+		d.Types = []e3contract.TypeDeclaration{{Type: "candidate_7", Sharing: e3contract.SharingOwnerOnly, OwnerOnlyFields: []string{"address"},
+			Read: e3contract.ReadSpec{PathTemplate: "/app/orders/" + e3contract.IDPlaceholder, DataPath: ".", OwnerPath: "owner.email"}}}
+	})
+	if os.WriteFile(path, operator, 0o600) != nil {
+		t.Fatal("동결본 쓰기")
+	}
+	if _, err := readPolicySource(runs, liveJob); err == nil {
+		t.Fatal("운영자 선언의 표식 칸 없는 소유자 전용 종류를 시험 대상으로 받음")
+	}
+}

@@ -6,7 +6,8 @@
     "axis": "horizontal",
     "policy_source": {
       "ref": "declaration-job-synthetic",
-      "digest_sha256": "26bf52f44204817e9ba66fc86e6b5f4e15560630b39f4ba7209f3ed7910e1e0b"
+      "digest_sha256": "26bf52f44204817e9ba66fc86e6b5f4e15560630b39f4ba7209f3ed7910e1e0b",
+      "basis": "declaration"
     },
     "confirmation": {
       "status": "completed",
@@ -72,13 +73,9 @@
           "identity": "yes",
           "data": "yes"
         },
-        "oracle_reason_codes": [
-          "policy_deny_resolved"
-        ],
+        "oracle_reason_codes": ["policy_deny_resolved"],
         "product_reason_codes": [],
-        "candidate_refs": [
-          "candidate-1"
-        ],
+        "candidate_refs": ["candidate-1"],
         "observed_at": "2026-11-18T09:00:00.000000Z",
         "evidence_seal": {
           "status": "unconfirmed",
@@ -117,13 +114,9 @@
           "identity": "yes",
           "data": "yes"
         },
-        "oracle_reason_codes": [
-          "policy_deny_resolved"
-        ],
+        "oracle_reason_codes": ["policy_deny_resolved"],
         "product_reason_codes": [],
-        "candidate_refs": [
-          "candidate-1"
-        ],
+        "candidate_refs": ["candidate-1"],
         "observed_at": "2026-11-18T09:00:00.000000Z",
         "evidence_seal": {
           "status": "unconfirmed",
@@ -174,7 +167,8 @@
     "axis": "horizontal",
     "policy_source": {
       "ref": "declaration-job-synthetic",
-      "digest_sha256": "26bf52f44204817e9ba66fc86e6b5f4e15560630b39f4ba7209f3ed7910e1e0b"
+      "digest_sha256": "26bf52f44204817e9ba66fc86e6b5f4e15560630b39f4ba7209f3ed7910e1e0b",
+      "basis": "declaration"
     },
     "confirmation": {
       "status": "completed",
@@ -274,13 +268,9 @@
           "identity": "yes",
           "data": "yes"
         },
-        "oracle_reason_codes": [
-          "policy_deny_resolved"
-        ],
+        "oracle_reason_codes": ["policy_deny_resolved"],
         "product_reason_codes": [],
-        "candidate_refs": [
-          "candidate-1"
-        ],
+        "candidate_refs": ["candidate-1"],
         "observed_at": "2026-11-18T09:00:00.000000Z",
         "evidence_seal": {
           "status": "unconfirmed",
@@ -331,7 +321,8 @@
     "axis": "horizontal",
     "policy_source": {
       "ref": "declaration-job-synthetic",
-      "digest_sha256": "26bf52f44204817e9ba66fc86e6b5f4e15560630b39f4ba7209f3ed7910e1e0b"
+      "digest_sha256": "26bf52f44204817e9ba66fc86e6b5f4e15560630b39f4ba7209f3ed7910e1e0b",
+      "basis": "declaration"
     },
     "confirmation": {
       "status": "disabled",
@@ -477,7 +468,8 @@
     "axis": "horizontal",
     "policy_source": {
       "ref": "declaration-job-synthetic",
-      "digest_sha256": "26bf52f44204817e9ba66fc86e6b5f4e15560630b39f4ba7209f3ed7910e1e0b"
+      "digest_sha256": "26bf52f44204817e9ba66fc86e6b5f4e15560630b39f4ba7209f3ed7910e1e0b",
+      "basis": "declaration"
     },
     "confirmation": {
       "status": "completed",
@@ -577,13 +569,9 @@
           "identity": "yes",
           "data": "yes"
         },
-        "oracle_reason_codes": [
-          "policy_deny_resolved"
-        ],
+        "oracle_reason_codes": ["policy_deny_resolved"],
         "product_reason_codes": [],
-        "candidate_refs": [
-          "candidate-1"
-        ],
+        "candidate_refs": ["candidate-1"],
         "observed_at": "2026-11-18T09:00:00.000000Z",
         "evidence_seal": {
           "status": "unconfirmed",
@@ -634,7 +622,8 @@
     "axis": "horizontal",
     "policy_source": {
       "ref": "declaration-job-synthetic",
-      "digest_sha256": "26bf52f44204817e9ba66fc86e6b5f4e15560630b39f4ba7209f3ed7910e1e0b"
+      "digest_sha256": "26bf52f44204817e9ba66fc86e6b5f4e15560630b39f4ba7209f3ed7910e1e0b",
+      "basis": "declaration"
     },
     "confirmation": {
       "status": "interrupted",
@@ -734,13 +723,9 @@
           "identity": "yes",
           "data": "yes"
         },
-        "oracle_reason_codes": [
-          "policy_deny_resolved"
-        ],
+        "oracle_reason_codes": ["policy_deny_resolved"],
         "product_reason_codes": [],
-        "candidate_refs": [
-          "candidate-1"
-        ],
+        "candidate_refs": ["candidate-1"],
         "observed_at": "2026-11-18T09:00:00.000000Z",
         "evidence_seal": {
           "status": "unconfirmed",
@@ -791,7 +776,8 @@
     "axis": "horizontal",
     "policy_source": {
       "ref": "declaration-job-synthetic",
-      "digest_sha256": "26bf52f44204817e9ba66fc86e6b5f4e15560630b39f4ba7209f3ed7910e1e0b"
+      "digest_sha256": "26bf52f44204817e9ba66fc86e6b5f4e15560630b39f4ba7209f3ed7910e1e0b",
+      "basis": "declaration"
     },
     "confirmation": null,
     "principals": [

@@ -11,6 +11,8 @@ import {
   type ProductMapResource,
   type ProductMapRole,
   productMapCellLabel,
+  productMapResourceLabel,
+  productMapSharingText,
   productMapTally,
 } from "./productAccessMap";
 
@@ -34,6 +36,8 @@ export type ProductKgResourceNode = {
   kind: "resource";
   label: string;
   sharing: ProductMapResource["sharing"];
+  /** 이름 아래 글(공유 방식 · 출처) */
+  sub: string;
 };
 export type ProductKgNode = ProductKgPrincipalNode | ProductKgResourceNode;
 
@@ -99,8 +103,9 @@ export function productKgGraph(map: ProductAccessMap): ProductKgGraph {
       (r): ProductKgResourceNode => ({
         id: resourceId(r.resourceType),
         kind: "resource",
-        label: r.resourceType,
+        label: productMapResourceLabel(map.policySource.basis, r.resourceType),
         sharing: r.sharing,
+        sub: productMapSharingText(map.policySource.basis, r.sharing),
       }),
     ),
   ];

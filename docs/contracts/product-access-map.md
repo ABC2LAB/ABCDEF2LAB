@@ -1,6 +1,10 @@
 # 제품 접근통제 지도 (수평: 자원 종류 × A/B) — 계약 초안
 
 작성: 2026-11-22 · 이경준 · **팀 리뷰용 초안**(11/23 #855 리뷰 반영: §1 양방향 검사, O1~O3 결정. 11/23 §5 제품 소유·접근 그래프 초안). 검토 기준: `dev` `164e2148`.
+> **2026-12-15 변경(이동찬)**: 정책 선언 화면을 없애고 후속 검토(e3/v1)가 선언 없이 검토 명세로 돈다([selected-access-review](./selected-access-review.md) §4-3).
+> 그 회차의 동결본은 검토 명세로 만든 계획 선언이다. §1에 출처 칸 `basis`, §2.2에 `policy_source.basis`, §2.5·§3에 새 출처 지도의 행·열·출처
+> 줄을 적었다. 운영자 선언 동결본 회차(이전 호환)는 지금처럼 그린다. 수직(BFLA) 칸은 지도에 넣지 않는다(사용자 확인 중).
+
 연결: [access-map-read](./access-map-read.md)(평가 지도, 바꾸지 않음) · [product-verdict-list-proposal](./product-verdict-list-proposal.md)(제품 판정 목록 #801) · [e3-product-confirmation-interface](./e3-product-confirmation-interface.md)(확정 단계) · [access-map-phase2-proposal](./access-map-phase2-proposal.md)(`na` 의미)
 
 ## 0. 왜·무엇을
@@ -28,6 +32,8 @@ type ProductPolicySource struct {
 	CrossAccountLabel string `json:"cross_account_label,omitempty"`
 	// Types는 동결본 types[]의 요약이다(동결본 순서 = type 오름차순). 동결본에서만 읽고 현재 선언으로 대신하지 않는다.
 	Types []ProductDeclaredType `json:"types,omitempty"`
+	// Basis는 동결본 출처다(2026-12-15). 빈 값 = 운영자 정책 선언(이전 호환), "review_spec" = 검토 명세로 만든 계획 선언.
+	Basis string `json:"basis,omitempty"`
 }
 
 type ProductDeclaredType struct {
@@ -55,6 +61,11 @@ type ProductSkippedType struct {
 - `Present=true`면 `Types`는 1개 이상 `e3contract.MaxDeclarationTypes`(16) 이하, `type` 엄격 오름차순·중복 없음, `sharing`은 두 값 중 하나, **`confirmable` ⇔ `sharing=owner_only`(양방향)**. 선언 검증(`e3contract/declaration.go` `case !t.Confirmable(): bad("create.marker_field")`)이 `owner_only` 종류에 `Confirmable()`을 요구하므로 유효한 동결본에서는 늘 성립한다. 그래도 받는 쪽(관리 API 지도 투영)은 이 칸으로 `na`/`declared_shared`를 칠하므로, 형식이 틀린 프레임(`owner_only`·`confirmable=false` 또는 `shared`·`confirmable=true`)을 모양 검사에서 거부해야 한다(fail-closed). 둘을 다 보내는 것은 투영이 `sharing` 해석을 따로 하지 않고 동결본 쪽 `Confirmable()` 결과를 그대로 쓰게 하려는 것이다.
 - `Status=unreadable`이거나 `Present=false`면 `Skipped`는 비어 있다. `Skipped`는 16개 이하, `resource_type`은 `typePattern`·중복 없음, `reason`은 `confirmationReason` 모양.
 - 동결본은 있는데 `types` 요약을 만들 수 없으면(형식 오류) 지금처럼 동결본을 읽지 못한 것과 같이 다룬다(`policy_source_unavailable`). 일부 종류만 싣지 않는다.
+- **`basis`(2026-12-15)**: `Present=false`면 비어 있고, 있으면 `review_spec` 하나만이다. 준비 서비스는 동결본의 `declared_by`가 검토 명세
+  합성 값(`access-review-spec`, selected-access-review §4-3)일 때만 `review_spec`으로 둔다. 검토 명세 동결본은 표식 생성 칸이 없는 소유자
+  전용 종류 하나(`candidate_<후보>`)이고 읽기 기반 비교(R1)로 시험하므로, 그 종류는 `confirmable=true`로 싣는다(위 양방향 규칙 그대로
+  성립). 운영자 선언 동결본은 지금처럼 `Confirmable()` 결과 그대로다 — 표식 칸 없는 소유자 전용 종류가 운영자 선언에 있으면 지금처럼
+  요약을 만들지 않는다.
 
 호환:
 - 크기: 종류 16 × (이름 64 + 고정 칸) + 건너뜀 16개라 IPC 한 프레임(64KiB) 안이다.
@@ -75,7 +86,7 @@ type ProductSkippedType struct {
   "task_id": "42",
   "source_kind": "product",
   "axis": "horizontal",
-  "policy_source": { "ref": "declaration-<job>", "digest_sha256": "<64hex>" },
+  "policy_source": { "ref": "declaration-<job>", "digest_sha256": "<64hex>", "basis": "declaration" },
   "confirmation": { "status": "completed", "reason": null },
   "principals": [
     { "label": "acct-a", "role": "owner" },
@@ -111,7 +122,7 @@ type ProductSkippedType struct {
 | 칸 | 규칙 |
 |---|---|
 | `format`·`source_kind`·`axis` | 고정값. 평가 지도 응답과 형식이 다르다(평가 파서로 읽지 않게) |
-| `policy_source` | 동결본 참조·digest. 대상 승인 판·계정 라벨은 `principals`에 있으므로 여기 두지 않는다 |
+| `policy_source` | 동결본 참조·digest·출처(`basis`: `declaration` = 운영자 정책 선언 동결본, `review_spec` = 검토 명세로 만든 계획 선언 동결본, 2026-12-15). 대상 승인 판·계정 라벨은 `principals`에 있으므로 여기 두지 않는다 |
 | `confirmation` | IPC 확정 단계 상태·사유 그대로. 결과 파일이 없으면 `null` |
 | `principals` | 동결본 라벨 둘, 순서 고정(owner → cross). 라벨은 C14 등록 라벨이고 자격·세션이 아니다. 후속 검토 task의 실행 기록이 관찰 방향(selected-access-review §4-1 비교 방향)이고 라벨 짝이 동결 짝을 뒤집은 것이면 그 방향의 소유·교차로 놓는다(축·진위 확인은 동결본 그대로). 기록이 동결 짝과 맞지 않으면 `product_access_map_integrity_failed`(422). 판정 목록 `policy_source`의 두 라벨도 같은 규칙이다 |
 | `resources` | IPC `Types` 그대로(오름차순) |
@@ -194,6 +205,11 @@ type ProductSkippedType struct {
   시도가 끝나면 그 회차 지도로 바뀐다. "다시 봤다"는 B 쪽 비교 조회(교차 조회·일반 회원 기능 조회)가 관찰된 것이다. A 생성·조회나 관리자
   조회만 관찰되고 B 비교가 안 나간 시도, B 거부 뒤 신원 재확인이 실패한 시도는 지도를 바꾸지 않는다(selected-access-review §6, #1103 리뷰
   2026-12-05).
+- **선언 없이 돈 후속 검토(2026-12-15)**: 축은 그 회차의 검토 명세 동결본이다(`basis=review_spec`). 행은 그 후보의 조회 객체 하나
+  (`candidate_<후보>`, 모델 제안을 원래 점검 응답과 대조해 받았거나 운영자가 답한 조회 틀·주인 칸), 열은 그 회차가 실제로 쓴 소유·교차
+  계정(동결 라벨, 관찰 방향·역할 바꿈 규칙은 §2.2 `principals` 그대로)이다. 칸은 지금처럼 저장된 E③ 판정에서만 칠한다. 읽기 기반
+  비교는 건너뛴 종류 없이 `completed`로 끝나므로 공유 종류 대조(§2.3)는 생기지 않는다. 동결본은 발급 때 계획 선언 그대로 쓰므로
+  (selected-access-review §4) `product_access_map_no_declaration`이 되지 않는다.
 
 ## 3. 화면 (이경준)
 
@@ -205,6 +221,8 @@ type ProductSkippedType struct {
 - **다시 읽기**: 저장 자료라 주기 조회는 하지 않지만, 안내 화면·격자 화면·오류 화면 모두 "제품 지도 다시 읽기"를 둔다(확정 단계가 읽은 직후에 끝난 경우 같은 화면에서 새로 읽는다).
 - **확정 단계 전·진행 중 안내(§6 O2 결정)**: `confirmation=null`(확정 결과 파일 없음 = 아직 확정 단계를 끝내지 않음)이면 격자를 그리지 않고 "확정 단계가 끝나면 교차 계정 결과가 채워집니다" 안내만 보인다. `confirmation`이 있으면(완료·중지·꺼짐·시작 거절·진위 실패·읽기 실패) 격자를 그리고 상태·사유를 격자 위에 보인다. 서버 응답은 그대로다(B 셀은 §2.3대로 `observation_unavailable`).
 - 출처 딱지: "제품 · 정책 선언 declaration-<job> · 수평(종류 × A/B)". 운영자 전용 고지는 지금 그대로.
+  `basis=review_spec`(2026-12-15)이면 "출처: 재현 검증 기준(후보 비교 기준 · 쓴 시험 계정) / 수평(후보 객체 × 소유 / 교차)"이고, 행 이름은
+  `candidate_<N>` 대신 "후보 #N 조회 객체", 행 아래 글은 "소유자만(재현 검증 기준)"이다. 그래프 자원 노드도 같은 이름·글을 쓴다.
 - 지금의 `ProductVerdictMap` 표는 제품 지도 연결 PR에서 격자로 대체하고, 보고서의 "제품 확정 단계 판정" 구획(목록)은 그대로 둔다.
 
 ## 4. 시험

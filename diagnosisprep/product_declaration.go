@@ -117,7 +117,14 @@ type ProductPolicySource struct {
 	// Types는 동결본 types[]의 요약이다(제품 접근통제 지도 §1, 동결본 순서 = type 오름차순). 종류 이름·공유 여부·확정 가능
 	// 여부만이고 경로·본문 틀·표식 칸·ID 칸은 담지 않는다. 동결본에서만 읽고 현재 선언으로 대신하지 않는다.
 	Types []ProductDeclaredType `json:"types,omitempty"`
+	// Basis는 동결본의 출처다. 빈 값은 운영자 정책 선언(이전 호환)이고 PolicyBasisReviewSpec은 검토 명세로 만든 계획 선언이다(계약
+	// selected-access-review §4-3, product-access-map §2.1). 검토 명세 동결본의 소유자 전용 종류는 표식 생성 없이 읽기 기반
+	// 비교(R1)로 시험하므로 Confirmable이 참이다.
+	Basis string `json:"basis,omitempty"`
 }
+
+// PolicyBasisReviewSpec은 검토 명세(후보·근거에 묶인 모델 제안 대조 결과·운영자 진술)로 만든 계획 선언 동결본의 출처 값이다.
+const PolicyBasisReviewSpec = "review_spec"
 
 // ProductDeclaredType은 동결본 자원 종류 하나의 요약이다. Confirmable은 e3contract.TypeDeclaration.Confirmable() 결과이고,
 // 유효한 동결본에서는 Sharing이 owner_only인 것과 같다. 둘을 다 싣는 것은 받는 쪽이 sharing을 따로 해석하지 않게 하려는
@@ -136,7 +143,10 @@ var (
 
 func validProductPolicySource(p ProductPolicySource) bool {
 	if !p.Present {
-		return p.SHA256 == "" && p.OwnerAccountLabel == "" && p.CrossAccountLabel == "" && len(p.Types) == 0
+		return p.SHA256 == "" && p.OwnerAccountLabel == "" && p.CrossAccountLabel == "" && len(p.Types) == 0 && p.Basis == ""
+	}
+	if p.Basis != "" && p.Basis != PolicyBasisReviewSpec {
+		return false
 	}
 	if (p.OwnerAccountLabel == "") != (p.CrossAccountLabel == "") || p.OwnerAccountLabel != "" &&
 		(!ValidAccountLabel(p.OwnerAccountLabel) || !ValidAccountLabel(p.CrossAccountLabel) || p.OwnerAccountLabel == p.CrossAccountLabel) {

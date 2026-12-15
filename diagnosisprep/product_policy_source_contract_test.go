@@ -71,6 +71,9 @@ func TestProductPolicySourceResponseValidation(t *testing.T) {
 		"skipped":     {PolicySource: source(types...), Confirmation: completed(skipped...)},
 		"skipped max": {PolicySource: source(types...), Confirmation: completed(manySkipped[:16]...)},
 		"unreadable":  {PolicySource: &ProductPolicySource{}, Confirmation: &ProductConfirmationState{Present: true, Status: ConfirmationUnreadable}},
+		// 검토 명세 동결본의 출처(계약 product-access-map §2.1)
+		"review spec": {PolicySource: &ProductPolicySource{Present: true, SHA256: digest, Basis: PolicyBasisReviewSpec,
+			Types: []ProductDeclaredType{{Type: "candidate_7", Sharing: "owner_only", Confirmable: true}}}, Confirmation: none},
 	} {
 		if err := respond(req, p); err != nil {
 			t.Fatalf("%s rejected: %v", name, err)
@@ -81,6 +84,8 @@ func TestProductPolicySourceResponseValidation(t *testing.T) {
 		p *ProductResponse
 	}{
 		"empty":                    {req, &ProductResponse{}},
+		"unknown basis":            {req, &ProductResponse{PolicySource: &ProductPolicySource{Present: true, SHA256: digest, Basis: "declaration", Types: types}, Confirmation: none}},
+		"absent with basis":        {req, &ProductResponse{PolicySource: &ProductPolicySource{Basis: PolicyBasisReviewSpec}, Confirmation: none}},
 		"present no digest":        {req, &ProductResponse{PolicySource: &ProductPolicySource{Present: true}, Confirmation: none}},
 		"absent digest":            {req, &ProductResponse{PolicySource: &ProductPolicySource{SHA256: digest}, Confirmation: none}},
 		"upper digest":             {req, &ProductResponse{PolicySource: &ProductPolicySource{Present: true, SHA256: strings.Repeat("A", 64), Types: types}, Confirmation: none}},

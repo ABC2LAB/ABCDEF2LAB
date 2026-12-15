@@ -635,6 +635,32 @@ describe("후속 검토 지도(§2.5)", () => {
     expect(vi.mocked(apiFetch).mock.calls.length).toBe(calls);
   });
 
+  // 선언 없이 돈 후속 검토(계약 §2.1, selected-access-review §4-3): 축은 검토 명세로 만든 계획 선언 동결본 — 행은 그 후보의 조회 객체,
+  // 열은 실제로 쓴 소유 · 교차 계정. 칸은 지금처럼 저장된 판정에서만 칠한다
+  it("검토 명세 출처의 후속 회차 지도는 출처 줄과 행 이름을 재현 검증 기준으로 보인다", async () => {
+    const map = { ...clone(cases.completed), task_id: "4" } as Golden;
+    (map.policy_source as Json).basis = "review_spec";
+    map.resources = [{ resource_type: "candidate_30", sharing: "owner_only", confirmable: true }];
+    map.cells = (map.cells as Json[])
+      .filter((c) => c.resource_type === "document")
+      .map((c) => ({ ...c, resource_type: "candidate_30" }));
+    const raw = followups();
+    (raw.followups as Json[])[0].map = map;
+    (raw.followups as Json[]).pop();
+    serve(new ApiError(409, "product_access_map_no_declaration"), raw);
+    render(<ProductAccessMapSection taskId="9" active />);
+    const first = await screen.findByRole("region", { name: "후속 검토 지도 후보 #30" });
+    expect(first).toHaveTextContent("출처: 재현 검증 기준");
+    expect(first).not.toHaveTextContent("출처: 정책 선언");
+    const table = within(first).getByRole("table", { name: /제품 접근통제 격자/ });
+    const row = within(table).getByRole("row", { name: /후보 #30 조회 객체/ });
+    expect(row).toHaveTextContent("소유자만(재현 검증 기준)");
+    expect(row).toHaveTextContent("취약 확정");
+    // 알 수 없는 출처 값은 받지 않는다
+    (map.policy_source as Json).basis = "model";
+    expect(() => parseProductAccessMap(map, "4")).toThrow();
+  });
+
   it("후속 회차가 없으면 구획을 덧붙이지 않고, 목록을 못 읽으면 본 지도와 따로 경고한다", async () => {
     serve(cases.completed);
     const a = render(<ProductAccessMapSection taskId={cases.completed.task_id} active />);

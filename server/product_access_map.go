@@ -26,9 +26,11 @@ const (
 	productAccessMapForbidden          = "product_access_map_forbidden"
 	productAccessMapBindingUnavailable = "product_access_map_binding_unavailable"
 	productAccessMapNoDeclaration      = "product_access_map_no_declaration"
-	productAccessMapRolesUndeclared    = "product_access_map_roles_undeclared"
-	productAccessMapIntegrityFailed    = "product_access_map_integrity_failed"
-	productAccessMapUnavailable        = "product_access_map_unavailable"
+	// productAccessMapBasisDeclaration은 운영자 정책 선언 동결본에서 축을 만든 지도다(이전 호환).
+	productAccessMapBasisDeclaration = "declaration"
+	productAccessMapRolesUndeclared  = "product_access_map_roles_undeclared"
+	productAccessMapIntegrityFailed  = "product_access_map_integrity_failed"
+	productAccessMapUnavailable      = "product_access_map_unavailable"
 
 	productMapRoleOwner = "owner"
 	productMapRoleCross = "cross"
@@ -58,6 +60,8 @@ const (
 type productAccessMapPolicy struct {
 	Ref          string `json:"ref"`
 	DigestSHA256 string `json:"digest_sha256"`
+	// Basis는 축의 출처다: declaration(운영자 정책 선언 동결본, 이전 호환) · review_spec(검토 명세로 만든 계획 선언 동결본, §2.1).
+	Basis string `json:"basis"`
 }
 
 type productAccessMapPrincipal struct {
@@ -212,7 +216,8 @@ func assembleProductAccessMap(taskID, exploration int64, rows []verdictDetailRow
 	}
 
 	env := productAccessMapEnvelope{Format: productAccessMapFormat, TaskID: strconv.FormatInt(taskID, 10), SourceKind: db.E3SourceProduct,
-		Axis: productAccessMapAxis, PolicySource: productAccessMapPolicy{Ref: verdictDetailProductPolicyRefPrefix + got.jobID, DigestSHA256: src.SHA256},
+		Axis: productAccessMapAxis, PolicySource: productAccessMapPolicy{Ref: verdictDetailProductPolicyRefPrefix + got.jobID, DigestSHA256: src.SHA256,
+			Basis: productAccessMapBasis(src.Basis)},
 		Principals: []productAccessMapPrincipal{{Label: src.OwnerAccountLabel, Role: productMapRoleOwner}, {Label: src.CrossAccountLabel, Role: productMapRoleCross}},
 		Resources:  make([]productAccessMapResource, 0, len(src.Types)), HiddenRecords: hidden, Cells: make([]productAccessMapCell, 0, 2*len(src.Types))}
 	if conf != nil && conf.Present {
@@ -347,4 +352,12 @@ func productMapList(values []string) []string {
 		return []string{}
 	}
 	return values
+}
+
+// productAccessMapBasis는 동결본 출처 값을 지도 응답 값으로 옮긴다. 빈 값(운영자 선언)은 declaration이다.
+func productAccessMapBasis(basis string) string {
+	if basis == diagnosisprep.PolicyBasisReviewSpec {
+		return basis
+	}
+	return productAccessMapBasisDeclaration
 }

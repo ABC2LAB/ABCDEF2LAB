@@ -25,6 +25,8 @@ import {
   type ProductMapState,
   type ProductMapTally,
   productMapCellLabel,
+  productMapResourceLabel,
+  productMapSharingText,
   productMapTally,
 } from "../../live/productAccessMap";
 import { CONFIRMATION_TEXT, EVIDENCE_SEAL_TEXT } from "../../live/productVerdicts";
@@ -217,7 +219,10 @@ export function ProductMapSummary({ map, reload }: { map: ProductAccessMap; relo
   return (
     <>
       <p className={s.help}>
-        <span className={s.pill}>제품</span> {`출처: 정책 선언 ${map.policySource.ref} / 수평(종류 × A/B)`}
+        <span className={s.pill}>제품</span>{" "}
+        {map.policySource.basis === "review_spec"
+          ? "출처: 재현 검증 기준(후보 비교 기준 · 쓴 시험 계정) / 수평(후보 객체 × 소유 / 교차)"
+          : "출처: 정책 선언 / 수평(종류 × A/B)"}
         {c ? (
           <>
             {` / ${CONFIRMATION_TEXT[c.status]}`}
@@ -283,8 +288,8 @@ export function ProductMapGrid({ map, reload }: { map: ProductAccessMap; reload:
             {map.resources.map((r) => (
               <tr key={r.resourceType}>
                 <th scope="row" style={thRow} className={s.mono}>
-                  {r.resourceType}
-                  <small style={roleSmall}>{r.sharing === "shared" ? "공유 선언" : "소유자 전용 선언"}</small>
+                  {productMapResourceLabel(map.policySource.basis, r.resourceType)}
+                  <small style={roleSmall}>{productMapSharingText(map.policySource.basis, r.sharing)}</small>
                 </th>
                 {(["owner", "cross"] as const).map((role) => {
                   const cell = map.cells.find((x) => x.resourceType === r.resourceType && x.role === role);
