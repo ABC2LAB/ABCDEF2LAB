@@ -1196,7 +1196,8 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 			runRound("heartbeat")
 		}
 		// 미룬 깨움은 계획하지 않았으니 앞서 건 정기 깨움(멈춤 재확인 포함)을 그대로 둔다. Worker가 자주 끝나도 정기 깨움이
-		// 마지막 실제 라운드부터 재는 안전망으로 남는다.
+		// 마지막 실제 라운드부터 재는 안전망으로 남고, 대기 의도를 미리 채운다(5차 Juice Shop 회차에서 정기 라운드 6번이 Worker가
+		// 돌린 의도 절반을 냈고 Worker 사이 빈 시간은 0초였다).
 		if roundDeferred {
 			continue
 		}
