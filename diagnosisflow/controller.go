@@ -34,11 +34,8 @@ type Controller struct {
 	// 메서드·경로를 다시 보내지 않는다(다른 명령·다른 intent여도). 상태를 확인하는 장치가 없어 회차 끝까지 유지한다
 	// (CLAUDE.md "결과 불명 쓰기는 자동으로 다시 보내지 않는다", 계약 run-outcome-states 열린 항목 3, #525 리뷰).
 	uncertainWrites map[string]bool
-	// floorCache는 끝점 ID별 압축 바닥 크기(받을 때 잰 값)다. 끝점 바이트 절단 검사가 받을 때마다 목록 전체를 다시
-	// 직렬화하지 않게 한다. 받은 뒤 늘어나는 몫은 endpointGrowthReserve가 덮는다. 저장 기록에는 남기지 않는다.
-	floorCache map[string]int
-	origin     string
-	nativePath string
+	origin          string
+	nativePath      string
 	// 문서별 <base href> 해석 결과. 초기 탐색 안에서만 쓰므로 저장하지 않는다.
 	documentBases map[string]documentBase
 	// ledger는 이 회차가 사건 원장에 남기는지다(New에서 한 번 정한다). pendingLog는 순번을 매겼지만 아직 저장하지 못한 원장
@@ -62,7 +59,7 @@ func New(ctx context.Context, b Binding, store Store) (*Controller, error) {
 			return nil, ErrDenied
 		}
 	}
-	c := &Controller{binding: b, store: store, changed: make(chan struct{}), attempts: map[string]bool{}, uncertainWrites: map[string]bool{}, floorCache: map[string]int{}, origin: u.Scheme + "://" + u.Host}
+	c := &Controller{binding: b, store: store, changed: make(chan struct{}), attempts: map[string]bool{}, uncertainWrites: map[string]bool{}, origin: u.Scheme + "://" + u.Host}
 	c.record = Record{Owner: b.Owner, Commands: map[string]commandReceipt{}, Snapshot: Snapshot{Format: Version, JobID: b.JobID, TaskID: b.TaskID, RunRef: b.RunRef, SourceDigest: b.SourceDigest, Mode: b.Mode, ReversibleWrites: b.ReversibleWrites, Commands: []Command{}, Stage: "crawling", Limits: b.Limits, Endpoints: []Endpoint{}, Events: []Event{}}}
 	path, ok := canonicalPath(u)
 	if !ok {
@@ -450,24 +447,14 @@ func (c *Controller) addLocked(method, path, kind, source, from string) *Endpoin
 	}
 	in, change := c.endpointScope(method, path, kind, source)
 	e := Endpoint{ID: endpointID(c.origin, method, path), Method: method, Path: path, Kind: kind, Source: source, From: from, InScope: in, Change: change}
-	// 개수 상한(설치 max_endpoints ≤ 256)과 공개 투영 바이트 중 먼저 닿는 쪽에서 자른다. 범위 안 발견은 범위 밖·미방문·
-	// 미선택 끝점 자리를 대신 쓸 수 있다(바꿔도 바이트 안에 들 때만).
-	full := len(c.record.Snapshot.Endpoints) >= c.binding.Limits.MaxEndpoints
-	floor, fits := 0, false
-	if !full {
-		floor, fits = c.endpointFitsLocked(-1, e)
-	}
-	if !fits {
+	// 엔진 목록은 개수 상한(설치 max_endpoints ≤ 256)으로만 자른다. 화면·저장 투영 바이트(48KiB)는 투영에서만 따로 자른다
+	// (compactProjection). 예전에는 받을 때 투영 바이트로도 잘라 진단 대상(선택·모델 목록·시험 범위 자산)까지 약 120개로
+	// 묶였다(2026-12-14 Juice Shop 회차 67개 생략). 범위 안 발견은 범위 밖·미방문·미선택 끝점 자리를 대신 쓸 수 있다.
+	if len(c.record.Snapshot.Endpoints) >= c.binding.Limits.MaxEndpoints {
 		c.record.Snapshot.Counts.Omitted++
 		if in {
-			// 지금처럼 첫 자리 하나만 본다(받을 때마다 바이트를 재는 횟수를 일정하게).
 			for i, old := range c.record.Snapshot.Endpoints {
 				if !old.InScope && !old.Selected && !old.Visited {
-					if floor, fits = c.endpointFitsLocked(i, e); !fits {
-						return nil
-					}
-					delete(c.floorCache, old.ID)
-					c.floorCache[e.ID] = floor
 					c.record.Snapshot.Endpoints[i] = e
 					return &c.record.Snapshot.Endpoints[i]
 				}
@@ -475,65 +462,14 @@ func (c *Controller) addLocked(method, path, kind, source, from string) *Endpoin
 		}
 		return nil
 	}
-	c.floorCache[e.ID] = floor
 	c.record.Snapshot.Endpoints = append(c.record.Snapshot.Endpoints, e)
 	return &c.record.Snapshot.Endpoints[len(c.record.Snapshot.Endpoints)-1]
 }
 
-// setFromLocked는 끝점의 발견 위치(From)를 바꾼다. From은 압축에서 지우지 않는 칸(크롤 문서 기준)이라 바꾼 끝점의
-// 바닥 크기를 다시 잰다. 문자열 길이가 아니라 직렬화·경로 가림 기준이다(`&`는 JSON에서 `\u0026` 6바이트가 되고, 가림은
-// 같은 길이 경로를 `[REDACTED]`로 늘릴 수 있음, #639 리뷰). 바닥 크기가 기억한 값보다 커지면 공개 투영 바이트 안일 때만
-// 바꾸고, 넘으면 이전 값을 둔다. 바꾸면 기억한 바닥 크기도 새 값으로 둔다.
+// setFromLocked는 끝점의 발견 위치(From, 크롤 문서 기준)를 바꾼다. 투영 바이트는 투영에서 따로 맞추므로(compactProjection)
+// 여기서는 재지 않는다.
 func (c *Controller) setFromLocked(e *Endpoint, from string) {
-	if from == e.From {
-		return
-	}
-	updated := *e
-	updated.From = from
-	floor := endpointFloorBytes(updated)
-	for i := range c.record.Snapshot.Endpoints {
-		if &c.record.Snapshot.Endpoints[i] != e {
-			continue
-		}
-		if cached, ok := c.floorCache[e.ID]; !ok || floor > cached {
-			if _, fits := c.endpointFitsLocked(i, updated); !fits {
-				return
-			}
-		}
-		c.floorCache[e.ID] = floor
-		break
-	}
 	e.From = from
-}
-
-// endpointFitsLocked는 끝점 목록에 e를 더하거나(i < 0) i번째를 e로 바꿨을 때, 공개 투영을 끝까지 덜어 낸 바닥
-// 크기에 끝점마다 늘 수 있는 몫과 목록 밖 칸이 늘 수 있는 몫을 더해도 MaxProjectionBytes 안인지와 e의 바닥 크기다.
-// 이 안이면 뒤에 관찰이 붙어도 compactProjection이 투영을 상한 안으로 줄일 수 있다(목록이 화면·IPC·저장 기록에 늘
-// 들어감). 다른 끝점은 받을 때 잰 바닥 크기(floorCache)를 더한다(JSON 배열은 원소 직렬화 + 쉼표).
-func (c *Controller) endpointFitsLocked(i int, e Endpoint) (int, bool) {
-	if c.floorCache == nil {
-		c.floorCache = map[string]int{}
-	}
-	floor := endpointFloorBytes(e)
-	eps := c.record.Snapshot.Endpoints
-	n := len(eps)
-	total := snapshotBaseFloorBytes(c.record.Snapshot) + floor
-	for j := range eps {
-		if j == i {
-			continue
-		}
-		cached, ok := c.floorCache[eps[j].ID]
-		if !ok {
-			cached = endpointFloorBytes(eps[j])
-			c.floorCache[eps[j].ID] = cached
-		}
-		total += cached
-	}
-	if i < 0 {
-		n++
-	}
-	total += max(n-1, 0) + endpointGrowthReserve*n + snapshotGrowthReserve
-	return floor, total <= MaxProjectionBytes
 }
 
 // 번들에서 경로를 문자 그대로 확인하지 못한 후보다. 탐색 에이전트가 번들·문서에서 찾아 보고한 것
@@ -635,7 +571,11 @@ func (c *Controller) writeLocked(ctx context.Context, create bool, kind, method,
 		}
 	}
 
-	c.record.Snapshot = compactProjection(c.record.Snapshot)
+	// 저장 기록은 화면이 읽는 공개 투영과 같은 크기(48KiB)로 줄인 사본이다. 엔진 기록(c.record)은 줄이지 않는다: 끝점
+	// 목록·요청 모양은 선택·E② 판정·모델 목록·시험 범위 자산의 입력이라, 화면 크기 때문에 진단 대상이 빠지지 않게 한다.
+	// 저장 기록을 다시 읽어 엔진을 되살리는 길은 없다(끝난 회차의 화면·보고서만 읽음).
+	stored := clone(c.record)
+	stored.Snapshot = compactProjection(stored.Snapshot)
 	entries := make([]LogEntry, len(c.pendingLog))
 	for i, e := range c.pendingLog {
 		e.Revision = c.record.Snapshot.Revision
@@ -643,9 +583,9 @@ func (c *Controller) writeLocked(ctx context.Context, create bool, kind, method,
 	}
 	var err error
 	if create {
-		err = c.store.Create(ctx, clone(c.record), entries)
+		err = c.store.Create(ctx, stored, entries)
 	} else {
-		err = c.store.Save(ctx, old, clone(c.record), entries)
+		err = c.store.Save(ctx, old, stored, entries)
 	}
 	if err == nil {
 		c.pendingLog = nil
@@ -1260,11 +1200,11 @@ func (c *Controller) SelectedData() string {
 	return string(raw)
 }
 
-// MaxSelectedDataBytes는 모델 지시(Planner 목표·Worker 입력)에 넣는 고른 끝점 데이터의 바이트 상한이다. 공개 끝점 목록이
-// 이미 공개 투영 바이트(MaxProjectionBytes)로 잘려 들어오고, 모델 행은 공개 행보다 칸이 적으므로 같은 값이면 고른 끝점이
-// 전부 들어간다(공식 측정 프로토콜 고정 초안 §5, 2026-11-17 결정). 승인 범위 안 끝점을 모델이 모른 채 도는 일을 없애려는
-// 것이다. 공개 상한을 거치지 않은 목록이 생기면 뒤쪽(추정) 행부터 덜고 빠진 수를 남기는 장치는 그대로 둔다.
-const MaxSelectedDataBytes = MaxProjectionBytes
+// MaxSelectedDataBytes는 모델 지시(Planner 목표·Worker 입력)에 넣는 고른 끝점 데이터의 바이트 상한이다(공식 측정
+// 프로토콜 고정 초안 §5, 2026-11-17 결정 48KiB). 화면 투영 상한과 값은 같지만 따로 둔다: 엔진 끝점 목록은 이제 투영
+// 바이트로 잘리지 않으므로(2026-12-15) 고른 끝점이 많으면 넘칠 수 있고, 그때는 뒤쪽(추정) 행부터 덜고 빠진 수를
+// counts.model_omitted와 지시 문장에 남긴다. 빠진 끝점도 허용 판정·시험 범위에는 그대로다.
+const MaxSelectedDataBytes = 48 << 10
 
 // recordModelOmittedLocked는 선택이 정해질 때 모델 목록에서 빠지는 고른 끝점 수를 스냅숏에 남긴다.
 func (c *Controller) recordModelOmittedLocked() {

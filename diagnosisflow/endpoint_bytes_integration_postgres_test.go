@@ -14,22 +14,23 @@ import (
 	"github.com/Autumn-27/artex/e2runner"
 )
 
-// 끝점 바이트 절단 프로세스 안 통합 시험(사용자 결정 2026-11-17: 공식 Juice Shop 회차에서 처음 확인하지 않는다).
-// 합성 발견 약 300개를 제품이 쓰는 실제 입구 순서로 실제 컨트롤러에 넣는다.
+// 끝점 목록·투영 분리 프로세스 안 통합 시험(사용자 결정 2026-11-17: 공식 Juice Shop 회차에서 처음 확인하지 않는다,
+// 2026-12-15 엔진 목록과 화면·저장 투영 분리). 합성 발견 약 300개를 제품이 쓰는 실제 입구 순서로 실제 컨트롤러에 넣는다.
 //   - exploration: 탐색 프로필(server/exploration_pipeline.go) 순서. BindExploration → CrawlExploration(서버 정적 fetch,
 //     HTML 링크) → 발견 보고(ReportStatic, 추정 출처) → 경계 관찰(ReportObserved, 브라우저 XHR) → FinishExploration.
 //   - crawl: 탐색 없는 진단(agent/e2_http.go의 Workflow.Crawl). 발견 보고(추정 출처) → Crawl(HTML 링크).
 //
-// 받기(공개 목록 바이트 절단) → 공개 투영 → 자동 선택 → 모델 목록(SelectedData·Instructions) → PostgreSQL 저장 기록을
-// 거치고, 다른 연결로 다시 읽어 확인한다.
+// 받기(엔진 목록 개수 상한) → 공개 투영(바이트 절단) → 자동 선택 → 모델 목록(SelectedData·Instructions) → PostgreSQL 저장
+// 기록을 거치고, 다른 연결로 다시 읽어 확인한다.
 //
-//	(1) counts.omitted가 저장 기록에 남고 공개 목록에서 실제로 빠진 수와 같다. 모델 목록 상한이 공개 투영 상한과 같아
-//	    (§5 결정) 공개 목록에 남은 고른 끝점은 전부 모델에 가고 counts.model_omitted는 0이다.
-//	(2) 모델 목록이 #610 순서를 따른다: 관찰 출처를 앞에, 추정 출처를 뒤에 둔다(방어용 잘림은 뒤쪽부터, controller_test).
+//	(1) 엔진 목록은 개수 상한까지 받고 counts.omitted = 받으려 한 발견 − 엔진 목록이다. 저장 기록(투영)은 끝점 일부만 싣고
+//	    counts.projection_omitted = 엔진 목록 − 저장 목록이다.
+//	(2) 모델 목록은 엔진의 고른 끝점을 #610 순서(관찰 출처 앞, 추정 출처 뒤)로 싣고, 자기 상한에 넘치면 뒤쪽부터 빼며
+//	    행 + counts.model_omitted = 엔진의 고른 끝점이다.
 //	(3) 모델 입력(SelectedData)은 MaxSelectedDataBytes, 공개 투영은 MaxProjectionBytes, 저장 기록은 128KiB 안이다.
 //
-// counts.omitted·model_omitted는 진단 흐름 저장 기록(diagnosis_workflows)에 있다. 실행 결과 기록(first_diagnosis_run_v1)
-// 에는 이 칸이 없다.
+// counts.omitted·projection_omitted·model_omitted는 진단 흐름 저장 기록(diagnosis_workflows)에 있다. 실행 결과 기록
+// (first_diagnosis_run_v1)에는 이 칸이 없다.
 func TestEndpointByteCutThroughControllerProjectionModelListAndStore(t *testing.T) {
 	dsn := os.Getenv("ARTEX_FIRST_DIAGNOSIS_ROLE_TEST_DSN")
 	if dsn == "" || os.Getenv("ARTEX_FIRST_DIAGNOSIS_ROLE_TEST_OWNED") != "1" {
@@ -43,7 +44,7 @@ func TestEndpointByteCutThroughControllerProjectionModelListAndStore(t *testing.
 	if err := Migrate(t.Context(), pool.DB); err != nil {
 		t.Fatal("workflow migration failed")
 	}
-	// 경로를 길게 해 공개 목록(48KiB)에 관찰·추정 출처가 함께 남고, 모델 목록(16KiB)만 넘치게 한다.
+	// 경로를 길게 해 공개 투영(48KiB)이 넘치게 한다. 엔진 목록에는 관찰·추정 출처가 함께 남는다.
 	pad := strings.Repeat("x", 50)
 	linkPath := func(i int) string {
 		return fmt.Sprintf("/read/catalog/sections/observed-section-entry-%s-%03d", pad, i)
@@ -163,12 +164,18 @@ func checkByteCut(t *testing.T, dsn string, c *Controller, binding Binding, disc
 	if s.Stage != "diagnosing" {
 		t.Fatalf("stage %q", s.Stage)
 	}
-	// (1) 잘린 수 = 받으려 한 서로 다른 발견 − 공개 목록.
-	if s.Counts.Omitted == 0 || int(s.Counts.Omitted) != discovered-len(s.Endpoints) {
-		t.Fatalf("counts.omitted=%d, discovered=%d, public=%d", s.Counts.Omitted, discovered, len(s.Endpoints))
+	// (1) 엔진 목록은 개수 상한까지, 저장 기록은 투영만.
+	if s.Counts.Found != MaxWorkflowEndpoints || int(s.Counts.Omitted) != discovered-s.Counts.Found {
+		t.Fatalf("counts.found=%d counts.omitted=%d, discovered=%d", s.Counts.Found, s.Counts.Omitted, discovered)
 	}
+	if s.Counts.ProjectionOmitted == 0 || len(s.Endpoints)+int(s.Counts.ProjectionOmitted) != s.Counts.Found {
+		t.Fatalf("stored endpoints %d + projection_omitted %d != found %d", len(s.Endpoints), s.Counts.ProjectionOmitted, s.Counts.Found)
+	}
+	c.mu.Lock()
+	engine := clone(c.record).Snapshot
+	c.mu.Unlock()
 	var observedSel, inferredSel []string
-	for _, e := range s.Endpoints {
+	for _, e := range engine.Endpoints {
 		if !e.Selected {
 			continue
 		}
@@ -184,11 +191,14 @@ func checkByteCut(t *testing.T, dsn string, c *Controller, binding Binding, disc
 		t.Fatal("model endpoint list is not JSON", err)
 	}
 	selected := len(observedSel) + len(inferredSel)
-	// 모델 목록 상한이 공개 투영 상한과 같아(§5 결정) 공개 목록에 남은 고른 끝점은 전부 모델에 간다.
-	if s.Counts.ModelOmitted != 0 || len(rows) != selected || strings.Contains(c.Instructions(), "left out") {
+	// (2) 모델 목록은 엔진의 고른 끝점 전부를 본다(투영과 무관). 넘친 행 수는 저장 기록에도 같다.
+	if len(rows)+int(s.Counts.ModelOmitted) != selected {
 		t.Fatalf("counts.model_omitted=%d, selected=%d, model rows=%d", s.Counts.ModelOmitted, selected, len(rows))
 	}
-	// (2) 모델 목록은 (관찰 출처 ++ 추정 출처)의 앞부분이다. 저장 순서와 관계없이 관찰 출처가 앞선다.
+	if (s.Counts.ModelOmitted == 0) == strings.Contains(c.Instructions(), "left out") {
+		t.Fatalf("instructions disagree with counts.model_omitted=%d", s.Counts.ModelOmitted)
+	}
+	// 모델 목록은 (관찰 출처 ++ 추정 출처)의 앞부분이다. 엔진 순서와 관계없이 관찰 출처가 앞선다.
 	if len(observedSel) == 0 || len(inferredSel) == 0 {
 		t.Fatalf("fixture must select both sources: observed=%d inferred=%d rows=%d", len(observedSel), len(inferredSel), len(rows))
 	}
@@ -198,9 +208,9 @@ func checkByteCut(t *testing.T, dsn string, c *Controller, binding Binding, disc
 			t.Fatalf("model row %d is %v, want %s (#610 order)", i, r["endpoint_ref"], want[i])
 		}
 	}
-	// 저장 순서에서 추정 출처 뒤에 관찰 출처가 와야 순서 검사가 의미 있다(모델 목록이 다시 줄 세움).
+	// 엔진 순서에서 추정 출처 뒤에 관찰 출처가 와야 순서 검사가 의미 있다(모델 목록이 다시 줄 세움).
 	reordered, seenInferred := false, false
-	for _, e := range s.Endpoints {
+	for _, e := range engine.Endpoints {
 		if e.Selected && inferredSource(e.Source) {
 			seenInferred = true
 		} else if e.Selected && seenInferred {
@@ -228,6 +238,6 @@ func checkByteCut(t *testing.T, dsn string, c *Controller, binding Binding, disc
 	if len(record) > 128<<10 {
 		t.Fatalf("stored record %d bytes > 128KiB", len(record))
 	}
-	t.Logf("discovered=%d public=%d omitted=%d selected=%d(observed %d, inferred %d) model_rows=%d model_omitted=%d model_bytes=%d record_bytes=%d",
-		discovered, len(s.Endpoints), s.Counts.Omitted, selected, len(observedSel), len(inferredSel), len(rows), s.Counts.ModelOmitted, len(data), len(record))
+	t.Logf("discovered=%d engine=%d omitted=%d public=%d projection_omitted=%d selected=%d(observed %d, inferred %d) model_rows=%d model_omitted=%d model_bytes=%d record_bytes=%d",
+		discovered, s.Counts.Found, s.Counts.Omitted, len(s.Endpoints), s.Counts.ProjectionOmitted, selected, len(observedSel), len(inferredSel), len(rows), s.Counts.ModelOmitted, len(data), len(record))
 }

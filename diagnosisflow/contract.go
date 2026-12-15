@@ -35,9 +35,10 @@ type Limits struct {
 // 같은 256으로 둔다(VAmPI 실제 회차 24b).
 const MaxWorkflowPages = 256
 
-// MaxWorkflowEndpoints는 공개 끝점 목록(모델 지시·화면 선택 목록)의 개수 코드 상한이다. 송신량이 아니라 발견만
-// 자르는 상한이라 탐색 인벤토리 상한과 같은 256으로 두고, 실제로는 목록이 공개 투영(MaxProjectionBytes 48KiB)에
-// 들어가는 만큼만 받는다(endpointFitsLocked, 개발 계획 "끝점 바이트 절단"). 넘쳐 빠진 수는 counts.omitted에 남는다.
+// MaxWorkflowEndpoints는 엔진 끝점 목록(선택·E② 판정·모델 지시·시험 범위 자산의 입력)의 개수 코드 상한이다. 송신량이
+// 아니라 발견만 자르는 상한이라 탐색 인벤토리 상한과 같은 256으로 둔다. 넘쳐 빠진 수는 counts.omitted에 남는다. 화면·저장
+// 투영(MaxProjectionBytes 48KiB)은 이 목록에서 따로 자르고(compactProjection) 그 수는 counts.projection_omitted에 남는다.
+// 예전에는 받을 때 투영 바이트로 잘라 진단 대상까지 줄었다(2026-12-15 분리).
 const MaxWorkflowEndpoints = 256
 
 func (l Limits) Valid() bool {
@@ -105,6 +106,9 @@ type Counts struct {
 	// 고른 끝점 중 모델 지시 목록의 바이트 상한(MaxSelectedDataBytes) 때문에 빠진 수다. 회차 결과에 늘 남긴다
 	// (2026-11-16 사용자 결정, 공식 프로토콜 고정 전에 상한을 다시 정한다).
 	ModelOmitted uint64 `json:"model_omitted,omitempty"`
+	// 엔진 목록에는 있지만 화면·저장 투영(48KiB)에서 뺀 끝점 수다. 투영에만 있는 칸이다: 엔진 기록에서는 늘 0이고 투영할
+	// 때마다 다시 센다. 빠진 끝점도 선택·판정·모델 목록·시험 범위에는 그대로 쓴다.
+	ProjectionOmitted uint64 `json:"projection_omitted,omitempty"`
 }
 type Command struct {
 	Key       string `json:"key"`

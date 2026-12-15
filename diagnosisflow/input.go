@@ -3,6 +3,7 @@ package diagnosisflow
 import (
 	"encoding/json"
 	"net/url"
+	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -114,43 +115,76 @@ func boundedStatus(status int) int {
 	return 0
 }
 
-// 끝점 하나가 받은 뒤 늘 수 있는 바닥 크기(관찰 세부를 지운 꼴)의 여유다. 상태 코드·방문·선택·중복 수·종류·출처
-// 갱신과 발견 확신 표시가 붙는 몫(실측 최대 약 70바이트)보다 넉넉하게 잡는다.
-const endpointGrowthReserve = 96
-
-// 끝점 목록 밖 공개 투영 칸(명령 영수증 32개·건수·현재 경로·실패 사유 등)이 늘 수 있는 몫이다.
-const snapshotGrowthReserve = 8 << 10
-
 func stripObservationDetail(e *Endpoint) {
 	e.Request, e.Response, e.QueryKeys, e.BodyKeys, e.ContentType = "", "", nil, nil, ""
 	e.CallRef, e.ObservationError, e.Transport, e.ExplorationSessionRef, e.ExplorationSeq = "", "", "", "", 0
 }
 
-// endpointFloorBytes는 끝점 하나를 compactProjection이 끝까지 덜어 낸 꼴로 직렬화한 크기다. 저장 기록 그대로와
-// 공개 투영(Project의 safePath — 2026-11-26 DLP 폐기 뒤로는 그대로) 중 큰 쪽이다.
-func endpointFloorBytes(e Endpoint) int {
-	stripObservationDetail(&e)
-	raw, _ := json.Marshal(e)
-	e.Path, e.From = safePath(e.Path), safePath(e.From)
-	projected, _ := json.Marshal(e)
-	return max(len(raw), len(projected))
+// projectionKeepRank는 공개 투영이 끝점을 덜 때 남기는 순서다(클수록 오래 남는다). 고른 끝점 → 범위 안 → 방문 →
+// 관찰한 API 순이다. 범위 밖·추정·정적 자원 끝점이 먼저 빠진다(계약: 미방문 범위 밖보다 적격 범위 안을 우선 보존).
+func projectionKeepRank(e Endpoint) int {
+	rank := 0
+	if e.Selected {
+		rank += 8
+	}
+	if e.InScope {
+		rank += 4
+	}
+	if e.Visited {
+		rank += 2
+	}
+	if !inferredSource(e.Source) && !coverageStaticPath(e.Path) {
+		rank++
+	}
+	return rank
 }
 
-// snapshotBaseFloorBytes는 끝점 목록을 빈 배열로 둔 압축 바닥 크기다(활동·계획·사건 없음). 저장 그대로와 공개 투영
-// (safePath, 지금은 그대로) 중 큰 쪽이다.
-func snapshotBaseFloorBytes(s Snapshot) int {
-	s.Activity, s.Plan, s.Events, s.Endpoints = nil, nil, nil, []Endpoint{}
-	raw, _ := json.Marshal(s)
-	s.CurrentPath = safePath(s.CurrentPath)
-	projected, _ := json.Marshal(s)
-	return max(len(raw), len(projected))
+// dropProjectionEndpoints는 투영 목록에서 over 바이트 이상을 덜어 낸다. 남기는 순서가 낮은 끝점부터, 같은 순서면 나중에
+// 받은 끝점부터 뺀다. 남은 끝점의 순서는 그대로다. 뺀 수는 투영의 projection_omitted에만 남는다: 엔진 목록(선택·E② 판정·
+// 모델 목록·시험 범위)은 이 투영과 따로 있어 그대로다(2026-12-14 Juice Shop 회차에서 48KiB 화면 투영이 진단 대상 끝점을
+// 67개 자름). 뺄 끝점이 없으면 거짓이다.
+func dropProjectionEndpoints(s *Snapshot, over int) bool {
+	if len(s.Endpoints) == 0 || over <= 0 {
+		return false
+	}
+	order := make([]int, len(s.Endpoints))
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(a, b int) bool {
+		ra, rb := projectionKeepRank(s.Endpoints[order[a]]), projectionKeepRank(s.Endpoints[order[b]])
+		if ra != rb {
+			return ra < rb
+		}
+		return order[a] > order[b]
+	})
+	drop := map[int]bool{}
+	for _, i := range order {
+		if over <= 0 {
+			break
+		}
+		raw, _ := json.Marshal(s.Endpoints[i])
+		over -= len(raw) + 1 // 배열 원소 하나와 쉼표 하나
+		drop[i] = true
+	}
+	kept := make([]Endpoint, 0, len(s.Endpoints)-len(drop))
+	for i, e := range s.Endpoints {
+		if !drop[i] {
+			kept = append(kept, e)
+		}
+	}
+	s.Endpoints = kept
+	s.Counts.ProjectionOmitted += uint64(len(drop))
+	return true
 }
 
-// Only optional observation detail is trimmed. Scope, selected IDs and command
-// receipts stay intact; clipping is explicit and never grants authority.
+// Only optional observation detail is trimmed first. Scope, selected IDs and command
+// receipts stay intact; clipping is explicit and never grants authority. When the
+// endpoint list alone still exceeds the projection, low-priority endpoints leave the
+// projection only (dropProjectionEndpoints); the engine list keeps them.
 func compactProjection(s Snapshot) Snapshot {
-	fits := func() bool { raw, _ := json.Marshal(s); return len(raw) <= MaxProjectionBytes }
-	for !fits() {
+	size := func() int { raw, _ := json.Marshal(s); return len(raw) }
+	for size() > MaxProjectionBytes {
 		s.DetailTruncated = true
 		switch {
 		case len(s.Activity) > 0:
@@ -180,7 +214,7 @@ func compactProjection(s Snapshot) Snapshot {
 				}
 			}
 			// 그래도 넘으면 관찰 세부(호출 참조·관찰 오류·전송 방식·탐색 세션 참조)를 지운다. 범위·선택·크롤 문서 기준
-			// (From)에는 쓰지 않는다. 끝점을 받을 때 이 바닥 크기로 자리를 재므로(endpointFitsLocked) 여기까지 오면 맞는다.
+			// (From)에는 쓰지 않는다.
 			if !changed {
 				for i := range s.Endpoints {
 					e := &s.Endpoints[i]
@@ -190,7 +224,8 @@ func compactProjection(s Snapshot) Snapshot {
 					}
 				}
 			}
-			if !changed {
+			// 그래도 넘으면 투영 목록에서만 끝점을 뺀다(엔진 목록은 그대로).
+			if !changed && !dropProjectionEndpoints(&s, size()-MaxProjectionBytes) {
 				return s
 			}
 		}
