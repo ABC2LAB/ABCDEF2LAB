@@ -5,7 +5,8 @@
 //    실행 중에도 오고, 다시 로그인으로 값이 바뀌면 시각도 바뀐다 — 점검 상태 2초 조회를 그대로 따라 갱신된다. 칸이 없으면
 //    (계정을 안 쓰는 점검 · 인증 준비 전) 아무것도 띄우지 않는다. 라벨과 고정 결과만 보이고 사용자명 · 비밀번호 같은 값은 없다.
 // ② 로그인 방식 없음: 대상 계정 목록의 login_method_missing(#914). 자격은 저장됐는데 로그인 방식이 없으면 시험 계정으로 로그인하지
-//    않고 익명으로 점검한다 — 시험 계정 화면(로그인 방식 등록)으로 가는 버튼을 둔다. 목록을 못 읽으면 띄우지 않는다(단정하지 않음).
+//    않고 익명으로 점검한다. 목록을 못 읽으면 띄우지 않는다(단정하지 않음). 시험 계정 화면(로그인 방식 등록)으로 가던 버튼은 그
+//    화면과 같이 걷었다(사용자 12/15).
 
 import type { URLAccountAuth, URLAccountAuthResult } from "@/lib/diagnosis/diagnosis-url";
 import { readTargetAccountPresence } from "@/lib/diagnosis/target-account-presence";
@@ -14,8 +15,6 @@ import { cx } from "../../lib/cx";
 import { shortTimeOf } from "../../live/map";
 import { useNow } from "../../live/parts";
 import { usePoll } from "../../live/usePoll";
-import { useShell } from "../../shell";
-import { useWb } from "../../store";
 import { Icon } from "../../ui/icons";
 import s from "../../workbench.module.css";
 
@@ -144,31 +143,16 @@ export function LoginMethodMissingWarning({
   /** 이 점검이 이미 로그인을 시도했는가(account_auth 있음) — 그러면 지금 대상 설정 대신 위 인증 경고가 말한다(#941 최민준 P3) */
   authTried: boolean;
 }) {
-  const { goTo } = useShell();
-  const focusTargetOn = useWb((st) => st.focusTargetOn);
   const show = active && !authTried;
   const poll = usePoll((signal) => readTargetAccountPresence(targetUrl, signal), [targetUrl], {
     enabled: show,
   });
   const v = poll.data;
   if (!show || !v?.loginMethodMissing) return null;
-  const targetId = v.targetId;
   return (
     <div className={cx(s.note, s.warn)} role="note" aria-label="로그인 방식 없음" data-testid="login-method-warning">
       <Icon name="alert" />
       <span className={s["lv-grow"]}>로그인 방식이 없어 시험 계정으로 로그인하지 않고 점검합니다.</span>
-      {targetId ? (
-        <button
-          className={cx(s.btn, s.sm)}
-          type="button"
-          onClick={() => {
-            focusTargetOn(targetId);
-            goTo("classify");
-          }}
-        >
-          로그인 방식 등록
-        </button>
-      ) : null}
     </div>
   );
 }

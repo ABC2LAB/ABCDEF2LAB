@@ -5,16 +5,15 @@
 //   계정을 시험 · 실계정으로 따로 나누지 않는다. 등록 계정은 시험 계정만 넣도록 공지하고(사용자 책임), 서버는 자격이 저장된
 //   등록 계정을 회차에 결속한다(#967). 그래서 화면은 시험 표시 · 해제 · 표시 진술을 다루지 않는다. 서버가 아직 싣는
 //   classification · account_statement 칸은 읽지 않는다(표시 · 해제 API를 서버에서 걷는 것은 따로).
-// ※ 읽기: getProductTargets(대상 목록)·getAccounts(대상)·getTargetLogin(로그인 방식)=실 GET. 쓰기: registerAccount=실 POST,
-//   setTargetLogin(로그인 방식)·setAccountCredential(자격)=실 PUT, clearAccountCredential(그 계정 자격 철회)=실 DELETE.
+// ※ 읽기: getAccounts(대상)=실 GET. 쓰기: registerAccount=실 POST, setAccountCredential(자격) · setAccountRole(역할) ·
+//   setAccountVerificationOnly(검증 전용)=실 PUT. 대상 목록 · 대상 로그인 방식 · 자격 철회 읽기 · 쓰기는 시험 계정 화면(#classify)과
+//   같이 걷었다(사용자 12/15). 서버 API는 그대로다.
 // ※ 자격(setAccountCredential)은 이 seam 에서 유일하게 값을 보내는 쓰기다. 값은 인자로 받아 요청 본문에만 싣고 저장·반환·
 //   로그하지 않는다. 화면은 입력 칸 값을 보낼 때만 읽고 바로 비운다. 등록 여부는 목록의 credential_configured 로만 보인다.
 //   표현/데이터 분리 — 파싱은 전부 여기(seam), 화면은 그리기만.
 
 import { apiFetch } from "@/lib/diagnosis/api";
 import { validUTCInstant } from "@/lib/diagnosis/diagnosis-run-timing";
-
-import { dateTimeOf } from "./map";
 
 /** 대상에 등록된 계정 한 행. 자격 값은 응답에 없다 — 라벨 · 등록 여부만. */
 export type TargetAccount = {
@@ -222,59 +221,6 @@ export function parseLoginMethod(v: unknown): TargetLoginMethod | "invalid" | nu
   };
 }
 
-// ---------- login_method 화면 표시(§6-1-3 "화면에 어디까지 보일지는 화면 PR이 정한다") ----------
-
-/**
- * 계정 줄에 붙일 로그인 방법 꼬리표. 글 · 색 종류 · 마우스 설명만이고 값(아이디 · 비밀번호 · 세션 값)은 없다 — 서버 방법
- * 객체에 처음부터 값이 없다. tone: ok=검증됨 · learned=배움 · none=아직 없음 · unknown=읽지 못함.
- */
-export type LoginMethodBadge = { text: string; tone: "ok" | "learned" | "none" | "unknown"; title: string };
-
-const STAGE_TEXT = { exploration: "탐색", diagnosis: "진단" } as const;
-const CLEARED_TEXT = {
-  target_reapproved: "대상을 다시 승인해서 전에 배운 방법을 지웠습니다",
-  credential_changed: "자격을 다시 넣어서 전에 배운 방법을 지웠습니다",
-} as const;
-
-/** 방법 객체 → "POST /login · form · 세션 connect.sid". 칸 이름만이고 값은 없다 */
-function methodText(m: TargetLoginMethodObject): string {
-  const session = m.sessionNames.length ? ` / 세션 ${m.sessionNames.join(", ")}` : "";
-  return `${m.httpMethod} ${m.path} / ${m.format}${session}`;
-}
-
-/**
- * 계정 행 login_method → 꼬리표. 칸이 없으면(그 칸을 싣기 전 서버) null — 꼬리표를 두지 않는다. 자격이 없는 계정은 '자격 없음'
- * 꼬리표가 이미 말하므로 부르는 쪽이 자격 등록된 계정에만 붙인다.
- */
-export function loginMethodBadge(m: TargetAccount["loginMethod"]): LoginMethodBadge | null {
-  if (m === null) return null;
-  if (m === "invalid") {
-    return { text: "로그인 방법 확인 못 함", tone: "unknown", title: "서버가 보낸 로그인 방법 칸을 읽지 못했습니다" };
-  }
-  if (m.state === "none" || !m.learned || !m.method) {
-    return {
-      text: "로그인 방법 아직 없음",
-      tone: "none",
-      title: m.clearedReason
-        ? `${CLEARED_TEXT[m.clearedReason]}. 모델이 이 계정으로 다시 로그인에 성공하면 다시 배웁니다`
-        : "모델이 점검 중 이 계정으로 로그인에 성공하면 그 방법을 배웁니다",
-    };
-  }
-  const learned = `${STAGE_TEXT[m.learned.stage]} 단계에서 배움(${dateTimeOf(m.learned.at)}) / ${methodText(m.method)}`;
-  if (m.state === "verified" && m.verified) {
-    return {
-      text: "로그인 방법 검증됨",
-      tone: "ok",
-      title: `확정 단계에서 이 방법으로 다시 로그인해 확인했습니다(${dateTimeOf(m.verified.at)})\n${learned}`,
-    };
-  }
-  return {
-    text: "로그인 방법 배움",
-    tone: "learned",
-    title: `${learned}\n확정 단계에서 이 방법으로 다시 로그인에 성공하면 '검증됨'이 됩니다`,
-  };
-}
-
 // ---------- 실 API (읽기) ----------
 
 /** 계정 목록을 고를 승인된 대상. id 는 /api/product/targets/{id} 의 것. */
@@ -285,23 +231,6 @@ const ACCOUNT_LABEL = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 /** 서버와 같은 계정 라벨 형식 검사(화면 입력 사전 검증용). */
 export const isValidAccountLabel = (label: string): boolean => ACCOUNT_LABEL.test(label);
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
-const asStr = (v: unknown): string => (typeof v === "string" ? v : "");
-
-/**
- * 계정을 관리할 대상 목록(선택용). 실 라우트 GET /api/product/targets. 형식이 깨진 행은 버린다(fail-closed).
- * id·origin·state 만 읽는다(자격 없음).
- */
-export async function getProductTargets(): Promise<ProductTargetRef[]> {
-  const res = await apiFetch<unknown>("/api/product/targets", { cache: "no-store", redirect: "error" });
-  const rows = isObj(res) && Array.isArray(res.targets) ? res.targets : [];
-  const out: ProductTargetRef[] = [];
-  for (const t of rows) {
-    if (isObj(t) && typeof t.id === "string" && typeof t.origin === "string") {
-      out.push({ id: t.id, origin: t.origin, state: asStr(t.state) });
-    }
-  }
-  return out;
-}
 
 /**
  * 한 대상의 계정 목록. 실 라우트 GET /api/product/targets/{id}/accounts(ProductResponse.accounts).
@@ -371,169 +300,11 @@ export async function registerAccount(targetId: string, label: string): Promise<
   });
 }
 
-// ---------- 대상 로그인 방식·계정 자격 (계약 workbench-live-data §1, 계정 결정안 결정 2) ----------
+// ---------- 계정 자격 (계약 workbench-live-data §1, 계정 결정안 결정 2) ----------
 
-/**
- * 대상 로그인 방식(diagnosisprep.TargetLogin)의 화면 모양. 자격 값은 없다 — 경로·형식·필드 이름·세션 위치만.
- * 세션 위치는 쿠키 이름들(cookies) 또는 응답 JSON 칸 → 요청 헤더(jsonField·header·prefix) 중 하나다. 메서드는 서버가 POST만 받는다.
- */
-export type TargetLogin = {
-  path: string;
-  format: "form" | "json";
-  usernameField: string;
-  passwordField: string;
-  sessionKind: "cookies" | "header";
-  cookies: string[];
-  jsonField: string;
-  header: string;
-  prefix: string;
-};
-
-/** 빈 로그인 방식(입력 시작값). 저장할 수 있는 값이 아니다(경로·필드 이름이 비어 있음). */
-export const EMPTY_TARGET_LOGIN: TargetLogin = {
-  path: "",
-  format: "json",
-  usernameField: "",
-  passwordField: "",
-  sessionKind: "header",
-  cookies: [],
-  jsonField: "",
-  header: "Authorization",
-  prefix: "Bearer ",
-};
-
-// 서버(diagnosisprep.ValidTargetLogin)와 같은 형식 규칙. 경로가 그 대상의 승인 경로 접두 안인지는 서버만 본다.
-const LOGIN_FIELD = /^[A-Za-z0-9_.\-[\]]{1,64}$/;
-const COOKIE_NAME = /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$/;
-const HEADER_NAME = /^[A-Za-z0-9-]{1,64}$/;
-const JSON_SEGMENT = /^[A-Za-z0-9_-]{1,64}$/;
-const FORBIDDEN_SESSION_HEADER = new Set([
-  "host",
-  "cookie",
-  "content-length",
-  "transfer-encoding",
-  "connection",
-  "proxy-authorization",
-]);
-const MAX_LOGIN_PATH_BYTES = 512;
-const MAX_LOGIN_COOKIES = 8;
-const MAX_JSON_FIELD_SEGMENTS = 8;
-const MAX_PREFIX_BYTES = 32;
 // 자격 길이(diagnosisprep.ValidAccountCredential, UTF-8 바이트).
 const MAX_USERNAME_BYTES = 256;
 const MAX_PASSWORD_BYTES = 512;
-
-/** Go unicode.IsControl(Cc: U+0000–U+001F, U+007F–U+009F). */
-// biome-ignore lint/suspicious/noControlCharactersInRegex: 제어 문자를 거르려는 검사
-const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
-
-/** 서버로 보내는 모양(snake_case, 고른 세션 위치의 칸만). */
-function loginToServer(l: TargetLogin): Record<string, unknown> {
-  const base = {
-    method: "POST",
-    path: l.path,
-    format: l.format,
-    username_field: l.usernameField,
-    password_field: l.passwordField,
-  };
-  if (l.sessionKind === "cookies") return { ...base, cookies: l.cookies };
-  return { ...base, json_field: l.jsonField, header: l.header, ...(l.prefix ? { prefix: l.prefix } : {}) };
-}
-
-/** 서버 로그인 방식 형식 검사(diagnosisprep.ValidTargetLogin 과 같은 규칙). */
-function validServerLogin(v: Record<string, unknown>): boolean {
-  const str = (k: string) => (typeof v[k] === "string" ? (v[k] as string) : "");
-  const path = str("path");
-  const usernameField = str("username_field");
-  const passwordField = str("password_field");
-  if (
-    v.method !== "POST" ||
-    (v.format !== "form" && v.format !== "json") ||
-    !LOGIN_FIELD.test(usernameField) ||
-    !LOGIN_FIELD.test(passwordField) ||
-    usernameField === passwordField ||
-    utf8Bytes(path) < 1 ||
-    utf8Bytes(path) > MAX_LOGIN_PATH_BYTES ||
-    !path.startsWith("/") ||
-    path.startsWith("//") ||
-    /[?#%;\\ ]/.test(path)
-  ) {
-    return false;
-  }
-  const cookies = v.cookies ?? [];
-  if (!Array.isArray(cookies)) return false;
-  const jsonField = str("json_field");
-  const header = str("header");
-  const prefix = str("prefix");
-  const fieldMode = jsonField !== "" || header !== "" || prefix !== "";
-  if (cookies.length > 0 === fieldMode) return false;
-  if (cookies.length > 0) {
-    if (cookies.length > MAX_LOGIN_COOKIES) return false;
-    const seen = new Set<string>();
-    for (const c of cookies) {
-      if (typeof c !== "string" || !COOKIE_NAME.test(c) || seen.has(c)) return false;
-      seen.add(c);
-    }
-    return true;
-  }
-  const segments = jsonField.split(".");
-  if (segments.length > MAX_JSON_FIELD_SEGMENTS || !HEADER_NAME.test(header)) return false;
-  if (prefix !== "" && (utf8Bytes(prefix) > MAX_PREFIX_BYTES || CONTROL.test(prefix))) return false;
-  if (FORBIDDEN_SESSION_HEADER.has(header.toLowerCase())) return false;
-  return segments.every((s) => JSON_SEGMENT.test(s));
-}
-
-/** 화면 입력이 서버 형식 규칙에 맞는가(저장 버튼 사전 검사). 승인 경로 접두 안인지는 서버가 따로 본다. */
-export function validTargetLogin(l: TargetLogin): boolean {
-  return validServerLogin(loginToServer(l));
-}
-
-/** 쉼표·공백으로 나눈 쿠키 이름 목록(빈 조각은 버림). */
-export function parseCookieNames(text: string): string[] {
-  return text
-    .split(/[\s,]+/)
-    .map((c) => c.trim())
-    .filter((c) => c !== "");
-}
-
-/** 서버 login 칸 → 화면 모양. 없으면 null(미설정). 있는데 형식 밖이면 예외(fail-closed — 미설정으로 보이지 않게). */
-function loginFromServer(v: unknown): TargetLogin | null {
-  if (v === undefined || v === null) return null;
-  if (!isObj(v) || !validServerLogin(v)) throw new Error("invalid_login_response");
-  const cookies = Array.isArray(v.cookies) ? (v.cookies as string[]) : [];
-  return {
-    path: v.path as string,
-    format: v.format as "form" | "json",
-    usernameField: v.username_field as string,
-    passwordField: v.password_field as string,
-    sessionKind: cookies.length > 0 ? "cookies" : "header",
-    cookies,
-    jsonField: asStr(v.json_field),
-    header: asStr(v.header),
-    prefix: asStr(v.prefix),
-  };
-}
-
-const targetBase = (targetId: string) => `/api/product/targets/${encodeURIComponent(targetId)}`;
-
-/** 대상 로그인 방식 읽기(GET …/login). 설정 전이면 null. */
-export async function getTargetLogin(targetId: string): Promise<TargetLogin | null> {
-  const res = await apiFetch<unknown>(`${targetBase(targetId)}/login`, { cache: "no-store", redirect: "error" });
-  return loginFromServer(isObj(res) ? res.login : undefined);
-}
-
-/** 대상 로그인 방식 저장(PUT …/login, 대상 승인자). 형식 밖이면 보내지 않는다. 서버가 저장한 값을 돌려준다. */
-export async function setTargetLogin(targetId: string, login: TargetLogin): Promise<TargetLogin> {
-  if (!validTargetLogin(login)) throw new Error("invalid_target_login");
-  const res = await apiFetch<unknown>(`${targetBase(targetId)}/login`, {
-    method: "PUT",
-    body: JSON.stringify(loginToServer(login)),
-    redirect: "error",
-  });
-  const saved = loginFromServer(isObj(res) ? res.login : undefined);
-  if (!saved) throw new Error("invalid_login_response");
-  return saved;
-}
 
 // Go의 strings.TrimSpace가 사용하는 Unicode White_Space 문자 집합이다.
 const USERNAME_WHITESPACE = /[\t-\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/;
@@ -598,20 +369,6 @@ export async function setAccountCredential(
 }
 
 /**
- * 그 계정만 저장 자격을 철회한다(DELETE …/accounts/{label}/credential, #982 이동찬 P2). 서버가 철회 줄을 감사 저널에 남기고
- * 자격 파일과 실행 결속 사본을 지운다 — 그 계정을 결속한 실행은 다음 확인에서 멈추고, 다음 회차에는 결속하지 않는다.
- * 값은 보내지도 받지도 않는다. 응답의 credential_configured 가 거짓일 때만 철회됨으로 본다.
- */
-export async function clearAccountCredential(targetId: string, label: string): Promise<boolean> {
-  if (!ACCOUNT_LABEL.test(label)) throw new Error("invalid_account_label");
-  const res = await apiFetch<unknown>(`${accountsBase(targetId)}/${encodeURIComponent(label)}/credential`, {
-    method: "DELETE",
-    redirect: "error",
-  });
-  return isObj(res) && isObj(res.account) && res.account.credential_configured !== true;
-}
-
-/**
  * 계정 역할 진술(PUT …/accounts/{label}/role, 계약 multi-account-authorization §2). role 이 null 이면 진술 철회(DELETE).
  * 역할은 지금 저장된 자격의 신원에 대한 진술이라 자격이 없으면 서버가 409 account_credential_required 로 거절한다.
  * 응답의 역할이 보낸 값과 같을 때만 반영됨으로 본다.
@@ -650,7 +407,6 @@ export const ACCOUNT_ROLE_TEXT: Record<AccountRole, string> = { member: "일반 
  * 모르는 코드는 일반 문구에 코드만 붙인다(코드 모양이 아니면 붙이지 않는다).
  */
 const WRITE_FAILURE_TEXT: Record<string, string> = {
-  invalid_target_login: "로그인 방식이 서버 형식에 맞지 않거나 로그인 경로가 이 대상의 승인 경로 밖입니다.",
   invalid_account_credential:
     "자격 형식이 맞지 않습니다. 사용자명은 앞뒤 공백 없이 1~256바이트, 비밀번호는 1~512바이트로 입력하세요. 줄바꿈은 사용할 수 없습니다.",
   invalid_account_label: "계정 라벨 형식이 맞지 않습니다(소문자 / 숫자 / _ / -).",
@@ -665,13 +421,11 @@ const WRITE_FAILURE_TEXT: Record<string, string> = {
   product_control_unavailable: "제품 제어 서비스에 닿지 못했습니다. 잠시 뒤 다시 시도하세요.",
   authentication_changed: "로그인 세션이 바뀌었습니다. 다시 로그인한 뒤 시도하세요.",
   invalid_login_response: "서버 응답 형식이 맞지 않아 결과를 확인하지 못했습니다. 목록을 다시 읽으세요.",
-  credential_not_cleared: "서버가 자격 철회를 확인하지 못했습니다. 목록을 다시 읽어 '자격 없음'인지 확인하세요.",
   invalid_account_role: "역할은 일반 회원 / 관리자 중 하나만 고를 수 있습니다.",
   account_credential_required: "역할은 자격(아이디 / 비밀번호)을 먼저 저장한 계정에만 정할 수 있습니다.",
   role_not_confirmed: "서버가 역할 저장을 확인하지 못했습니다. 목록을 다시 읽어 역할 표시를 확인하세요.",
   verification_only_not_confirmed: "서버가 검증 전용 진술을 확인하지 못했습니다. 계정 목록을 다시 읽으세요.",
-  credential_not_confirmed:
-    "서버가 자격 등록을 확인하지 못했습니다. 목록의 '자격 등록됨' 표시를 확인하고 다시 입력하세요.",
+  credential_not_confirmed: "서버가 자격 등록을 확인하지 못했습니다. 아이디 / 비밀번호를 다시 넣어 저장하세요.",
 };
 export const WRITE_FAILURE_DEFAULT = "작업을 처리하지 못했습니다. 권한 / 대상 상태를 확인하고 다시 시도하세요.";
 const REASON_CODE = /^[a-z][a-z0-9_]{0,63}$/;

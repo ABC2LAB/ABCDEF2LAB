@@ -51,4 +51,4 @@
 - `POST /api/product/tasks/{task_id}/candidates/{candidate_id}/verifications/{verification_id}/cancel`에는 `{"plan_digest":"<64 lowercase hex>"}`를 보낸다. 승인 전에는 사건만 취소한다. 승인 후에는 보호 실행기에 취소를 전달하고 현재 사건을 다시 조회한다. 취소와 송신이 경합할 수 있으므로 사용자는 이력의 최종 사건과 감사 기록을 확인한다.
 - 승인 전 대상 HTTP 송신은 0건이다. 실행기는 원본 완료 task와 다른 새 task/run, 새 E② 권한, 현재 승인 대상과 제외 경로, 정확한 GET 한 경로, 최대 요청 2건, 시간 60초, 모델 비용 0을 적용한다. 새 관찰의 감사·봉인을 마친 뒤에만 프로그램 판정을 기록한다. 서비스 재시작 시 결속된 진행 실행은 재송신하지 않고 중단 처리한다.
 
-보호 실행 경계와 남은 제한은 [별도 E② 실행 계약](selected-candidate-e2-execution-design.md)을 따른다. 프런트엔드는 `plan_digest`를 포함한 선택 후보의 상태·이력을 표시하고, 승인·취소 응답을 완료 판정으로 해석하지 않는다. `#classify`·`#declaration` 또는 #918 이행점검 UI에 후보 검증을 섞지 않는다.
+보호 실행 경계와 남은 제한은 [별도 E② 실행 계약](selected-candidate-e2-execution-design.md)을 따른다. 프런트엔드는 `plan_digest`를 포함한 선택 후보의 상태·이력을 표시하고, 승인·취소 응답을 완료 판정으로 해석하지 않는다. 새 점검 계정 칸·`#declaration` 또는 #918 이행점검 UI에 후보 검증을 섞지 않는다.

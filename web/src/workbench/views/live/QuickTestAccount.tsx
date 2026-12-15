@@ -5,7 +5,7 @@
 // [저장]은 아이디 · 비밀번호를 채운 줄만 등록 → 자격 등록을 차례로 부르고, 이미 등록된 계정은 등록을 건너뛴다.
 // ※ 자격 칸은 React 상태에 두지 않는 비제어 입력이다. 누르자마자 DOM 칸에서 한 번 읽고 바로 비운다(보내지 않는 경우도). 값은
 //   요청 본문에만 실리고 URL · 브라우저 저장소 · 로그 · 화면에 남지 않는다. 비밀번호 관리자에 안 들어가게 form 을 쓰지 않는다.
-// ※ 대상 로그인 방식(9칸) 상자는 9칸-2a에서 뺐다(아래 그리는 자리 주석).
+// ※ 대상 로그인 방식(9칸) 상자는 9칸-2a에서 뺐다. 상자 코드(TargetLoginForm)는 시험 계정 화면과 같이 걷었다(12/15).
 // ※ 계정 분류 폐지(사용자 결정 2026-11-26): 시험 표시 · 해제 · 표시 진술은 없다. 시험 계정만 등록하라는 공지는 사용자 책임이고,
 //   서버는 자격이 저장된 등록 계정을 회차에 쓴다(#967).
 // ※ 계정 역할(계약 multi-account-authorization §2 · §2-1, 사용자 결정 D2 2026-12-01): 칸이 곧 역할이다 — 일반 회원 A · B 칸은
@@ -13,17 +13,16 @@
 //   (소속 · 직급 · 세부 역할은 묻지 않는다). 자격을 바꾸면 서버가 예전 진술을 다시 확인으로 돌리고, 같은 저장이 칸의 역할을 새 자격에
 //   다시 진술한다(D5: 예전 신원 · 소유 · 권한 확인은 승계하지 않음 — 실제 신원은 실행이 다시 확인). 관리자 칸은 비워 둬도 점검은
 //   시작된다. 대상 서비스 관리자이며 JinDo 제품 관리자와는 상관없다.
-// ※ 줄 모양 두 가지: 시험 계정 화면은 테두리 상자 · 제목 · 상태 딱지(기본), 새 점검 로그인 칸은 compact — 새 점검 시안의 계정 줄
-//   (이름 · 역할 | 아이디 | 비밀번호) 모양 그대로 둔다(사용자 12/07, 기존 디자인 유지). 저장 · 비밀번호 처리 · 역할 진술은 같다.
+// ※ 줄 모양은 새 점검 시안의 계정 줄(이름 · 역할 | 아이디 | 비밀번호) 하나다(사용자 12/07, 기존 디자인 유지). 시험 계정 화면(#classify)의
+//   테두리 상자 모양 · 상태 딱지 · 자격 지우기 · 로그인 방법 꼬리표는 그 화면과 같이 걷었다(사용자 12/15 "#classify 삭제해").
 
-import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
+import { type RefObject, useEffect, useId, useRef, useState } from "react";
 
 import { cx } from "../../lib/cx";
 import {
   ACCOUNT_ROLE_TEXT,
   type AccountRole,
   accountWriteFailureText,
-  clearAccountCredential,
   getAccounts,
   isValidAccountLabel,
   NO_SPACE_USERNAME,
@@ -36,7 +35,6 @@ import {
   validAccountCredential,
 } from "../../live/accounts";
 import s from "../../workbench.module.css";
-import { LoginMethodTag } from "./LoginMethodTag";
 
 /**
  * 두 줄의 계정 이름: 선언의 소유 · 교차 → 이미 있는 등록 계정(등록 순서) → 기본 이름. 두 이름이 같아지지 않게 한다.
@@ -110,21 +108,15 @@ export function QuickTestAccount({
   cross,
   revision = 0,
   onAdded,
-  compact = false,
-  action,
 }: {
   /** 승인된 대상. 없으면(승인 전) 칸은 보이고 저장만 막는다(사용자 11/24: 새 점검에서 늘 보이게) */
   target: ProductTargetRef | null;
-  /** 바깥에서 계정이 바뀐 횟수(자세히 관리 · 새 점검 재진입). 바뀌면 상태를 다시 읽는다 */
+  /** 바깥에서 계정이 바뀐 횟수(새 점검 재진입 등). 바뀌면 상태를 다시 읽는다 */
   revision?: number;
   /** 정책 선언의 소유 · 교차 계정 이름(선언이 없으면 비움) */
   owner?: string;
   cross?: string;
   onAdded?: () => void;
-  /** 새 점검 로그인 칸 모양(시안 계정 줄 — 상자 · 제목 없이 한 줄씩, 자격 지우기 · 로그인 방법 딱지는 시험 계정 화면에만) */
-  compact?: boolean;
-  /** [저장] 바로 옆에 같은 줄로 둘 버튼(새 점검의 [계정 관리], 사용자 12/14 '칸 맞춰') */
-  action?: ReactNode;
 }) {
   const uid = useId();
   const targetId = target?.id ?? null;
@@ -242,30 +234,6 @@ export function QuickTestAccount({
       .finally(() => setBusy(false));
   }
 
-  // 줄 버튼: 그 계정만 자격 철회. 값은 보내지 않는다
-  function clearOne(label: string) {
-    if (busy || !rows || !targetId) return;
-    const id = targetId;
-    setError("");
-    setDone("");
-    setBusy(true);
-    clearAccountCredential(id, label)
-      .then((cleared) => {
-        if (!cleared) throw new Error("credential_not_cleared");
-        return getAccounts({ id, origin: "", state: "approved" });
-      })
-      .then((r) => {
-        if (current.current !== id) return;
-        setRows(r.accounts);
-        setDone("자격을 지웠습니다");
-        onAdded?.();
-      })
-      .catch((e: unknown) => {
-        if (current.current === id) setError(accountWriteFailureText(e));
-      })
-      .finally(() => setBusy(false));
-  }
-
   // 검증 전용 진술은 자격 입력 없이도 바꿀 수 있다. 보통 다음 회차 결속부터 반영되며 학습 로그인 재현은 예외다.
   function changeVerificationOnly(label: string, enabled: boolean) {
     if (busy || !rows || !targetId) return;
@@ -293,12 +261,7 @@ export function QuickTestAccount({
   // 대상 승인 전엔 글 없이 [저장]만 꺼 둔다(사용자 12/14 — '대상이 승인되면 저장할 수 있습니다' 뺌)
   const blocked = targetId && readFailed ? "계정 정보를 읽지 못했습니다" : null;
 
-  const stateOf = (a: TargetAccount | undefined): string => {
-    if (rows && !a) return "등록 안 됨";
-    if (rows) return a?.credentialConfigured ? "자격 등록됨" : "자격 없음";
-    return targetId ? "확인 중" : "대상 승인 전";
-  };
-  // 아이디 · 비밀번호 칸(두 모양 같음). 값은 상태에 두지 않는다(위 ※)
+  // 아이디 · 비밀번호 칸. 값은 상태에 두지 않는다(위 ※)
   const inputsOf = (x: Slot) => (
     <>
       <input
@@ -330,7 +293,7 @@ export function QuickTestAccount({
       />
     </>
   );
-  // 칸의 역할과 계정 진술이 어긋날 때만 붙는 딱지(두 모양 같음)
+  // 칸의 역할과 계정 진술이 어긋날 때만 붙는 딱지
   const roleWarnings = (x: Slot, a: TargetAccount | undefined) => (
     <>
       {/* 자격을 바꿔 칸의 역할이 아직 새 자격에 진술되지 않은 계정(§2-1). 자격을 이 칸에 다시 넣어야 한다. */}
@@ -360,20 +323,11 @@ export function QuickTestAccount({
   const foot = (
     <>
       {/* 새 점검 로그인 칸에서는 검증 전용 안내 문장을 두지 않는다(사용자 12/11 '그냥 지우면?'). 저장 때 C를 검증 전용으로 두는
-          동작과 [계정 C 검증 전용 해제] 버튼은 그대로다. 시험 계정 화면은 그대로 보인다 */}
-      {compact ? null : (
-        <p className={s.help}>
-          계정 C를 저장하면 검증 전용으로 설정해 모델 점검에서 제외하고 프로그램 검증에만 씁니다.
-          {adminAccount
-            ? " 변경은 다음 점검부터 반영됩니다. 진행 중인 선택 검증의 로그인은 즉시 멈출 수 있습니다."
-            : null}
-        </p>
-      )}
+          동작과 [계정 C 검증 전용 해제] 버튼은 그대로다 */}
       {blocked ? <p className={s.empty}>{blocked}</p> : null}
       <button className={cx(s.btn, s.pri)} type="button" disabled={busy || !targetId || !rows} onClick={save}>
         {busy ? "저장하는 중…" : "저장"}
       </button>
-      {action}
       {error ? (
         <p className={s.err} role="alert">
           {error}
@@ -383,108 +337,41 @@ export function QuickTestAccount({
     </>
   );
 
-  if (compact)
-    return (
-      <section className={s["acct-rows"]} aria-label="시험 계정">
-        {slots.map((x) => {
-          const a = find(x.label);
-          return (
-            // biome-ignore lint/a11y/useSemanticElements: 이름 · 아이디 · 비밀번호 한 줄 묶음(fieldset 테두리 없이)
-            <div role="group" aria-label={`계정 ${x.key}`} key={`${targetId}:${x.key}:${x.label}`}>
-              <div className={s.acct}>
-                {/* 내부 별칭은 마우스를 올리면만(시험 계정 화면과 같음). 관리자 칸은 비워도 된다 */}
-                <span className={s.an} title={`별칭 ${x.label}`}>
-                  {`계정 ${x.key}`}
-                  <small className={x.role === "admin" ? s.adm : undefined}>
-                    {x.role === "admin" ? "관리자" : ACCOUNT_ROLE_TEXT[x.role]}
-                  </small>
-                  {/* '저장됨' 글자는 뺐다(사용자 12/15) */}
-                </span>
-                {inputsOf(x)}
-              </div>
-              {hasRoleWarning(x, a) ? <div className={s["acct-rows-tags"]}>{roleWarnings(x, a)}</div> : null}
-            </div>
-          );
-        })}
-        <div className={s["acct-rows-foot"]}>
-          {rows && adminAccount && adminAccount.verificationOnly !== null ? (
-            <button
-              className={cx(s.btn, s.sm)}
-              type="button"
-              disabled={busy}
-              onClick={() => changeVerificationOnly(labelC, !adminAccount.verificationOnly)}
-            >
-              {adminAccount.verificationOnly ? "계정 C 검증 전용 해제" : "계정 C 검증 전용으로 설정"}
-            </button>
-          ) : null}
-          {foot}
-        </div>
-      </section>
-    );
-
   return (
-    <section className={s["acct-quick"]} aria-label="시험 계정">
-      {/* 대상 로그인 방식(9칸) 입력은 9칸-2a(#1027)에서 숨겼다 — 모델이 직접 로그인하고(11/26 결정) 계정 붙은 #950 후보는 9칸이
-          있어도 검증하지 않는다. 운영자 API(GET · PUT …/login)는 9칸-2b까지 남고, 상자 코드(TargetLoginForm)는 9칸-2b에서 걷는다 */}
-      <h3 className={s["acct-quick-h"]}>시험 계정</h3>
+    <section className={s["acct-rows"]} aria-label="시험 계정">
       {slots.map((x) => {
         const a = find(x.label);
-        const state = stateOf(a);
         return (
-          // biome-ignore lint/a11y/useSemanticElements: 아이디 · 비밀번호 두 칸 묶음(fieldset 테두리 없이)
-          <div
-            className={s["acct-pair"]}
-            role="group"
-            aria-label={`계정 ${x.key}`}
-            key={`${targetId}:${x.key}:${x.label}`}
-          >
-            <div className={s["acct-pair-h"]}>
-              {/* 내부 별칭(vampi-a 등)은 서버 · 정책 선언이 계정을 가리키는 이름이라 화면엔 안 보이고 마우스를 올리면만(사용자 11/24) */}
-              <b title={`별칭 ${x.label}`}>{x.title}</b>
-              {/* 칸의 역할(D2): 이 칸에 저장한 계정은 이 역할로 진술된다 */}
-              <span
-                className={cx(s.tag, s.in)}
-                title="대상 서비스에서의 권한입니다(JinDo 관리자와 상관없음). 보낼 수 있는 요청을 늘리지 않습니다."
-              >
-                {x.role === "admin" ? "관리자" : "일반 회원"}
+          // biome-ignore lint/a11y/useSemanticElements: 이름 · 아이디 · 비밀번호 한 줄 묶음(fieldset 테두리 없이)
+          <div role="group" aria-label={`계정 ${x.key}`} key={`${targetId}:${x.key}:${x.label}`}>
+            <div className={s.acct}>
+              {/* 내부 별칭은 마우스를 올리면만. 관리자 칸은 비워도 된다 */}
+              <span className={s.an} title={`별칭 ${x.label}`}>
+                {`계정 ${x.key}`}
+                <small className={x.role === "admin" ? s.adm : undefined}>
+                  {x.role === "admin" ? "관리자" : ACCOUNT_ROLE_TEXT[x.role]}
+                </small>
+                {/* '저장됨' 글자는 뺐다(사용자 12/15) */}
               </span>
-              <span className={cx(s.tag, state === "자격 등록됨" ? s.in : s.ex)}>{state}</span>
-              {/* 모델이 배운 로그인 방법(배움 · 검증됨, #996 login_method) */}
-              <LoginMethodTag account={a} />
-              {roleWarnings(x, a)}
-              {a?.verificationOnly === true ? (
-                <span className={cx(s.tag, s.in)} title="모델 점검에는 싣지 않고 프로그램 검증에만 씁니다.">
-                  검증 전용
-                </span>
-              ) : null}
-              {a?.verificationOnly === null ? <span className={cx(s.tag, s.out)}>검증 전용 확인 못 함</span> : null}
-              {a && a.verificationOnly !== null ? (
-                <button
-                  className={cx(s.btn, s.sm)}
-                  type="button"
-                  disabled={busy}
-                  onClick={() => changeVerificationOnly(x.label, !a.verificationOnly)}
-                >
-                  {a.verificationOnly ? "검증 전용 해제" : "검증 전용으로 설정"}
-                </button>
-              ) : null}
-              {/* 그 계정만 자격 철회(#982 이동찬 P2, 예전 '표시 해제'가 하던 일) */}
-              {state === "자격 등록됨" ? (
-                <button
-                  className={cx(s.btn, s.sm, s["acct-pair-act"])}
-                  type="button"
-                  disabled={busy}
-                  onClick={() => clearOne(x.label)}
-                >
-                  자격 지우기
-                </button>
-              ) : null}
+              {inputsOf(x)}
             </div>
-            <div className={s["acct-pair-in"]}>{inputsOf(x)}</div>
+            {hasRoleWarning(x, a) ? <div className={s["acct-rows-tags"]}>{roleWarnings(x, a)}</div> : null}
           </div>
         );
       })}
-      {foot}
+      <div className={s["acct-rows-foot"]}>
+        {rows && adminAccount && adminAccount.verificationOnly !== null ? (
+          <button
+            className={cx(s.btn, s.sm)}
+            type="button"
+            disabled={busy}
+            onClick={() => changeVerificationOnly(labelC, !adminAccount.verificationOnly)}
+          >
+            {adminAccount.verificationOnly ? "계정 C 검증 전용 해제" : "계정 C 검증 전용으로 설정"}
+          </button>
+        ) : null}
+        {foot}
+      </div>
     </section>
   );
 }

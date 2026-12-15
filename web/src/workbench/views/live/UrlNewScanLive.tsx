@@ -7,8 +7,9 @@
 // 입력은 한 쪽(시안 fgrps · fgrp)에 대상 · 분석 모델 · 로그인 · 점검 설정을 차례로 둔다(사용자 11/24, 2쪽 · [다음] · [이전]을
 // 없앰). [승인 범위 확인]은 화면 바닥 줄(formbar) 오른쪽 끝에 둔다. 범위 확인 뒤 단계(승인 대기 · 승인 범위 다시 확인 · 동의 ·
 // 점검 시작)는 오른쪽 요약 패널에만 둔다(패널을 접으면 패널을 펴서 본다).
-// 로그인 '아이디 · 비밀번호'는 시험 계정 화면과 같은 3칸 상자(QuickTestAccount — A · B 일반 회원, C 관리자 선택)로 실제 저장한다
-// (사용자 12/07 — 시안 두 줄 'A 관리자 / B 일반'은 저장되지 않고 역할도 시험 계정 화면과 반대였다).
+// 로그인 '아이디 · 비밀번호'는 3칸 상자(QuickTestAccount — A · B 일반 회원, C 관리자 선택)로 실제 저장한다
+// (사용자 12/07 — 시안 두 줄 'A 관리자 / B 일반'은 저장되지 않고 역할도 옛 시험 계정 화면과 반대였다). 계정은 여기서만 넣는다
+// (시험 계정 화면 #classify 는 걷었다, 사용자 12/15).
 // 실배포 화면 기준 정리(사용자 12/07, 흐름은 탐색 → 진단 → 재현 · 검증 고정): 서버로 가지 않던 시안 칸을 뺐다 — 로그인
 // 방법(쿠키 붙여넣기)은 없앴고, 로그인 여부(로그인해서 / 로그인 없이 점검)는 서버 입력 without_test_accounts 로 실제로 보내며
 // (사용자 12/07 화면 확인 뒤), 점검 목표 · '기타'와 요약의 점검 목표 줄은 없앴고,
@@ -213,7 +214,6 @@ export function UrlNewScanLive() {
   const resetSeq = useUrl((st) => st.resetSeq);
   const g = useUrlGates();
   const prefill = useWb((st) => st.prefill);
-  const focusTargetOn = useWb((st) => st.focusTargetOn);
   const profiles = cap.kind === "v2" ? cap.catalog.profiles : [];
   const locals = profiles.filter((p) => !p.model?.external_transfer);
   const externals = profiles.filter((p) => p.model?.external_transfer);
@@ -1035,7 +1035,7 @@ export function UrlNewScanLive() {
                         {loginLine}
                       </p>
                     ) : null}
-                    {/* 아이디 · 비밀번호: 시험 계정 화면과 같은 상자로 실제 저장(칸이 곧 역할 — A · B 일반 회원, C 관리자).
+                    {/* 아이디 · 비밀번호: 실제 저장(칸이 곧 역할 — A · B 일반 회원, C 관리자).
                       로그인해서일 때만 보인다. 저장하면 대상의 시험 계정 유무를 다시 읽어 상태 줄과 요약이 바로 바뀐다 */}
                     <div hidden={authShown !== "in"}>
                       <QuickTestAccount
@@ -1044,22 +1044,6 @@ export function UrlNewScanLive() {
                         cross={confirmationPlan?.crossAccount}
                         revision={entryGen}
                         onAdded={() => setAccountsGen((n) => n + 1)}
-                        compact
-                        action={
-                          // 시험 계정 화면(로그인 방식 등록 / 자격 지우기 / 다른 계정)은 로그인 방식 없음 경고에서만 열렸다(사용자 12/14
-                          // '버튼 없는 화면 다 버튼'). 승인된 대상이면 그 대상을 미리 고른 채 연다. [저장] 옆 같은 줄, 같은 높이(사용자 12/14)
-                          <button
-                            className={s.btn}
-                            type="button"
-                            onClick={() => {
-                              if (approvedTargetId) focusTargetOn(approvedTargetId);
-                              goTo("classify");
-                            }}
-                          >
-                            계정 관리
-                            <Icon name="arrow" />
-                          </button>
-                        }
                       />
                     </div>
                   </div>

@@ -5,11 +5,8 @@ vi.mock("@/lib/diagnosis/api", () => ({ apiFetch: vi.fn() }));
 import { apiFetch } from "@/lib/diagnosis/api";
 
 import {
-  clearAccountCredential,
   getAccounts,
-  getProductTargets,
   isValidAccountLabel,
-  loginMethodBadge,
   type ProductTargetRef,
   parseLoginMethod,
   registerAccount,
@@ -23,28 +20,6 @@ afterEach(() => api.mockReset());
 const target: ProductTargetRef = { id: "t1", origin: "https://a.example", state: "approved" };
 
 const NO_ROLE = { role: null, roleReconfirmRequired: false, previousRole: null, verificationOnly: false };
-
-describe("getProductTargets", () => {
-  it("id·origin 있는 대상만 받고 형식 깨진 건 버린다", async () => {
-    api.mockResolvedValueOnce({
-      targets: [
-        { id: "t1", origin: "https://a", state: "approved" },
-        { id: "t2", origin: "https://b" },
-        { origin: "https://c" }, // id 없음 → 버림
-        { id: "t4" }, // origin 없음 → 버림
-        "nope", // 객체 아님 → 버림
-      ],
-    });
-    expect(await getProductTargets()).toEqual([
-      { id: "t1", origin: "https://a", state: "approved" },
-      { id: "t2", origin: "https://b", state: "" },
-    ]);
-  });
-  it("targets 가 없거나 모양이 틀리면 빈 목록", async () => {
-    api.mockResolvedValueOnce({});
-    expect(await getProductTargets()).toEqual([]);
-  });
-});
 
 describe("getAccounts (실 GET · 매핑)", () => {
   it("대상이 없으면 빈 목록(실 호출 안 함)", async () => {
@@ -289,82 +264,6 @@ describe("login_method 파서", () => {
   });
 });
 
-describe("자격 지우기(#982) — 값 없이 DELETE", () => {
-  it("clearAccountCredential: DELETE …/credential, 응답이 미설정일 때만 참, 형식 밖 라벨은 보내지 않는다", async () => {
-    api.mockResolvedValueOnce({ account: { label: "owner", credential_configured: false } });
-    expect(await clearAccountCredential("t1", "owner")).toBe(true);
-    expect(api).toHaveBeenCalledWith(
-      "/api/product/targets/t1/accounts/owner/credential",
-      expect.objectContaining({ method: "DELETE" }),
-    );
-    expect(api.mock.calls[0][1]).not.toHaveProperty("body");
-    api.mockResolvedValueOnce({ account: { label: "owner", credential_configured: true } });
-    expect(await clearAccountCredential("t1", "owner")).toBe(false);
-    api.mockResolvedValueOnce({});
-    expect(await clearAccountCredential("t1", "owner")).toBe(false);
-    api.mockClear();
-    await expect(clearAccountCredential("t1", "User@x")).rejects.toThrow();
-    expect(api).not.toHaveBeenCalled();
-  });
-});
-
-// 계정 줄 로그인 방법 꼬리표(§6-1-3 화면 몫). 글 · 색 종류 · 마우스 설명만이고 값은 없다.
-describe("login_method 꼬리표", () => {
-  const method = {
-    http_method: "POST",
-    path: "/login",
-    format: "form",
-    identifier_field: "email",
-    password_field: "password",
-    other_fields: [],
-    fields_from_response: [],
-    session_source: "set_cookie",
-    session_names: ["sid"],
-    session_sent_as: "cookie",
-  };
-  const learned = {
-    at: "2026-11-26T12:00:00Z",
-    run_ref: "run-1",
-    stage: "exploration",
-    attempt_ref: "a-1",
-    evidence: "observed_contrast",
-  };
-  const verified = { at: "2026-11-26T12:30:00Z", run_ref: "run-1", attempt_ref: "c-1", evidence: "e3_relogin" };
-  const badge = (v: unknown) => loginMethodBadge(parseLoginMethod(v));
-
-  it("칸이 없으면(그 칸을 싣기 전 서버) 꼬리표를 두지 않는다", () => {
-    expect(badge(undefined)).toBeNull();
-  });
-
-  it("검증됨 · 배움 · 아직 없음 · 확인 못 함을 색 종류와 같이 낸다", () => {
-    expect(badge({ state: "verified", learned, verified, method })).toMatchObject({
-      text: "로그인 방법 검증됨",
-      tone: "ok",
-    });
-    expect(badge({ state: "learned", learned, method })).toMatchObject({ text: "로그인 방법 배움", tone: "learned" });
-    expect(badge({ state: "none" })).toMatchObject({ text: "로그인 방법 아직 없음", tone: "none" });
-    expect(badge({ state: "learned" })).toMatchObject({ text: "로그인 방법 확인 못 함", tone: "unknown" });
-  });
-
-  it("마우스 설명: 배운 단계 · 방법 칸 이름을 싣고, 검증됨은 다시 로그인한 확인을 앞에 둔다", () => {
-    const l = badge({ state: "learned", learned, method });
-    expect(l?.title).toContain("탐색 단계에서 배움");
-    expect(l?.title).toContain("POST /login / form / 세션 sid");
-    expect(l?.title).toContain("'검증됨'이 됩니다");
-    const v = badge({ state: "verified", learned, verified, method });
-    if (!v) throw new Error("검증됨 꼬리표가 없음");
-    expect(v.title.split("\n")[0]).toContain("확정 단계에서 이 방법으로 다시 로그인해 확인했습니다");
-    expect(v.title).toContain("POST /login");
-  });
-
-  it("예전 방법이 지워진 까닭(cleared_reason)을 설명에 싣는다", () => {
-    expect(badge({ state: "none", cleared_reason: "target_reapproved" })?.title).toContain("대상을 다시 승인해서");
-    expect(badge({ state: "none", cleared_reason: "credential_changed" })?.title).toContain("자격을 다시 넣어서");
-  });
-});
-
-// 계정 역할 진술(계약 multi-account-authorization §2 · §2-1): 서버가 준 member · admin 만 받고, 재확인 필요는 진술이 없고 이전 값이
-// 있을 때만 받는다. 짝이 어긋나면 역할을 모르는 것으로 둔다(화면이 잘못된 역할을 보이지 않게).
 describe("계정 역할", () => {
   it("getAccounts: 역할 · 재확인 필요 칸을 짝이 맞을 때만 읽는다", async () => {
     api.mockResolvedValueOnce({

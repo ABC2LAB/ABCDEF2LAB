@@ -699,44 +699,13 @@ describe("서버 방식 확인 (catalog)", () => {
     expect(u.createURLDraft.mock.calls[0][0]).not.toHaveProperty("without_test_accounts");
   });
 
-  // 시험 계정 화면은 로그인 방식 없음 경고에서만 열렸다(사용자 12/14). 로그인 칸 계정 줄 밑에서 열고, 승인된 대상이면 미리 고른다
-  it("로그인 칸 [계정 관리]는 시험 계정 화면으로 가고, 승인된 대상이면 그 대상을 미리 고른다", async () => {
-    // 대상 승인 칸이 승인으로 읽는 모양(주소 · TLS 고정값 · 경로 · 만료)이어야 새 점검이 그 대상을 승인된 대상으로 쓴다
-    const approved = {
-      id: `target-${"d".repeat(32)}`,
-      origin: "https://target.example",
-      state: "approved",
-      path_prefixes: ["/"],
-      methods: ["GET"],
-      addresses: ["10.200.1.10"],
-      tls_spki_sha256: "c".repeat(64),
-      expires_at: "2099-01-01T00:00:00Z",
-    };
-    vi.mocked(teamApi.apiFetch).mockImplementation(async (path) => {
-      const p = String(path);
-      if (p.includes("targets/resolve")) return { target: approved } as never;
-      if (p.endsWith("/accounts")) return { accounts: [{ label: "tester", credential_configured: true }] } as never;
-      return { configured: true } as never;
-    });
-    const { goTo } = mount("new");
-    const field = await screen.findByLabelText(/^사이트 주소$/);
-    // 계정 상자는 '로그인해서 점검'을 골라야 보인다(처음엔 '로그인 없이', 사용자 12/15)
+  // 시험 계정 화면(#classify)을 걷어 로그인 칸에 [계정 관리]가 없다(사용자 12/15). 계정은 이 칸에서만 넣는다
+  it("로그인 칸에 [계정 관리]가 없다", async () => {
+    mount("new");
+    await screen.findByLabelText(/^사이트 주소$/);
     fireEvent.click(screen.getByRole("radio", { name: "로그인해서 점검" }));
-    // [계정 관리]는 [저장] 바로 옆 같은 줄에 있다(사용자 12/14 '칸 맞춰')
-    expect(screen.getByRole("button", { name: "계정 관리" }).parentElement).toBe(
-      screen.getByRole("button", { name: "저장" }).parentElement,
-    );
-    // 주소 전(대상 모름): 화면만 연다 — 고른 대상은 그대로
-    const before = useWb.getState().focusTarget;
-    fireEvent.click(screen.getByRole("button", { name: "계정 관리" }));
-    expect(goTo).toHaveBeenLastCalledWith("classify");
-    expect(useWb.getState().focusTarget).toBe(before);
-    fireEvent.change(field, { target: { value: "https://target.example/app" } });
-    fireEvent.blur(field);
-    expect(await screen.findByText("인증됨")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "계정 관리" }));
-    expect(goTo).toHaveBeenLastCalledWith("classify");
-    expect(useWb.getState().focusTarget?.id).toBe(approved.id);
+    expect(screen.getByRole("button", { name: "저장" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "계정 관리" })).toBeNull();
   });
 
   it("대상에 시험 계정이 있어도 처음엔 '로그인 없이 점검'이고(사용자 12/15), 로그인해서를 골랐다 되돌리면 계정 상자를 숨기고 서버 입력에 without_test_accounts 를 싣는다 (사용자 12/07)", async () => {
@@ -5439,16 +5408,15 @@ describe("진행 화면 계정 경고(최민준 요청 11/25 — #936 account_au
     expect(box).not.toHaveTextContent("rh_tester_a");
   });
 
-  it("login_method_missing: true → 로그인 방식 경고 + 계정 분류(그 대상 미리 고름)로 가는 버튼", async () => {
+  // 시험 계정 화면(#classify)을 걷어 그 화면으로 가던 [로그인 방식 등록] 버튼은 없다(사용자 12/15)
+  it("login_method_missing: true → 로그인 방식 경고(화면 이동 버튼 없음)", async () => {
     saveHandle();
     serveAccounts(true);
     u.readURLStatus.mockResolvedValue(running);
-    const { goTo } = mount("live");
+    mount("live");
     const box = await screen.findByTestId("login-method-warning");
     expect(box).toHaveTextContent("로그인 방식이 없어 시험 계정으로 로그인하지 않고 점검합니다");
-    fireEvent.click(within(box).getByRole("button", { name: "로그인 방식 등록" }));
-    expect(goTo).toHaveBeenCalledWith("classify");
-    expect(useWb.getState().focusTarget?.id).toBe("t1");
+    expect(within(box).queryByRole("button")).toBeNull();
   });
 
   it("이미 로그인을 시도한 점검(account_auth 있음)은 로그인 방식 경고를 띄우지 않는다(#941 최민준 P3)", async () => {
