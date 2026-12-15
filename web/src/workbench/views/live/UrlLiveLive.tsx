@@ -482,8 +482,8 @@ const SEV_LEVELS: readonly SeverityLevel[] = ["critical", "high", "medium", "low
 function TaskTokens({ u }: { u: URLDiagnosisUsage }) {
   return (
     <p className={s.toks} title={tokenExact(u)}>
-      {/* 칸 사이 공백: 화면은 flex 간격으로 띄우고, 글로 읽을 때(화면 읽기 · 복사) 붙지 않게 */}
-      <span>작업 합계 /</span> <TokenChips u={u} bound={false} />
+      {/* 앞 '작업 합계 /' 글은 뺐다(사용자 12/15 — 입력, 출력 칩만) */}
+      <TokenChips u={u} bound={false} />
     </p>
   );
 }

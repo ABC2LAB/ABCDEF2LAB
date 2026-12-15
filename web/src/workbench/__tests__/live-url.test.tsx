@@ -1522,11 +1522,14 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(within(insp).getByRole("heading", { level: 2, name: "진행 요약" })).toBeInTheDocument();
     // 모델 사용량: 이 진단의 예산 기록(model_usage) 입 · 출 칩 한 줄 (캐시는 없음), 가운데 상태 카드 안 (오른쪽에는 없다).
     // 제품 서버가 열지 않는 원본 토큰 집계(/api/exploration/tokens)는 부르지 않는다
-    expect(screen.getByText(/^작업 합계/).parentElement).toHaveTextContent(/^작업 합계 \/ 입력 51M 출력 868k$/);
+    // 앞 '작업 합계 /' 글 없이 입력, 출력 칩만(사용자 12/15)
+    const toks = () => document.querySelector("p[class*='toks']") as HTMLElement | null;
+    expect(toks()).toHaveTextContent(/^입력 51M 출력 868k$/);
+    expect(screen.queryByText(/작업 합계/)).toBeNull();
     expect(vi.mocked(teamApi.apiFetch).mock.calls.some(([path]) => String(path).includes("/exploration/tokens"))).toBe(
       false,
     );
-    const line = screen.getByText(/^작업 합계/).parentElement as HTMLElement;
+    const line = toks() as HTMLElement;
     expect(insp).not.toContainElement(line);
     expect(within(insp).queryByText("모델 사용량")).toBeNull();
     // 지금 하는 일과 같은 상태 카드 한 장에
@@ -1594,10 +1597,10 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
       },
     });
     mount("live");
-    const line = (await screen.findByText(/^작업 합계/)).parentElement as HTMLElement;
+    const line = (await screen.findByText(/^입력/)).closest("p") as HTMLElement;
     // 예약량으로 센 호출이 있어도 점검 진행 칩 옆엔 '(최대)'(사용자 11/18) · (?) 설명(사용자 11/19)을 두지 않고,
     // 마우스를 올린 정확한 값에 최대치를 남긴다
-    expect(line).toHaveTextContent(/^작업 합계 \/ 입력 1.2k 출력 300$/);
+    expect(line).toHaveTextContent(/^입력 1.2k 출력 300$/);
     expect(within(line).queryByRole("button")).toBeNull();
     expect(line).toHaveAttribute("title", "입력 1,200 토큰 (최대치)\n출력 300 토큰 (최대치)");
     cleanup();
@@ -1605,7 +1608,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     u.readURLStatus.mockResolvedValue(running);
     mount("live");
     expect(await screen.findByText("진행 중", { selector: "h1 + span" })).toBeInTheDocument();
-    expect(screen.queryByText(/^작업 합계/)).toBeNull();
+    expect(document.querySelector("p[class*='toks']")).toBeNull();
   });
 
   it("점검 진행 발견 후보: 진행 중엔 5초 쉬고 다시 읽고, 화면을 연 뒤 새로 들어온 후보에만 '새로'", async () => {
