@@ -359,13 +359,14 @@ export function DiagnosticEntrySections({
     </button>
   );
   if (layout === "page")
-    // ARTEX 발견 상세 페이지 순서(요약 → 증거 / PoC → 상세 보고서). ARTEX 의 재검증 · 연결된 트래픽 · 경로도는 제품 서버에
-    // 그 기능 · API 가 없어 빈 칸으로 두지 않는다
+    // ARTEX 발견 상세 페이지 순서(요약 → 증거 / PoC). ARTEX 의 재검증, 연결된 트래픽, 경로도는 제품 서버에 그 기능과 API 가
+    // 없어 빈 칸으로 두지 않는다. 요약 밑엔 PoC 칸만 둔다 — 상세 보고서 칸은 뺐다(사용자 12/15 시연 영상, 내려받는 보고서엔 남는다)
     return (
       <>
         <Isec>
           <h3>요약</h3>
-          <p>{entry.summary}</p>
+          {/* 모델이 붙인 정상 동작 설명 문장은 뺀다(사용자 12/15) */}
+          <p>{withoutNormalNote(entry.summary)}</p>
           {truncNote}
         </Isec>
         <Isec>
@@ -382,22 +383,6 @@ export function DiagnosticEntrySections({
             </button>
             {pocMsg ? <span role="status">{pocMsg}</span> : null}
           </div>
-        </Isec>
-        <Isec>
-          <section aria-label="상세 보고">
-            <div className={s["dcard-h"]}>
-              <h3>상세 보고서</h3>
-              {entry.report ? reportCopy : null}
-            </div>
-            {entry.report ? (
-              <div ref={reportBox}>
-                <Markdown text={entry.report} />
-              </div>
-            ) : (
-              <p className={s.help}>저장된 상세 보고가 없습니다.</p>
-            )}
-            {reportMsg ? <p role="status">{reportMsg}</p> : null}
-          </section>
         </Isec>
       </>
     );

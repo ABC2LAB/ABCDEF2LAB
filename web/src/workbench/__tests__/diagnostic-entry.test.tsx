@@ -264,12 +264,24 @@ it("② AI 분석 · 심각도 근거 문장은 모두 같은 색이다 — 둘�
   for (const [, , body] of rules) expect(body).not.toMatch(/(^|[;\s])color\s*:/);
 });
 
-it("상세 보기 페이지의 요약은 그대로 — 해석 · 정상 동작 설명까지 다 보이고, 판정 안내 문장은 없다(사용자 12/10)", () => {
+it("상세 보기 페이지의 요약은 해석까지 보이되 정상 동작 설명 문장은 빼고, 판정 안내 문장과 상세 보고서 칸은 없다(사용자 12/10, 12/15)", () => {
   const summary = "A 는 B 의 책을 읽었다. 이는 소유자 검사가 없음을 의미한다. 정상적인 설명: 공개 목록일 수 있다.";
-  render(<DiagnosticEntrySections task="42" entry={{ ...fixture(), summary }} onReload={vi.fn()} layout="page" />);
-  expect(screen.getByText(summary)).toBeVisible();
+  render(
+    <DiagnosticEntrySections
+      task="42"
+      entry={{ ...fixture(), summary, report: "## 재현\n\n보고 본문" }}
+      onReload={vi.fn()}
+      layout="page"
+    />,
+  );
+  expect(screen.getByText("A 는 B 의 책을 읽었다. 이는 소유자 검사가 없음을 의미한다.")).toBeVisible();
+  expect(screen.queryByText(/정상적인 설명/)).toBeNull();
   expect(screen.queryByText(/취약점 확정이 아닙니다/)).toBeNull();
   expect(screen.queryByRole("button", { name: "AI 분석 설명" })).toBeNull();
+  // 요약 밑엔 PoC 칸만(사용자 12/15)
+  expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["요약", "증거 / PoC"]);
+  expect(screen.queryByRole("region", { name: "상세 보고" })).toBeNull();
+  expect(screen.queryByText("보고 본문")).toBeNull();
 });
 
 it("상세 보고는 Markdown 으로 그리되 원문 HTML · 링크 이동 · 이미지 불러오기는 하지 않고, 화면은 그대로 · 복사만 가린다", async () => {

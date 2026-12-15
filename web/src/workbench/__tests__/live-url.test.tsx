@@ -2736,7 +2736,8 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     fireEvent.click(within(insp).getByRole("button", { name: "상세 보기" }));
     const page = screen.getByRole("region", { name: "취약점 상세 페이지" });
     expect(within(page).getByRole("heading", { level: 2, name: "다른 계정 책 조회 2" })).toHaveFocus();
-    // ARTEX 발견 상세 짜임: 오른쪽 상태 카드(점검 대상 포함), 왼쪽 요약 → 증거 / PoC → 상세 보고서. 보안 조치 · AI 프롬프트는 뺐다(사용자 11/19)
+    // ARTEX 발견 상세 짜임: 오른쪽 상태 카드(점검 대상 포함), 왼쪽 요약 → 증거 / PoC. 보안 조치, AI 프롬프트는 뺐다(사용자 11/19),
+    // 상세 보고서 칸도 뺐다(사용자 12/15 '밑에 PoC 만 남겨')
     const side = within(page).getByRole("complementary", { name: "취약점 상태" });
     expect(side).toHaveTextContent(/IDcandidate-2/);
     expect(side).toHaveTextContent(/유형idor/);
@@ -2745,10 +2746,8 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
       within(page)
         .getAllByRole("heading", { level: 3 })
         .map((h) => h.textContent),
-    ).toEqual(["요약", "증거 / PoC", "상세 보고서", "상태"]);
-    expect(
-      within(within(page).getByRole("region", { name: "상세 보고" })).getByRole("heading", { name: "재현" }),
-    ).toBeInTheDocument();
+    ).toEqual(["요약", "증거 / PoC", "상태"]);
+    expect(within(page).queryByRole("region", { name: "상세 보고" })).toBeNull();
     // 페이지를 연 동안 목록 · 오른쪽 발견 상세 패널은 두지 않는다
     expect(screen.queryByRole("tabpanel", { name: "취약점 목록" })).toBeNull();
     expect(screen.queryByRole("complementary", { name: "취약점 상세" })).toBeNull();
