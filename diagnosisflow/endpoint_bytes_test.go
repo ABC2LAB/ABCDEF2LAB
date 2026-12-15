@@ -143,7 +143,7 @@ func TestProjectionDropsLowPriorityEndpointsFirst(t *testing.T) {
 	lowestKept := 1 << 30
 	for _, e := range projected.Endpoints {
 		kept[e.ID] = true
-		lowestKept = min(lowestKept, projectionKeepRank(e))
+		lowestKept = min(lowestKept, projectionKeepRank(e, projected.ReversibleWrites))
 	}
 	selected, next := 0, 0
 	for _, e := range engine.Endpoints {
@@ -151,8 +151,8 @@ func TestProjectionDropsLowPriorityEndpointsFirst(t *testing.T) {
 			selected++
 		}
 		if !kept[e.ID] {
-			if projectionKeepRank(e) > lowestKept {
-				t.Fatalf("hidden %s (rank %d) while rank %d stays", e.Path, projectionKeepRank(e), lowestKept)
+			if r := projectionKeepRank(e, projected.ReversibleWrites); r > lowestKept {
+				t.Fatalf("hidden %s (rank %d) while rank %d stays", e.Path, r, lowestKept)
 			}
 			continue
 		}
@@ -168,6 +168,81 @@ func TestProjectionDropsLowPriorityEndpointsFirst(t *testing.T) {
 	}
 	if selected != 60 || len(projected.Endpoints)+int(projected.Counts.ProjectionOmitted) != len(engine.Endpoints) {
 		t.Fatalf("selected %d, projected %d + hidden %d != engine %d", selected, len(projected.Endpoints), projected.Counts.ProjectionOmitted, len(engine.Endpoints))
+	}
+}
+
+// 쓰기 승인이 없는 사용자 모드에서 투영이 넘치면, 방문한 범위 안 끝점(possible, 고를 수 없음)이 많아도 실제로 고를 수 있는
+// 읽기 확인 끝점(attested_read)은 화면에 남는다. 나중에 받아 동점이면 먼저 빠질 자리에 둔다(Codex 리뷰 P1, 2026-12-15).
+func TestProjectionKeepsManuallySelectableEndpoints(t *testing.T) {
+	c, _ := flowFixture(t, Manual)
+	c.binding.Limits.MaxEndpoints = MaxWorkflowEndpoints
+	c.binding.ReadonlyPrefixes = []string{"/read/ro"}
+	c.binding.ReversibleWrites = false
+	long := strings.Repeat("o", 90)
+	c.mu.Lock()
+	c.record.Snapshot.ReversibleWrites = false
+	for i := len(c.record.Snapshot.Endpoints); i < MaxWorkflowEndpoints-1; i++ {
+		if e := c.addLocked("GET", fmt.Sprintf("/read/other/%s/%d", long, i), "link", "html_link", "/read"); e != nil {
+			e.Visited = true
+		}
+	}
+	read := c.addLocked("GET", "/read/ro/entry", "link", "html_link", "/read")
+	if read == nil || read.Change != "attested_read" || !read.InScope {
+		c.mu.Unlock()
+		t.Fatalf("fixture: read endpoint %+v", read)
+	}
+	id := read.ID
+	c.mu.Unlock()
+	projected := compactProjection(Project(clone(c.record).Snapshot))
+	if projected.Counts.ProjectionOmitted == 0 {
+		t.Fatal("fixture must overflow the projection")
+	}
+	for _, e := range projected.Endpoints {
+		if e.ID == id {
+			return
+		}
+	}
+	t.Fatalf("selectable attested_read endpoint hidden behind %d unselectable ones", len(projected.Endpoints))
+}
+
+// 같은 범위·방문이면 관찰한 API가 링크 페이지보다 오래 남는다. 추정 출처 이름이라도 실제 관찰한 끝점은 관찰 근거로 본다
+// (Codex 리뷰 P2, 2026-12-15).
+func TestProjectionKeepsObservedAPIsOverPages(t *testing.T) {
+	c, _ := flowFixture(t, Auto)
+	c.binding.Limits.MaxEndpoints = MaxWorkflowEndpoints
+	long := strings.Repeat("q", 80)
+	c.mu.Lock()
+	for i := 0; i < 128; i++ {
+		if e := c.addLocked("GET", fmt.Sprintf("/read/page/%s/%d", long, i), "link", "html_link", "/read"); e != nil {
+			e.Visited = true
+		}
+	}
+	var apis []string
+	for i := 0; i < 64; i++ {
+		for _, src := range []string{"browser_xhr", SourceAPIReconRuntime} {
+			if e := c.addLocked("GET", fmt.Sprintf("/read/%s/%s/%d", src, long, i), "api", src, "/read"); e != nil {
+				e.Visited, e.DiscoveryConfidence = true, "observed"
+				apis = append(apis, e.ID)
+			}
+		}
+	}
+	c.mu.Unlock()
+	projected := compactProjection(Project(clone(c.record).Snapshot))
+	if projected.Counts.ProjectionOmitted == 0 {
+		t.Fatal("fixture must overflow the projection")
+	}
+	kept := map[string]bool{}
+	pages := 0
+	for _, e := range projected.Endpoints {
+		kept[e.ID] = true
+		if e.Kind != "api" {
+			pages++
+		}
+	}
+	for _, id := range apis {
+		if !kept[id] && pages > 0 {
+			t.Fatalf("observed API %s hidden while %d pages stay", id, pages)
+		}
 	}
 }
 

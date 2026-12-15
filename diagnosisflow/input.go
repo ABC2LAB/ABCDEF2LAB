@@ -120,20 +120,28 @@ func stripObservationDetail(e *Endpoint) {
 	e.CallRef, e.ObservationError, e.Transport, e.ExplorationSessionRef, e.ExplorationSeq = "", "", "", "", 0
 }
 
-// projectionKeepRank는 공개 투영이 끝점을 덜 때 남기는 순서다(클수록 오래 남는다). 고른 끝점 → 범위 안 → 방문 →
-// 관찰한 API 순이다. 범위 밖·추정·정적 자원 끝점이 먼저 빠진다(계약: 미방문 범위 밖보다 적격 범위 안을 우선 보존).
-func projectionKeepRank(e Endpoint) int {
+// projectionKeepRank는 공개 투영이 끝점을 덜 때 남기는 순서다(클수록 오래 남는다). 고른 끝점 → 범위 안에서 사용자 모드가
+// 고를 수 있는 끝점(Command selection과 같은 조건: 읽기 확인 끝점, 또는 쓰기 승인이 있으면 blocked가 아닌 끝점) → 범위 안 →
+// 방문 → 관찰 근거 → API 순이다. 범위 밖·추정·정적 자원 끝점이 먼저 빠진다(계약: 미방문 범위 밖보다 적격 범위 안을 우선
+// 보존). writes는 그 회차의 쓰기 승인(Snapshot.ReversibleWrites)이다.
+func projectionKeepRank(e Endpoint, writes bool) int {
 	rank := 0
 	if e.Selected {
-		rank += 8
+		rank += 32
 	}
 	if e.InScope {
-		rank += 4
+		rank += 8
+		if e.Change == "attested_read" || writes && e.Change != "blocked" {
+			rank += 16
+		}
 	}
 	if e.Visited {
+		rank += 4
+	}
+	if (e.DiscoveryConfidence == "observed" || !inferredSource(e.Source)) && !coverageStaticPath(e.Path) {
 		rank += 2
 	}
-	if !inferredSource(e.Source) && !coverageStaticPath(e.Path) {
+	if e.Kind == "api" {
 		rank++
 	}
 	return rank
@@ -152,7 +160,7 @@ func dropProjectionEndpoints(s *Snapshot, over int) bool {
 		order[i] = i
 	}
 	sort.SliceStable(order, func(a, b int) bool {
-		ra, rb := projectionKeepRank(s.Endpoints[order[a]]), projectionKeepRank(s.Endpoints[order[b]])
+		ra, rb := projectionKeepRank(s.Endpoints[order[a]], s.ReversibleWrites), projectionKeepRank(s.Endpoints[order[b]], s.ReversibleWrites)
 		if ra != rb {
 			return ra < rb
 		}
