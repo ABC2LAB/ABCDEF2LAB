@@ -1723,7 +1723,8 @@ function mdCode(v: string): string {
 /**
  * 취약점 제목 밑 표(사용자 12/15 양식 그림: 취약점 개요 / URL / 보안대책): 개요와 보안대책은 유형 표준 설명(vulnGuide), 표에 없는
  * 유형이면 개요는 비우고 보안대책은 모델이 적은 권고. URL 은 메서드 + 대상 주소 + 경로(나머지 경로가 더 있으면 '외 n개').
- * 그 밑에 유형 / 경로 / 발견 시간 / AI 분석 줄(사용자 12/15 '그 위에 줄은 표로' — 표 밑 한 줄과 요약 문단이던 것, 값 없는 줄은 뺀다).
+ * 그 밑에 유형 / 경로 / AI 분석 줄(사용자 12/15 '그 위에 줄은 표로' — 표 밑 한 줄과 요약 문단이던 것, 값 없는 줄은 뺀다).
+ * 발견 시간은 맨 위 줄(사용자 12/15 '발견시간을 맨 위로').
  * AI 분석은 관찰한 사실 문장만(factSentences, 사용자 12/15), 표 칸이라 문장은 띄어쓰기로 잇는다. 표 칸 안에선 참조형 Markdown
  * 정의([이름]: 주소)가 정의로 읽히지 않고 주소가 글로 보이므로 그런 줄은 뺀다.
  * Markdown 표는 머리 줄이 있어야 해 빈 머리 줄을 두고 화면에선 숨긴다(.pocbox .md h2 + table thead).
@@ -1736,7 +1737,6 @@ function vulnTableLines(e: RemediationEntry, origin: string | null): string[] {
   const facts: [string, string][] = [
     ["유형", e.vuln_class ?? ""],
     [entryPathLabel(e), ep ? `${ep.m ? `${ep.m} ` : ""}${ep.p}${ep.more ? ` 외 ${ep.more}개` : ""}` : ""],
-    ["발견 시간", at ?? ""],
     [
       "AI 분석",
       factSentences(e.summary)
@@ -1747,6 +1747,7 @@ function vulnTableLines(e: RemediationEntry, origin: string | null): string[] {
   return [
     "|  |  |",
     "| --- | --- |",
+    ...(at ? [`| 발견 시간 | ${mdCell(at)} |`] : []),
     `| 취약점 개요 | ${mdCell(guide?.summary)} |`,
     `| URL | ${url ? `${mdCell(mdCode(url))}${ep?.more ? ` 외 ${ep.more}개` : ""}` : "—"} |`,
     `| 보안대책 | ${mdCell(guide ? guide.fix : e.remediation)} |`,
