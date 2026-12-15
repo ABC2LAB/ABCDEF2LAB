@@ -22,7 +22,13 @@ it("취약점 상세 AI 분석 문장은 띄어쓰기 없는 긴 값도 칸 안�
   expect(rule?.[2]).toMatch(/overflow-wrap:\s*anywhere/);
 });
 it("전송 통제 흐름 결과 딱지는 같은 폭, 글자 가운데(사용자 12/15 — 보냄과 자동 차단 크기 맞춤)", () => {
-  const rule = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, sel]) => sel.trim() === ".ef-res > .tag");
+  const rule = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, sel]) =>
+    sel.split(",").some((x) => x.trim() === ".ef-res > .tag"),
+  );
+  // 머리 '결과' 글도 같은 폭에 가운데(사용자 12/15 '위치 맞춰')
+  expect(rule?.[1]).toMatch(/\.ef-res-h/);
+  const head = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, sel]) => sel.trim() === ".ef-res-h");
+  expect(head?.[2]).toMatch(/text-align:\s*center/);
   expect(rule?.[2]).toMatch(/width:\s*80px/);
   expect(rule?.[2]).toMatch(/justify-content:\s*center/);
   expect(rule?.[2]).toMatch(/flex:\s*none/);
