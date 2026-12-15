@@ -569,12 +569,17 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	// MaxDuration 现在会在墙钟到点打断在跑工具并就地进收尾(在活 ctx 上),单轮卡死不再
 	// 绕过收尾,无需外部硬 ctx 兜底。ctx 只承载 pause / kill / shutdown。
 	runCtx := ctx
+	var budget *plannerRoundBudget
 	if isE2HTTPPlanning(ctx) {
 		// 진단 Planner 라운드는 Plan 상한 + 마무리 시간에 끊는다(E2HTTPPlannerWrapUpWindow). 끊긴 라운드는 계획 실패가
 		// 아니다: 다음 라운드(의도 끝·주기 깨움)가 이어서 계획한다.
 		var stop context.CancelFunc
 		runCtx, stop = e2HTTPPlannerRoundContext(ctx, opts.MaxDuration)
 		defer stop()
+		// 끊길 시각까지 남은 시간이 이번 라운드의 가장 긴 호출보다 짧으면 새 호출을 시작하지 않고 닫는다(planner_round_budget.go).
+		runCtx, budget = withPlannerRoundBudget(runCtx)
+		defer budget.release()
+		opts.Provider = budget.wrap(opts.Provider)
 	}
 	_, _, err = captureRun(runCtx, opts, sessionStagePlanning, input,
 		func(r db.Activity) {
@@ -586,6 +591,12 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	if err != nil && e2HTTPPlannerRoundClosed(ctx, runCtx) {
 		log.Printf("[planner] 진단 Planner 라운드가 상한 뒤 마무리 시간(%s)까지 넘어 끊음", e2HTTPPlannerWrapUpWindow)
 		err = nil
+	}
+	if budget != nil {
+		if closed, left, slowest := budget.closedForTime(ctx, runCtx); closed && err != nil {
+			log.Printf("[planner] 진단 Planner 라운드 남은 시간 %s가 이번 라운드 가장 긴 호출 %s보다 짧아 새 호출 없이 닫음", left.Round(time.Second), slowest.Round(time.Second))
+			err = nil
+		}
 	}
 	return tsx.GoalMet, tsx.Reason, err
 }
