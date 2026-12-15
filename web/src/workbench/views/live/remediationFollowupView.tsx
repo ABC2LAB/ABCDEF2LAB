@@ -275,20 +275,21 @@ function FollowupPanel({
           ]}
         />
       </Isec>
-      <Isec t="원래 조치">
+      {/* 패널 아래 칸 이름(사용자 12/15 '말 고쳐'): 원래 조치 → 처음 점검, 그 안은 '원래'를 되풀이하지 않는다 */}
+      <Isec t="처음 점검">
         <Kv
           rows={[
             // 유형은 요청 줄 끝에 붙이지 않고 따로(12/15) — 좁은 패널에서 '/ idor'가 글자 중간에서 꺾이던 것
             ...(kinds ? ([["취약점 유형", kinds]] as [string, ReactNode][]) : []),
-            ["원래 관찰", item.original_observation || "—"],
+            ["관찰 내용", item.original_observation || "—"],
             [
-              "원래 요청",
+              "요청",
               item.original_requests.length ? (
                 <span key="req" className={s["fu-mono"]}>
                   {item.original_requests.map((r) => `${r.method} ${r.path}`).join("\n")}
                 </span>
               ) : (
-                "비교할 원래 요청 없음"
+                "요청 기록 없음"
               ),
             ],
           ]}
@@ -305,7 +306,7 @@ function FollowupPanel({
         ) : null}
         {item.requested_changes.length ? (
           <>
-            <h4 className={s["fu-h"]}>요청한 변경</h4>
+            <h4 className={s["fu-h"]}>조치 방법</h4>
             <ul className={s["fu-list"]}>
               {item.requested_changes.map((c) => (
                 <li key={c}>{c}</li>

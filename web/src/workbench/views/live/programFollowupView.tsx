@@ -618,19 +618,20 @@ export function ProgramPanel({
           ]}
         />
       </Isec>
-      <Isec t="원래 조치">
+      {/* 패널 아래 칸 이름(사용자 12/15 '말 고쳐'): 원래 조치 → 처음 점검, 그 안은 '원래'를 되풀이하지 않는다 */}
+      <Isec t="처음 점검">
         <Kv
           rows={[
             ...(productEntry?.vuln_class ? ([["취약점 유형", productEntry.vuln_class]] as const) : []),
-            ["원래 관찰", item.original_observation || "—"],
+            ["관찰 내용", item.original_observation || "—"],
             [
-              "원래 요청",
+              "요청",
               item.original_requests.length ? (
                 <span key="req" className={s["fu-mono"]}>
                   {item.original_requests.map((r) => `${r.method} ${r.path}`).join("\n")}
                 </span>
               ) : (
-                "비교할 원래 요청 없음"
+                "요청 기록 없음"
               ),
             ],
           ]}
