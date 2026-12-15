@@ -113,7 +113,7 @@ import {
   useUrlHost,
 } from "./urlParts";
 import { VerdictDetailCard } from "./VerdictDetailCard";
-import { crawlPct, PauseButton, useStopConfirm, WorkflowNotice, WorkflowReport } from "./workflowViews";
+import { crawlPct, PauseButton, useStopConfirm, WorkflowNotice } from "./workflowViews";
 
 /** 보고서 위치의 상위 화면 (작업대 / 끝난 점검 / 주소 / 보고서) */
 const FINISHED = { href: "#finished", label: "점검 완료" };
@@ -1310,7 +1310,7 @@ export function prettyEvidence(raw: string): string {
 
 type Format = "html" | "docx";
 /** 내려받는 동안 버튼 글 (Word 는 어느 파일인지 남긴다). */
-const busyText = (label: string, format: Format) => (format === "docx" ? `${label} 내려받는 중…` : "내려받는 중…");
+const busyText = (label: string, format: Format) => (format === "docx" ? `${label} 다운로드 중…` : "다운로드 중…");
 
 /** 보고서 파일 내려받기: 같은 저장 자료로 만든 종합 HTML · Word. 보고서는 내부 상세 하나라(공유용 사본 없음, DLP 폐기 ⑥-2a)
  * 버튼 이름에 공개 범위를 붙이지 않는다. */
@@ -1347,7 +1347,8 @@ export function Download({ taskId }: { taskId: string }) {
   return (
     <section className={s.sec} aria-labelledby="rvDlH">
       <div className={s.sh}>
-        <h2 id="rvDlH">내려받기</h2>
+        {/* 이름은 '다운로드', 밑 안내 문장은 뺐다(사용자 12/15) */}
+        <h2 id="rvDlH">다운로드</h2>
       </div>
       <div className={s.acts}>
         {btn("html", "HTML 보고서", true)}
@@ -1359,10 +1360,6 @@ export function Download({ taskId }: { taskId: string }) {
           {`${st.done === "docx" ? "Word" : "HTML"} 보고서 파일을 저장했습니다.`}
         </p>
       ) : null}
-      <p className={s.help}>
-        종합 HTML / Word 보고서를 같은 저장 자료로 만듭니다. 보고서는 대상 응답과 시험 계정 자격 / 세션 값을 가리지
-        않습니다(내부 담당자용). 외부로 보내기 전에 검토하세요.
-      </p>
     </section>
   );
 }
@@ -2365,8 +2362,8 @@ export function UrlReportLive() {
                 style={{ display: tab === "doc" ? "flex" : undefined, flexDirection: "column", gap: 26 }}
               >
                 {docBody}
+                {/* 그 밑 '탐색 / 선택 범위' 칸은 뺐다(사용자 12/15) */}
                 <Download taskId={taskId} />
-                <WorkflowReport />
               </div>
               <div role="tabpanel" id="rp-approvals" aria-label="승인 기록" hidden={tab !== "approvals"}>
                 {tab === "approvals" ? (

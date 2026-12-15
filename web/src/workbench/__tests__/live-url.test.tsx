@@ -2668,10 +2668,12 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     // 화면 어디에도 없다)
     expect(screen.queryByRole("region", { name: "실행 종료 기록" })).toBeNull();
     expect(screen.queryByText(/요청 접수|실행 종료 기록|run-1/)).toBeNull();
-    // 내려받기는 보고서 탭 문서 아래
+    // 다운로드는 보고서 탭 문서 아래, 안내 문장과 '탐색 / 선택 범위' 칸은 없다(사용자 12/15)
     fireEvent.click(screen.getByRole("tab", { name: "보고서" }));
     const docTab = screen.getByRole("tabpanel", { name: "보고서" });
-    expect(within(docTab).getByRole("heading", { name: "내려받기" })).toBeInTheDocument();
+    expect(within(docTab).getByRole("heading", { name: "다운로드" })).toBeInTheDocument();
+    expect(within(docTab).queryByText(/종합 HTML/)).toBeNull();
+    expect(within(docTab).queryByRole("heading", { name: /탐색 \/ 선택 범위/ })).toBeNull();
     expect(within(docTab).getByRole("button", { name: "HTML 보고서" })).toBeInTheDocument();
     // 모델 사용량은 머리 줄에(따로 제목 칸을 두지 않는다)
     expect(screen.queryByRole("heading", { name: "모델 사용량" })).toBeNull();

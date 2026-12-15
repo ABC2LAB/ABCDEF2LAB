@@ -23,7 +23,7 @@ it("shows progress and completion on the chosen Word download", async () => {
   );
   render(<Download taskId="42" />);
   fireEvent.click(screen.getByRole("button", { name: "Word 보고서" }));
-  expect(screen.getByRole("button", { name: "Word 보고서 내려받는 중…" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Word 보고서 다운로드 중…" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "HTML 보고서" })).toBeDisabled();
   expect(downloadDiagnostic).toHaveBeenCalledWith("42", expect.any(AbortSignal), "docx");
   finish();
