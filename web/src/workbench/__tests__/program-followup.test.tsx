@@ -518,7 +518,7 @@ describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당�
     // 유형 줄은 뺐다(12/15) — 위 담당자 표처럼 제목과 요청 두 줄, 유형은 오른쪽 패널에
     expect(row).not.toHaveTextContent("bola");
     expect(row).toHaveTextContent("확정");
-    expect(within(row).getAllByText("—")).toHaveLength(2); // 제품 위험도와 아직 없는 사유
+    expect(within(row).getAllByText("—")).toHaveLength(1); // 제품 위험도만 — 사유(까닭) 칸은 뺐다(사용자 12/15)
     // 두 표 칸 맞춤(사용자 12/15): 처리 상태도 위 표 결과 칸처럼 칸 가운데, 위험도 '—'도 칸 가운데
     expect(within(row).getByText("요청 전").parentElement).toHaveClass(s["fu-cc"]);
     expect(within(row).getAllByText("—")[0]?.parentElement).toHaveClass(s["fu-sevc"]);
@@ -648,8 +648,11 @@ describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당�
     const panel = screen.getByRole("complementary", { name: "이행점검 상세" });
     fireEvent.click(within(panel).getByRole("button", { name: "프로그램으로 다시 확인" }));
     expect(await within(panel).findByRole("alert")).toHaveTextContent(/대상 승인 만료.*다시 등록/);
-    // 서버는 계획 실패 까닭을 사건으로 남기지 않아, 다시 읽은 '요청함' 줄에는 까닭 대신 다시 세우라는 안내가 남는다
-    await waitFor(() => expect(within(table).getByRole("button")).toHaveTextContent("계획을 아직 못 세웠어요"));
+    // 서버는 계획 실패 까닭을 사건으로 남기지 않아, 다시 읽은 '요청함'은 까닭 대신 다시 세우라는 안내가 패널에 남는다.
+    // 표에는 까닭 칸이 없다(사용자 12/15)
+    await waitFor(() => expect(panel).toHaveTextContent("계획을 아직 못 세웠어요"));
+    expect(within(table).getByRole("button")).not.toHaveTextContent("계획을 아직 못 세웠어요");
+    expect(table.querySelector(`.${s["fu-th"]}`)).not.toHaveTextContent("까닭");
     const again = await within(panel).findByRole("button", { name: "계획 다시 세우기" });
     expect(within(panel).queryByRole("button", { name: "승인하고 실행" })).toBeNull();
     fireEvent.click(again);

@@ -101,14 +101,6 @@ function StateTag({ request, entryId }: { request: ProgramRequest | null; entryI
   return <span className={cx(s.tag, stateTone(st))}>{PROGRAM_STATE_TEXT[st]}</span>;
 }
 
-/** 표 '까닭' 칸: 결과가 있으면 결과 까닭, 없으면 마지막 사건 까닭(처리 상태와 같은 말은 뺀다) */
-function reasonOf(request: ProgramRequest | null, entryId: string): string {
-  if (!request) return "—";
-  const result = programResultFor(request, entryId);
-  if (result) return programReasonText(result.reason);
-  return eventReasonOf(request) ?? "—";
-}
-
 /** 마지막 사건 까닭(처리 상태와 같은 말이면 없음). '요청함'은 고정 안내 */
 function eventReasonOf(request: ProgramRequest): string | null {
   const { state, reason } = request.latest;
@@ -222,7 +214,8 @@ export function ProgramSection({
           <span className={s["fu-thc"]}>위험도</span>
           <span>취약점</span>
           <span className={s["fu-thc"]}>처리 상태</span>
-          <span>까닭</span>
+          {/* 까닭 칸은 뺐다(사용자 12/15) — 까닭은 오른쪽 패널 '지금 상태'에. 빈 칸은 위 담당자 표와 판정 칸 자리를 맞추려고 둔다 */}
+          <span />
           <span className={s["fu-thc"]}>판정</span>
           <span />
         </div>
@@ -276,7 +269,7 @@ export function ProgramSection({
                         <span className={s.help}>—</span>
                       )}
                     </span>
-                    <span className={s.help}>{poll.data ? reasonOf(latest, i.entry_id) : "—"}</span>
+                    <span />
                     <span className={s["fu-cc"]}>
                       {verdict ? <VerdictTag {...verdict} /> : <span className={s.help}>—</span>}
                     </span>
