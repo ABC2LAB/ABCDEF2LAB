@@ -57,8 +57,9 @@ import { reasonText, UrlHead, UrlNotices, UrlPill } from "./urlParts";
 
 /** 시작 전 범위의 승인 방식(서버 값). */
 type ApprovalMode = "preauthorized_scope" | "confirm_every_request" | "workbench_selective_v1";
-// 점검 이름(display_name)은 선택 칸으로 받는다(사용자 11/18 — 서버 목록은 원문 URL 을 주지 않아 이름이 없으면 줄이
-// 'prep-…' 진단 ID 로만 보였다). 비우면 보내지 않는다.
+// 점검 이름(display_name)은 필수 칸이다(사용자 12/15 '새 점검에서 지정하는 점검 이름으로 지칭'). 서버 목록은 원문 URL 을 주지
+// 않고 서버 작업 ID(prep-…)는 화면에 내지 않으므로, 점검을 부르는 이름은 운영자가 여기서 붙인 이름뿐이다(사용자 11/18).
+// 서버는 이름 없는 초안도 받는다(API로 시작한 회차) — 그 회차는 목록에서 '이름 없는 점검'으로 보인다.
 // 시작 확인 두 진술(exclusions_reviewed, backup_confirmed)은 보내지 않는다 — 그 체크 줄을 뺐다(사용자 12/15). 운영자가 하지 않은
 // 진술을 준비 기록에 남기지 않게 비워 두고, 서버는 두 값이 없는 초안도 받는다
 function draftInput(
@@ -549,6 +550,8 @@ export function UrlNewScanLive() {
   const why1: string[] = [];
   const why2: string[] = [];
   if (!shown) {
+    // 이름 칸이 주소 칸 위라 이름 이유를 먼저 둔다
+    if (!name.trim()) why1.push("점검 이름을 입력하세요");
     if (!target.trim()) why1.push("주소를 입력하세요");
     else if (hint) why1.push(hint);
     else if (!input && profile) why1.push("주소 형식을 확인하세요");
@@ -569,6 +572,7 @@ export function UrlNewScanLive() {
   const canSend =
     !shown &&
     !!input &&
+    !!name.trim() &&
     g.canValidate &&
     !busy &&
     (!external || credentialReady) &&
@@ -853,15 +857,16 @@ export function UrlNewScanLive() {
                     <h2>대상</h2>
                   </div>
                   <div className={s["fsec-b"]}>
-                    {/* 점검 이름(선택): 사이트 주소보다 위(사용자 11/25). 점검 목록 · 오른쪽 패널에 이 이름으로 보인다(사용자 11/18). 서버는 160바이트 · 제어 문자 없는
-                      글만 받는다 — 한글 기준 50자로 막고 제어 문자는 지운다 */}
+                    {/* 점검 이름(필수, 사용자 12/15): 사이트 주소보다 위(사용자 11/25). 점검 목록 · 오른쪽 패널에 이 이름으로 보인다(사용자
+                      11/18). 서버는 160바이트 · 제어 문자 없는 글만 받는다 — 한글 기준 50자로 막고 제어 문자는 지운다 */}
                     <div className={s.field}>
-                      <label className={s.lbl} htmlFor="luName">
-                        점검 이름 (선택)
+                      <label className={cx(s.lbl, s.must)} htmlFor="luName">
+                        점검 이름
                       </label>
                       <input
                         className={cx(s.inp, s["w-url"])}
                         id="luName"
+                        aria-required="true"
                         type="text"
                         value={nv}
                         disabled={g.inputLocked}

@@ -235,7 +235,7 @@ def fill_new_scan(page: Page, plan: dict, scan: dict, st: Step) -> None:
         page.get_by_role("button", name="새로 입력").click()
         page.wait_for_timeout(1500)
     page.get_by_role("textbox", name="사이트 주소").fill(plan["target_url"])
-    page.get_by_role("textbox", name="점검 이름 (선택)").fill(scan["name"])
+    page.get_by_role("textbox", name="점검 이름", exact=True).fill(scan["name"])
     page.wait_for_timeout(3000)
     page.get_by_role("button", name="다음", exact=True).click()
     page.wait_for_timeout(2500)
