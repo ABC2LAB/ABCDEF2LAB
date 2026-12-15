@@ -209,9 +209,9 @@ export function ProgramSection({
       <div className={cx(s["fu-hrow"], s.tipline)}>
         <h4 className={s["fu-h"]}>프로그램 재현</h4>
         <HelpTip label="프로그램 재현 설명">
-          E③로 확정한 조치를 프로그램이 원래 계정 / 원래 조회로 다시 보내 고쳐졌는지 봐요. 결과는 위 표의 이행점검
-          결과와 대시보드 &apos;조치 완료&apos;에 넣지 않아요. 표식 기반 확정과 읽기 기반(객체 조회) 확정을 자동
-          재현해요. 기능 비교로 확정한 조치는 아직 계획 단계에서 멈춰요.
+          확정한 조치를 프로그램이 원래 계정 / 원래 조회로 다시 보내 고쳐졌는지 봐요. 결과는 위 표의 이행점검 결과와
+          대시보드 &apos;조치 완료&apos;에 넣지 않아요. 표식 기반 확정과 읽기 기반(객체 조회) 확정을 자동 재현해요. 기능
+          비교로 확정한 조치는 아직 계획 단계에서 멈춰요.
         </HelpTip>
       </div>
       {poll.error ? (
@@ -242,10 +242,10 @@ export function ProgramSection({
               const k = e ? sevKey(entrySeverity(e) ?? "") : null;
               const req = i.original_requests[0];
               const latest = latestProgramFor(requests, i.entry_id);
-              // 판정은 위 담당자 표와 같은 판정 딱지(사용자 12/15, OFFen 이행점검처럼). E③ 확정은 확정 모양에 이름만 'E③ 확정'
-              let verdict: { o: DiagnosticOutcome; text?: string } | null = null;
+              // 판정은 위 담당자 표와 같은 판정 딱지(사용자 12/15, OFFen 이행점검처럼). E③ 확정도 다른 확정 줄과 같은 '확정'
+              let verdict: { o: DiagnosticOutcome } | null = null;
               if (product || (e?.verification === ACCESS_REVIEW_VERIFICATION && e.outcome === "confirmed"))
-                verdict = { o: "confirmed", text: "E③ 확정" };
+                verdict = { o: "confirmed" };
               else if (e) verdict = { o: diagnosticOutcome(e) };
               return (
                 <li key={i.entry_id}>
@@ -294,7 +294,7 @@ export function ProgramSection({
       {others ? (
         <p
           className={s.help}
-        >{`프로그램 재현 대상이 아닌 조치 ${others}건 — E③ 확정 조치만 프로그램으로 다시 확인해요.`}</p>
+        >{`프로그램 재현 대상이 아닌 조치 ${others}건 — 확정한 조치만 프로그램으로 다시 확인해요.`}</p>
       ) : null}
     </div>
   );

@@ -281,18 +281,18 @@ export function evidenceFor(
 }
 
 /**
- * 담당자 판정 이름(사용자 12/15, OFFen 이행점검처럼 쉬운 말로: 수정 확인 → 조치 확인, 다시 관찰됨 → 여전히 취약).
- * 확인 불가는 E③ '판단 불가'와 헷갈리지 않게 그대로 둔다
+ * 담당자 판정 이름(사용자 12/15): 해결 / 미해결 / 판단보류. 처음엔 수정 확인 / 다시 관찰됨 / 확인 불가, 같은 날 OFFen 처럼
+ * 조치 확인 / 여전히 취약 / 확인 불가였다. API 값(fixed / reproduced / inconclusive)은 그대로
  */
 export const RESULT_TEXT: Readonly<Record<FollowupResult, string>> = {
-  fixed: "조치 확인",
-  reproduced: "여전히 취약",
-  inconclusive: "확인 불가",
+  fixed: "해결",
+  reproduced: "미해결",
+  inconclusive: "판단보류",
 };
 
 /**
  * 표, 종결 막대의 칸: 서버 결과 셋 + '미점검'(사용자 11/30 '판정 전', 12/15 OFFen 처럼 '미점검'). 서버는 판정이 없는 조치를
- * 확인 불가(inconclusive)로 두고 까닭을 적는데, 그중 담당자 판정이나 뒤 회차 결과를 기다리는 까닭은 '미점검'으로 따로 센다 — 확인 불가로 '정해진' 것과 섞으면 아직
+ * 판단보류(inconclusive)로 두고 까닭을 적는데, 그중 담당자 판정이나 뒤 회차 결과를 기다리는 까닭은 '미점검'으로 따로 센다 — 판단보류로 '정해진' 것과 섞으면 아직
  * 안 본 조치가 판단 끝난 것처럼 보인다(절대규칙 5). 저장된 판정(review)이 있으면 서버 결과 그대로
  */
 export type FollowupState = FollowupResult | "pending";

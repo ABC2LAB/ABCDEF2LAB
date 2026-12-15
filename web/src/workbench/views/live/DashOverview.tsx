@@ -838,9 +838,9 @@ const FU_SHOWN_TEXT: Readonly<Record<FuShown, string>> = { done: "점검", open:
 const FU_SHOWN_TAG: Readonly<Record<FuShown, string>> = { done: "lg", open: "ex" };
 /** 칸 글(점검 · 미점검이 아닐 때)과 마우스를 올렸을 때 보이는 실제 결과 */
 const FU_TEXT: Readonly<Record<FuMark, string>> = {
-  fixed: "조치 확인",
-  reproduced: "여전히 취약",
-  inconclusive: "확인 불가",
+  fixed: "해결",
+  reproduced: "미해결",
+  inconclusive: "판단보류",
   open: "아직 판정 전이거나 뒤에 돌린 점검이 없어요",
   none: "—",
   loading: "확인 중",
