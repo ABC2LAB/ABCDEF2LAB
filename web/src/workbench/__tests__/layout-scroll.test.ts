@@ -5,6 +5,18 @@ import { join } from "node:path";
 
 const css = readFileSync(join(__dirname, "../workbench.module.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
 
+it("승인 요청 줄의 메서드 + 경로는 한 줄로 다 보이고, 남는 폭은 계획 글이 먼저 내준다(사용자 12/15 — 경로가 세 줄로 꺾임)", () => {
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)];
+  const ruleOf = (sel: string) =>
+    rules.find(([, s]) => s.split(",").some((one) => one.replace(/\s+/g, " ").trim() === sel))?.[2] ?? "";
+  const path = ruleOf(".apq-row .p");
+  expect(path).toMatch(/white-space:\s*nowrap/);
+  expect(path).toMatch(/text-overflow:\s*ellipsis/);
+  expect(path).not.toMatch(/overflow-wrap:\s*anywhere/);
+  // 계획 글은 폭 0 에서 시작해 남는 자리만 쓴다(긴 계획 글이 경로를 밀어 꺾지 않게)
+  expect(ruleOf(".apq-plan")).toMatch(/flex:\s*1 1 0(?:px|%)?\s*;/);
+  for (const sel of [".apq-row > .m", ".apq-row > .tag", ".apq-at"]) expect(ruleOf(sel)).toMatch(/flex:\s*none/);
+});
 it("전송 통제 흐름 결과 딱지는 같은 폭, 글자 가운데(사용자 12/15 — 보냄과 자동 차단 크기 맞춤)", () => {
   const rule = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, sel]) => sel.trim() === ".ef-res > .tag");
   expect(rule?.[2]).toMatch(/width:\s*80px/);

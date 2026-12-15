@@ -322,7 +322,9 @@ function ApprovalRow({
     <li className={cx(s["apq-item"], open && s.on)} data-attempt={r.attempt_id}>
       <button className={s["apq-row"]} type="button" aria-expanded={open} aria-controls={panel} onClick={onToggle}>
         <span className={cx(s.m, s[r.method])}>{r.method}</span>
-        <span className={s.p}>{r.path}</span>
+        <span className={s.p} title={r.path}>
+          {r.path}
+        </span>
         <span className={s["apq-plan"]}>{planTitle(r.intent_id) ?? "계획 제목 없음"}</span>
         <span className={cx(s.tag, s[APPROVAL_TONE[r.state]])}>{approvalTagText(r)}</span>
         <span className={s["apq-at"]}>{clockOf(r.created_at)}</span>
