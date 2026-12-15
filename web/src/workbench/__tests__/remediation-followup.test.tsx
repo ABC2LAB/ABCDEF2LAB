@@ -515,6 +515,9 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
     // 아래 칸 이름(사용자 12/15 '말 고쳐'): 처음 점검 / 관찰 내용 / 요청 / 검증 기준 / 조치 방법, '원래'를 되풀이하지 않는다
     expect(within(side).getByRole("heading", { name: "점검" })).toBeInTheDocument();
     expect(side).not.toHaveTextContent("처음 점검");
+    // 판정 칸의 근거 관찰 고르기는 칸 이름 문장 없이(사용자 12/15), 이름은 화면 읽기용으로만 남는다
+    expect(within(side).getByRole("group", { name: "근거 관찰" })).toBeInTheDocument();
+    expect(side).not.toHaveTextContent("후속 점검에서 같은 요청");
     for (const k of ["관찰 내용", "요청", "검증 기준", "조치 방법"])
       expect(within(side).getByText(k)).toBeInTheDocument();
     for (const old of ["원래 조치", "요청한 변경"]) expect(side).not.toHaveTextContent(old);

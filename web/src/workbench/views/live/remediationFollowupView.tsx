@@ -323,8 +323,8 @@ function FollowupPanel({
           >{`${SCOPE_TEXT[page.current_scope.state] ?? page.current_scope.state} — 지금은 판정을 저장할 수 없어요.`}</p>
         ) : null}
         {!item.original_digest ? <p className={s.err}>원래 조치 판본을 확인할 수 없어 판정할 수 없어요.</p> : null}
-        <fieldset className={s["fu-set"]}>
-          <legend>근거 관찰(후속 점검에서 같은 요청)</legend>
+        {/* 고르는 칸 이름 문장은 뺐다(사용자 12/15) — 화면 읽기 프로그램에는 이름을 남긴다 */}
+        <fieldset className={s["fu-set"]} aria-label="근거 관찰">
           {evidence.length ? (
             evidence.map(({ finding, obs }) => (
               <label key={obs.step_id} className={cx(s["fu-opt"], s["fu-ev"])}>
