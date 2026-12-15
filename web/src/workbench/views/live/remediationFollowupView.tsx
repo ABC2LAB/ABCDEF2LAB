@@ -527,8 +527,9 @@ export function useReportFollowup(
               <div className={s["fu-th"]} aria-hidden="true">
                 <span className={s["fu-thc"]}>위험도</span>
                 <span>취약점</span>
-                <span className={s["fu-thc"]}>이행점검 결과</span>
-                <span>판정 근거</span>
+                {/* 칸 이름은 '이행점검'만, 판정 근거 칸도 가운데(사용자 12/15) */}
+                <span className={s["fu-thc"]}>이행점검</span>
+                <span className={s["fu-thc"]}>판정 근거</span>
                 <span className={s["fu-thc"]}>판정</span>
                 <span />
               </div>
@@ -576,7 +577,7 @@ export function useReportFollowup(
                               </span>
                             )}
                           </span>
-                          <span className={s.help}>{basisText(i)}</span>
+                          <span className={cx(s.help, s["fu-cc"])}>{basisText(i)}</span>
                           <span className={s["fu-cc"]}>
                             <VerdictCell e={e} product={product} />
                           </span>
