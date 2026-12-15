@@ -1,7 +1,7 @@
 "use client";
 
 // 점검 진행 · 보고서 (시안 짜임).
-// 점검 진행: 상태 카드(지금 · 계획 · 심화 점검 · 발견 후보 · 확인 필요 · 작업 합계 토큰) · 확인 필요(요청 승인) ·
+// 점검 진행: 상태 카드(지금 · 계획 · 진단 · 발견 후보 · 확인 필요 · 작업 합계 토큰) · 확인 필요(요청 승인) ·
 //   발견 후보 목록(실시간, 검증 전 후보) · 활동 기록
 //   + 오른쪽 진행 요약(전송 통제 · 탐색 현황 · 커버리지 · 점검 정보).
 //   서버가 점검 중에 주지 않는 값(진행률 · 남은 시간 · 판정)은 자리도 두지 않는다. 시작 · 경과는 서버 started_at 으로
@@ -523,8 +523,8 @@ type GaugeSeg = { label: string; tone: GaugeTone; pct: number; sub: string };
 
 /**
  * 점검 진행 맨 위 단계 게이지 (사용자 11/17 '상단에 게이지바'). 서버가 전체 진행률을 주지 않아 하나짜리 % 막대는 만들지
- * 않고, 단계(자산 탐색 → 범위 확인 → 심화 점검 → 정리 · 저장)마다 실제 값으로만 채운다: 끝난 단계는 꽉, 지금 단계는
- * 자산 탐색 = 방문 / 페이지 상한(서버가 탐색 완료라 하면 꽉), 심화 점검 = 계획 완료 / 계획(계획이 없으면 마감 / 시작),
+ * 않고, 단계(자산 탐색 → 범위 확인 → 진단 → 정리 · 저장)마다 실제 값으로만 채운다: 끝난 단계는 꽉, 지금 단계는
+ * 자산 탐색 = 방문 / 페이지 상한(서버가 탐색 완료라 하면 꽉), 진단 = 계획 완료 / 계획(계획이 없으면 마감 / 시작),
  * 사람 · 저장을 기다리는 단계는 빗금. 중지 · 실패면 그 자리에서 멈춘 모양. 상태를 모르면(unknown) null.
  */
 export function gaugeSegments(flow: WorkflowSnapshot, resultReady: boolean): GaugeSeg[] | null {
@@ -538,7 +538,7 @@ export function gaugeSegments(flow: WorkflowSnapshot, resultReady: boolean): Gau
   };
   let cur = order[flow.stage];
   const stopped = flow.stage === "stopped" || flow.stage === "failed";
-  // 멈춘 자리: 심화 점검을 시작했으면 심화 점검, 첫 탐색을 마쳤으면 범위 확인, 아니면 자산 탐색
+  // 멈춘 자리: 진단을 시작했으면 진단, 첫 탐색을 마쳤으면 범위 확인, 아니면 자산 탐색
   if (stopped) {
     cur = 0;
     if (flow.deep_runs > 0) cur = 2;
@@ -546,7 +546,7 @@ export function gaugeSegments(flow: WorkflowSnapshot, resultReady: boolean): Gau
   }
   if (cur === undefined) return null;
   const auto = flow.mode === "ai_auto_v1";
-  // 계획 목록이 상한(MAX_FLOW_PLAN)만큼 꽉 차 오면 앞부분만 받은 것일 수 있어 전체 완료율로 쓰지 않고 심화 점검 마감 수로
+  // 계획 목록이 상한(MAX_FLOW_PLAN)만큼 꽉 차 오면 앞부분만 받은 것일 수 있어 전체 완료율로 쓰지 않고 진단 마감 수로
   const planWhole = plan.length > 0 && plan.length < MAX_FLOW_PLAN;
   let deepPct = 0;
   if (planWhole) deepPct = (planDone / plan.length) * 100;
@@ -555,7 +555,7 @@ export function gaugeSegments(flow: WorkflowSnapshot, resultReady: boolean): Gau
   const rows: [string, number, GaugeTone, string][] = [
     ["자산 탐색", crawlPct(flow), "run", `방문 ${flow.counts.visited}/${flow.limits.max_pages}`],
     [auto ? "범위 선택 (AI)" : "범위 확인", 0, "hold", "선택 대기"],
-    ["심화 점검", Math.round(deepPct), "run", deepSub],
+    ["진단", Math.round(deepPct), "run", deepSub],
     ["정리 / 저장", 0, "hold", "결과 저장 확인 중"],
   ];
   const doneSub = ["탐색 완료", auto ? "AI 선택" : "범위 고름", "마감", "결과 저장"];
@@ -920,7 +920,7 @@ export function UrlLiveLive() {
     // 계획이 상한만큼 꽉 차 오면 전체 수를 모른다 → 'N+' 와 '일부만 받음'
     if (plan.length >= MAX_FLOW_PLAN) stats.push({ k: "계획", v: `${plan.length}+`, sub: "목록 일부만 받음" });
     else if (plan.length) stats.push({ k: "계획", v: `${planDone}/${plan.length}`, sub: "완료" });
-    stats.push({ k: "심화 점검", v: `${flow.deep_closed}/${flow.deep_runs}`, sub: "마감" });
+    stats.push({ k: "진단", v: `${flow.deep_closed}/${flow.deep_runs}`, sub: "마감" });
   }
   if (ended && saved.data && !saved.error) {
     const savedFindings = saved.data.entries.filter((e) => diagnosticOutcome(e) !== "negative");
@@ -982,7 +982,7 @@ export function UrlLiveLive() {
           {job.diagnostic_log_incomplete ? (
             <p className={s.help}>{reasonText("diagnostic_logging_incomplete")}</p>
           ) : null}
-          {/* 상단 카드: 지금 하는 일을 크게(끝나면 결과와 [보고서 보기]), 숫자 칸(계획 · 심화 점검 · 발견 후보 · 확인 필요),
+          {/* 상단 카드: 지금 하는 일을 크게(끝나면 결과와 [보고서 보기]), 숫자 칸(계획 · 진단 · 발견 후보 · 확인 필요),
               작업 합계 토큰. 계획 단계 목록은 두지 않는다(사용자 11/17 '계획 접기 빼기' — 완료 수만 숫자 칸에).
               결과 불명이면 첫 줄 대신 아래 안내가 말하고, 진행률 · 남은 시간은 서버가 주지 않아 두지 않는다.
               시작 · 경과는 진행 요약의 시작 칸에 있다 */}
@@ -1144,7 +1144,7 @@ export function UrlLiveLive() {
                       발견한 API <b>{flow.counts.found}</b>
                     </span>
                     <span>
-                      심화 선택 <b>{selected}</b>
+                      고른 경로 <b>{selected}</b>
                     </span>
                   </div>
                 </Isec>
@@ -2353,7 +2353,7 @@ export function UrlReportLive() {
                   </button>
                 </div>
               </div>
-              {/* '증거 · 요청 기록' 탭은 없앴다(사용자 11/19 — 취약점 목록과 겹치고 볼 게 적음). 내려받기 · 심화 점검으로
+              {/* '증거 · 요청 기록' 탭은 없앴다(사용자 11/19 — 취약점 목록과 겹치고 볼 게 적음). 내려받기 · 진단으로
                   고른 경로는 보고서 문서 아래로, 요청 · 탐색 수는 머리 줄로 */}
               <div
                 role="tabpanel"
