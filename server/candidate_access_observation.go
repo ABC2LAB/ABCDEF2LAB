@@ -21,7 +21,7 @@ var ErrCandidateAccessObservation = errors.New("candidate access observation una
 type CandidateAccessObservation struct {
 	Candidate db.DiagnosticCandidate
 	Original  *candidateverify.StoredObservationV2
-	// RunCompleted는 원본 회차가 정상 완료로 저장됐는지다.
+	// RunCompleted는 원본 회차가 정상 완료로, 또는 재현 검증을 받는 운영자 중지(selectedReviewRun)로 저장됐는지다.
 	RunCompleted bool
 	// CrossAccountReferenceAbsent는 Original이 없는 까닭이 '그 호출에 다른 계정 객체를 가리킨 요청 없음'이라는 회차 끝 기록이다
 	// (report.CandidateAssessment). Original이 있으면 늘 거짓이다.
@@ -75,7 +75,7 @@ func ReadCandidateAccessObservation(ctx context.Context, pool *sql.DB, taskID, c
 	if err != nil {
 		return CandidateAccessObservation{}, false, ErrCandidateAccessObservation
 	}
-	if run != nil && run.State == report.DiagnosticRunCompleted && run.RunRef == candidate.RunRef {
+	if (run != nil && run.State == report.DiagnosticRunCompleted || selectedReviewRun(run)) && run.RunRef == candidate.RunRef {
 		// 회차 끝 기록의 '다른 계정 참조 없음'·'주장 요청' 까닭은 저장 관찰이 하나도 없는 회차에도 남는다(그 호출의 관찰은 원래
 		// 저장하지 않는다).
 		for _, a := range run.CandidateAssessments {
@@ -86,7 +86,7 @@ func ReadCandidateAccessObservation(ctx context.Context, pool *sql.DB, taskID, c
 			}
 		}
 	}
-	if run == nil || run.State != report.DiagnosticRunCompleted || run.RunRef != candidate.RunRef || !run.VerificationObservationsStored {
+	if run == nil || run.State != report.DiagnosticRunCompleted && !selectedReviewRun(run) || run.RunRef != candidate.RunRef || !run.VerificationObservationsStored {
 		return out, true, nil
 	}
 	out.RunCompleted = true

@@ -33,7 +33,11 @@ type DiagnosticRun struct {
 	VerificationObservationsStored bool
 	VerificationObservationsCount  int
 	VerificationObservationsDigest string
-	CandidateAssessments           []CandidateAssessment
+	// StopDrained는 운영자 중지로 끝났고 감독자가 송신 마감(drain)과 자원 종료까지 확인한 사용자 선택형 회차다(State는 cancelled).
+	// 이 회차는 정상 완료처럼 근거 시도를 골라 저장했고 재현 검증의 원본 회차가 된다(사용자 2026-12-15). 이 칸 이전의 중지 회차는
+	// 거짓이다. 발견 없음을 뜻하지 않는다.
+	StopDrained          bool
+	CandidateAssessments []CandidateAssessment
 }
 
 type CandidateAssessment struct {

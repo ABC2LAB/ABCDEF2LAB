@@ -17,7 +17,6 @@ import (
 	"github.com/Autumn-27/artex/claimverify"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/diagnosisprep"
-	"github.com/Autumn-27/artex/report"
 )
 
 // candidateRoundPlanV1은 범용 검증 세션(llm/v2)의 라운드 계획 형식이다. 저장 경계(diagnostic_candidate_session_plan_bind)가 같은
@@ -336,7 +335,7 @@ func candidateSessionOriginalCurrent(ctx context.Context, tx *sql.Tx, exploratio
 		return ErrCandidateExecutionBinding
 	}
 	run, err := readDiagnosticRun(ctx, tx, taskID)
-	if err != nil || run == nil || run.State != report.DiagnosticRunCompleted || run.RunRef != runRef ||
+	if err != nil || run == nil || !selectedReviewRun(run) || run.RunRef != runRef ||
 		run.VerificationVersion != diagnosisVerificationSelected {
 		return ErrCandidateExecutionBinding
 	}

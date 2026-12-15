@@ -11,7 +11,6 @@ import (
 	"github.com/Autumn-27/artex/candidateverify"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/e2runner"
-	"github.com/Autumn-27/artex/report"
 )
 
 var ErrCandidateSelectedContext = errors.New("selected candidate context unavailable")
@@ -156,7 +155,7 @@ WHERE q.id=$1 AND q.method=$2`, requestID, method).Scan(&out.TaskID, &candidateI
 		return CandidateSelectedContext{}, ErrCandidateSelectedContext
 	}
 	run, err := readDiagnosticRun(ctx, tx, out.TaskID)
-	if err != nil || run == nil || run.State != report.DiagnosticRunCompleted ||
+	if err != nil || run == nil || !selectedReviewRun(run) ||
 		run.VerificationVersion != diagnosisVerificationSelected || run.RunRef != originalRun {
 		return CandidateSelectedContext{}, ErrCandidateSelectedContext
 	}

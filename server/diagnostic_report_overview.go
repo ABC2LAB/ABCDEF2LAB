@@ -15,6 +15,14 @@ import (
 	"github.com/Autumn-27/artex/report"
 )
 
+// selectedReviewRun은 사용자 선택형 재현 검증(접근통제 후속 검토 · 후보 세션)의 원본 회차가 될 수 있는 실행 종료 기록이다: 정상
+// 완료, 또는 송신 마감까지 확인하고 근거 시도를 저장한 운영자 중지(StopDrained, 사용자 2026-12-15). 실패 · 마감 실패 · 끊긴 실행과
+// 이 기록 전의 중지 회차는 받지 않는다.
+func selectedReviewRun(run *report.DiagnosticRun) bool {
+	return run != nil && run.VerificationVersion == diagnosisVerificationSelected &&
+		(run.State == report.DiagnosticRunCompleted || run.State == report.DiagnosticRunCancelled && run.StopDrained)
+}
+
 // readDiagnosticRun은 저장된 실행 종료 기록의 상태·실행 결과를 보고서와 같은 스냅샷에서 읽는다(실행 결과 상태 값
 // 계약 §5-5). 기록이 없으면 nil이다. v2 정책에 결속된 손상 기록은 오류로 거부한다.
 // 이전 회차의 손상 기록은 기존의 상태 없음 표시를 유지한다.
@@ -68,6 +76,11 @@ func readDiagnosticRun(ctx context.Context, tx *sql.Tx, task int64) (*report.Dia
 			!record.Verification.ObservationsStored && (record.Verification.ObservationsCount != 0 || record.Verification.ObservationsDigest != "") {
 			return nil, ErrFirstDiagnosisOutcome
 		}
+		// 중지 재현 검증 표시는 사용자 선택형 회차가 송신 마감까지 확인한 운영자 중지일 때만 맞다. 그 밖은 기록 손상이다.
+		if record.Verification.StopReviewable && (record.Verification.Version != diagnosisVerificationSelected || !diagnosisStopDrained(record.Run)) {
+			return nil, ErrFirstDiagnosisOutcome
+		}
+		run.StopDrained = record.Verification.StopReviewable
 		run.VerificationVersion = record.Verification.Version
 		run.VerificationSourceUnavailable = record.Verification.SourceUnavailable
 		run.VerificationObservationsStored = record.Verification.ObservationsStored

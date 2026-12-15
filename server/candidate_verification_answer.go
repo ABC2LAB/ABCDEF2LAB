@@ -17,7 +17,6 @@ import (
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/diagnosisapi"
 	"github.com/Autumn-27/artex/diagnosisprep"
-	"github.com/Autumn-27/artex/report"
 )
 
 type candidateBusinessAnswer struct {
@@ -130,7 +129,7 @@ func candidateVerificationAnswerHTTP(w http.ResponseWriter, r *http.Request, poo
 		return
 	}
 	run, err := readDiagnosticRun(ctx, tx, route.task)
-	if err != nil || run == nil || run.State != report.DiagnosticRunCompleted || run.VerificationVersion != diagnosisVerificationSelected || run.RunRef != candidate.RunRef {
+	if err != nil || run == nil || !selectedReviewRun(run) || run.VerificationVersion != diagnosisVerificationSelected || run.RunRef != candidate.RunRef {
 		candidateVerificationError(w, 409, "diagnosis_not_completed")
 		return
 	}

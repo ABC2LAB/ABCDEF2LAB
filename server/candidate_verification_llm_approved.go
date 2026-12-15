@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/report"
 )
 
 // ReadApprovedCandidateLLMPlan is a protected-runtime precondition, not an
@@ -49,7 +48,7 @@ WHERE q.id=$1 AND x.request_id IS NULL`, requestID).Scan(&taskID, &candidateID, 
 		return CandidateLLMPlan{}, ErrCandidateExecutionBinding
 	}
 	run, err := readDiagnosticRun(ctx, tx, taskID)
-	if err != nil || run == nil || run.State != report.DiagnosticRunCompleted || run.RunRef != runRef ||
+	if err != nil || run == nil || !selectedReviewRun(run) || run.RunRef != runRef ||
 		run.VerificationVersion != diagnosisVerificationSelected {
 		return CandidateLLMPlan{}, ErrCandidateExecutionBinding
 	}

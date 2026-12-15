@@ -89,8 +89,8 @@ func candidateVerificationDecisionHTTP(w http.ResponseWriter, r *http.Request, p
 		return
 	}
 	run, err := readDiagnosticRun(ctx, tx, route.task)
-	if err != nil || run == nil || run.State != report.DiagnosticRunCompleted ||
-		(run.VerificationVersion != diagnosisVerificationV2 && run.VerificationVersion != diagnosisVerificationSelected) || run.RunRef != candidate.RunRef {
+	if err != nil || run == nil || !selectedReviewRun(run) && (run.State != report.DiagnosticRunCompleted || run.VerificationVersion != diagnosisVerificationV2) ||
+		run.RunRef != candidate.RunRef {
 		candidateVerificationError(w, 409, "diagnosis_not_completed")
 		return
 	}

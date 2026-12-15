@@ -10,7 +10,6 @@ import (
 	"strconv"
 
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/report"
 )
 
 func readStoredCandidateFinalVerdictReview(ctx context.Context, tx *sql.Tx, row candidateVerificationAttempt,
@@ -25,7 +24,7 @@ func readStoredCandidateFinalVerdictReview(ctx context.Context, tx *sql.Tx, row 
 		return nil, nil, ErrCandidateFinalVerdict
 	}
 	run, err := readDiagnosticRun(ctx, tx, candidate.TaskID)
-	if err != nil || run == nil || run.State != report.DiagnosticRunCompleted ||
+	if err != nil || run == nil || !selectedReviewRun(run) ||
 		run.VerificationVersion != diagnosisVerificationSelected || run.RunRef != candidate.RunRef || !run.VerificationObservationsStored {
 		return nil, nil, ErrCandidateFinalVerdict
 	}

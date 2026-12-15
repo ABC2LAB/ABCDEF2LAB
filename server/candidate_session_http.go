@@ -268,7 +268,7 @@ FROM diagnostic_candidate_verification_requests WHERE id=$1 AND task_id=$2 AND c
 		return s, true
 	}
 	run, err := readDiagnosticRun(ctx, tx, route.task)
-	if err != nil || run == nil || run.State != report.DiagnosticRunCompleted || run.VerificationVersion != diagnosisVerificationSelected ||
+	if err != nil || run == nil || !selectedReviewRun(run) || run.VerificationVersion != diagnosisVerificationSelected ||
 		run.RunRef != candidate.RunRef {
 		return fail(409, "diagnosis_not_completed")
 	}

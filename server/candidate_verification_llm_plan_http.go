@@ -17,7 +17,6 @@ import (
 	"github.com/Autumn-27/artex/diagnosisprep"
 	"github.com/Autumn-27/artex/learnedlogin"
 	"github.com/Autumn-27/artex/loginattempt"
-	"github.com/Autumn-27/artex/report"
 )
 
 // A persisted plan is a review artifact. It cannot issue a fresh lease or send
@@ -89,7 +88,7 @@ func candidateVerificationLLMPlanHTTP(w http.ResponseWriter, r *http.Request, po
 	}
 	run, err := readDiagnosticRun(ctx, tx, route.task)
 	linkedE3, linkErr := candidateClaimedByE3(ctx, tx, route.task, candidate.ID)
-	if err != nil || run == nil || run.State != report.DiagnosticRunCompleted || run.VerificationVersion != diagnosisVerificationSelected ||
+	if err != nil || run == nil || !selectedReviewRun(run) || run.VerificationVersion != diagnosisVerificationSelected ||
 		run.RunRef != candidate.RunRef || ownershipIDORCandidate(candidate) || linkErr != nil || linkedE3 {
 		candidateVerificationError(w, 409, "diagnosis_not_completed")
 		return

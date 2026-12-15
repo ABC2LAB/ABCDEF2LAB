@@ -11,7 +11,6 @@ import (
 
 	"github.com/Autumn-27/artex/candidateverify"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/report"
 )
 
 // A completed model event is read only after rechecking the immutable model
@@ -57,7 +56,7 @@ FROM diagnostic_candidate_verification_verdicts WHERE request_id=$1`, id).
 		return nil, nil, ErrCandidateFinalVerdict
 	}
 	run, err := readDiagnosticRun(ctx, tx, candidate.TaskID)
-	if err != nil || run == nil || run.State != report.DiagnosticRunCompleted || run.VerificationVersion != diagnosisVerificationSelected ||
+	if err != nil || run == nil || !selectedReviewRun(run) || run.VerificationVersion != diagnosisVerificationSelected ||
 		run.RunRef != candidate.RunRef {
 		return nil, nil, ErrCandidateFinalVerdict
 	}

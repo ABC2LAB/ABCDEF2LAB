@@ -45,15 +45,18 @@ type diagnosisRunRecord struct {
 }
 
 type diagnosisVerificationRecord struct {
-	Version             string                         `json:"version"`
-	SourceUnavailable   bool                           `json:"source_unavailable,omitempty"`
-	ObservationsStored  bool                           `json:"observations_stored,omitempty"`
-	ObservationsCount   int                            `json:"observations_count,omitempty"`
-	ObservationsDigest  string                         `json:"observations_digest,omitempty"`
-	NonIDORConfirmed    int                            `json:"non_idor_confirmed"`
-	NonIDORNegative     int                            `json:"non_idor_negative"`
-	VerificationPending int                            `json:"verification_pending"`
-	Candidates          []diagnosisCandidateAssessment `json:"candidates"`
+	Version             string `json:"version"`
+	SourceUnavailable   bool   `json:"source_unavailable,omitempty"`
+	ObservationsStored  bool   `json:"observations_stored,omitempty"`
+	ObservationsCount   int    `json:"observations_count,omitempty"`
+	ObservationsDigest  string `json:"observations_digest,omitempty"`
+	NonIDORConfirmed    int    `json:"non_idor_confirmed"`
+	NonIDORNegative     int    `json:"non_idor_negative"`
+	VerificationPending int    `json:"verification_pending"`
+	// StopReviewable은 사용자 선택형 회차가 운영자 중지로 끝나고 송신 마감까지 확인돼 정상 완료처럼 근거 시도를 고른 기록이다
+	// (diagnosisStopDrained, 사용자 2026-12-15). 이 칸 이전의 중지 회차에는 없고 그 회차는 재현 검증의 원본이 되지 않는다.
+	StopReviewable bool                           `json:"stop_reviewable,omitempty"`
+	Candidates     []diagnosisCandidateAssessment `json:"candidates"`
 }
 type diagnosisCandidateAssessment struct {
 	StoredReviewUnavailable bool                   `json:"stored_review_unavailable,omitempty"`
@@ -172,6 +175,12 @@ func (s *FirstDiagnosisSupervisor) PersistRunOutcomeStoredStop(ctx context.Conte
 	return stored, err
 }
 
+// diagnosisStopDrained는 운영자 중지(보내기 전 검사가 끊은 회차 포함)로 끝났고 감독자가 송신 마감과 자원 종료를 확인한 실행이다
+// (finishStop · 운영자 중지 문맥 취소). 실패 · 마감 실패와 달리 그때까지 보낸 진단 요청의 결과가 모두 기록돼 있다.
+func diagnosisStopDrained(state requestApprovalRunState) bool {
+	return state.Outcome == "cancelled" && state.Phase == "closed" && state.DrainComplete && !state.ClosureFailed
+}
+
 func validDiagnosisRun(state requestApprovalRunState) bool {
 	if state.RunRef == "" || (state.Phase != "closed" && state.Phase != "failed") {
 		return false
@@ -264,7 +273,11 @@ func saveDiagnosisRunRecordDeclared(ctx context.Context, pool *sql.DB, task int6
 	var functionClaim map[int64]string
 	// preparationGap은 근거 시도를 못 고른 접근통제 후보의 그 밖 까닭(호출 공유·주장 요청 없음·응답 실패·계정 귀속 없음)이다.
 	var preparationGap map[int64]string
-	if candidateReadErr == nil && policy != nil && state.Outcome == "completed" && len(trusted) != 0 && trusted[0] != nil {
+	// 사용자 선택형 회차는 송신 마감까지 확인한 운영자 중지도 정상 완료처럼 근거 시도를 골라 저장한다. 그때까지 보낸 진단 요청의
+	// 결과가 모두 기록돼 있어 재현 검증의 원본이 된다(사용자 2026-12-15 "그냥 종료된 점검에서도"). v2 자동 검증은 그대로 정상 완료만.
+	verification.StopReviewable = policy != nil && version == diagnosisVerificationSelected && diagnosisStopDrained(state)
+	reviewable := state.Outcome == "completed" || verification.StopReviewable
+	if candidateReadErr == nil && policy != nil && reviewable && len(trusted) != 0 && trusted[0] != nil {
 		if version == diagnosisVerificationSelected {
 			// 요청이 여러 건인 호출은 접근통제 후보의 근거 시도 하나만 남긴다. 객체 수준: 주장 자원과 같은 E② 짝의 B 쪽 요청(사용자
 			// 결정 2026-12-07), 짝이 없으면 주장 자원이 선언한 객체 조회 틀에 맞을 때 그와 같은 귀속 2xx 요청(2026-12-09, 소유는 후속
@@ -308,7 +321,7 @@ func saveDiagnosisRunRecordDeclared(ctx context.Context, pool *sql.DB, task int6
 			result = candidateverify.Assess(candidate)
 		} else if version == diagnosisVerificationSelected {
 			result = candidateverify.Result{Status: candidateverify.Insufficient, Reason: "selected_verification_required"}
-			if state.Outcome != "completed" || state.ClosureFailed {
+			if !reviewable || state.ClosureFailed {
 				result.Reason = "run_not_completed"
 			} else if len(trusted) == 0 || trusted[0] == nil {
 				verification.SourceUnavailable = true

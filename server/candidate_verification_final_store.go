@@ -12,7 +12,6 @@ import (
 	"github.com/Autumn-27/artex/candidateverify"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/diagnosisprep"
-	"github.com/Autumn-27/artex/report"
 )
 
 // BeginCandidateAssessment is a durable, one-shot model send fence. A process
@@ -57,7 +56,7 @@ func revalidateCandidateAssessmentEvidence(ctx context.Context, tx *sql.Tx, sele
 		return ErrCandidateAssessmentContext
 	}
 	run, err := readDiagnosticRun(ctx, tx, c.TaskID)
-	if err != nil || run == nil || run.State != report.DiagnosticRunCompleted || run.RunRef != c.RunRef ||
+	if err != nil || run == nil || !selectedReviewRun(run) || run.RunRef != c.RunRef ||
 		run.VerificationVersion != diagnosisVerificationSelected {
 		return ErrCandidateAssessmentContext
 	}

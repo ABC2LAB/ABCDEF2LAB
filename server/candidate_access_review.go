@@ -132,7 +132,7 @@ func ReadAccessReviewCandidate(ctx context.Context, pool *sql.DB, r AccessReview
 		return db.DiagnosticCandidate{}, ErrAccessReview
 	}
 	run, err := readDiagnosticRun(ctx, tx, r.TaskID)
-	if err != nil || run == nil || run.State != report.DiagnosticRunCompleted || run.VerificationVersion != diagnosisVerificationSelected || run.RunRef != r.OriginalRunRef {
+	if err != nil || run == nil || !selectedReviewRun(run) || run.VerificationVersion != diagnosisVerificationSelected || run.RunRef != r.OriginalRunRef {
 		return db.DiagnosticCandidate{}, ErrAccessReview
 	}
 	assessed := false

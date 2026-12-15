@@ -17,7 +17,7 @@ import (
 // 표시일 뿐이라 저장 관찰을 읽지 못해도 보고서를 막지 않고 칸만 비운다.
 func attachCandidateOriginalRequests(ctx context.Context, tx *sql.Tx, taskID int64, candidates []db.DiagnosticReportCandidate, out *report.DiagnosticReport) {
 	run := out.Run
-	if run == nil || run.VerificationVersion != diagnosisVerificationSelected || run.State != report.DiagnosticRunCompleted || !run.VerificationObservationsStored {
+	if run == nil || run.VerificationVersion != diagnosisVerificationSelected || !selectedReviewRun(run) || !run.VerificationObservationsStored {
 		return
 	}
 	observations, err := readCandidateObservations(ctx, tx, taskID, run.RunRef)

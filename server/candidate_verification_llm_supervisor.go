@@ -8,7 +8,6 @@ import (
 	"sync"
 
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/report"
 	"github.com/Autumn-27/artex/transmit"
 )
 
@@ -122,7 +121,7 @@ JOIN tasks t ON t.id=x.followup_task_id WHERE q.id=$1`, s.requestID).Scan(&origi
 		return ErrCandidateExecutionBinding
 	}
 	run, err := readDiagnosticRun(ctx, tx, originalTask)
-	if err != nil || run == nil || run.State != report.DiagnosticRunCompleted || run.RunRef != originalRun || run.VerificationVersion != diagnosisVerificationSelected {
+	if err != nil || run == nil || !selectedReviewRun(run) || run.RunRef != originalRun || run.VerificationVersion != diagnosisVerificationSelected {
 		return ErrCandidateExecutionBinding
 	}
 	analysis, err := readCandidateAnalysis(ctx, tx, s.requestID, candidateID)

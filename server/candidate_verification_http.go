@@ -265,8 +265,8 @@ func candidateVerificationHTTP(w http.ResponseWriter, r *http.Request, pool *sql
 		candidateVerificationError(w, 503, "verification_run_invalid")
 		return
 	}
-	if run == nil || run.State != report.DiagnosticRunCompleted ||
-		(run.VerificationVersion != diagnosisVerificationV2 && run.VerificationVersion != diagnosisVerificationSelected) || run.RunRef != candidate.RunRef {
+	if run == nil || !selectedReviewRun(run) && (run.State != report.DiagnosticRunCompleted || run.VerificationVersion != diagnosisVerificationV2) ||
+		run.RunRef != candidate.RunRef {
 		candidateVerificationError(w, 409, "diagnosis_not_completed")
 		return
 	}

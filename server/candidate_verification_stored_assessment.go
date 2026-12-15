@@ -10,7 +10,6 @@ import (
 
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/diagnosisprep"
-	"github.com/Autumn-27/artex/report"
 )
 
 // revalidateStoredCandidateEvidence is called under the immutable request row
@@ -33,7 +32,7 @@ func revalidateStoredCandidateEvidence(ctx context.Context, tx *sql.Tx, c Candid
 		return ErrCandidateStoredLLMEvidence
 	}
 	run, err := readDiagnosticRun(ctx, tx, candidate.TaskID)
-	if err != nil || run == nil || run.State != report.DiagnosticRunCompleted ||
+	if err != nil || run == nil || !selectedReviewRun(run) ||
 		run.RunRef != candidate.RunRef || run.VerificationVersion != diagnosisVerificationSelected || !run.VerificationObservationsStored {
 		return ErrCandidateStoredLLMEvidence
 	}
