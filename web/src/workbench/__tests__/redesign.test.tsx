@@ -227,6 +227,27 @@ describe("점검 진행 단계 게이지", () => {
     expect(gauge.querySelector('[class*="lghead"]')?.className).toMatch(/done/);
     rem.mockRestore();
   });
+
+  // 사용자 12/15: 중지한 점검도 결과가 저장됐으면 재현 검증 차례 — 게이지가 후보 상태를 읽는다(받을지는 서버가 정함)
+  it("중지했어도 결과가 저장된 점검은 재현 검증 칸까지 가고 후보 상태를 읽는다", async () => {
+    const rem = vi.spyOn(api, "fetchRemediation").mockResolvedValue({ task_id: 42, entries: [] } as never);
+    useUrl.setState({
+      handle,
+      job: { ...job, state: "cancelled", started: true, drain_complete: true, result_ready: true },
+      verified: true,
+      flow: { ...flow, stage: "stopped", deep_runs: 2, deep_closed: 1 },
+      flowVerified: true,
+    });
+    render(
+      <ShellContext.Provider value={shell("live")}>
+        <UrlLiveLive />
+      </ShellContext.Provider>,
+    );
+    const gauge = document.getElementById("lGauge") as HTMLElement;
+    // 후보가 없으면 읽은 뒤 결과까지 끝 — 읽지 않았으면 '보고서에서 후보 고르기'에 머문다
+    await waitFor(() => expect(gauge).toHaveAttribute("aria-label", "점검 단계 진행: 점검 완료"));
+    rem.mockRestore();
+  });
 });
 
 describe("점검 단계 줄", () => {
@@ -1932,12 +1953,20 @@ describe("점검 진행", () => {
       "재현 검증|hold|0|보고서에서 후보 고르기",
       "결과|wait|0|",
     ]);
-    // 진단 중 멈추면 그 자리에서 멈춘 모양(재현 검증은 정상 종료된 점검만)
+    // 진단 중 멈췄고 결과 저장을 아직 확인하지 않았으면 그 자리에서 멈춘 모양
     expect(seg({ ...flow, mode: "ai_auto_v1", stage: "stopped", deep_runs: 2, deep_closed: 1 }).slice(1, 4)).toEqual([
       "진단|stop|50|중지됨",
       "재현 검증|wait|0|",
       "결과|wait|0|",
     ]);
+    // 중지했어도 결과를 저장했으면 재현 검증 차례(사용자 12/15 — 중지한 점검도 재현 검증, 받을지는 서버가 정함)
+    expect(
+      seg({ ...flow, mode: "ai_auto_v1", stage: "stopped", deep_runs: 2, deep_closed: 1 }, true).slice(1, 4),
+    ).toEqual(["진단|done|100|중지 / 결과 저장", "재현 검증|hold|0|보고서에서 후보 고르기", "결과|wait|0|"]);
+    // 진단을 시작하기 전(탐색 중)에 멈췄거나 실패면 결과가 있어도 재현 검증으로 넘어가지 않는다
+    const early = { ...flow, stage: "stopped", initial_completed: false, deep_runs: 0 } as WorkflowSnapshot;
+    expect(seg(early, true).map((x) => x.split("|")[1])).toEqual(["stop", "wait", "wait", "wait"]);
+    expect(seg({ ...flow, stage: "failed", deep_runs: 2, deep_closed: 1 }, true)[1]).toBe("진단|stop|50|실패");
     // 서버가 계획을 상한(20개)만큼 꽉 채워 주면 앞부분만 받은 것일 수 있어 계획 수 대신 진단 마감 수로
     const twenty = Array.from({ length: 20 }, (_, i) => ({ id: i + 1, state: "done", title: `계획 ${i + 1}` }));
     expect(seg({ ...flow, stage: "diagnosing", plan: twenty, deep_runs: 4, deep_closed: 1 })[1]).toBe(

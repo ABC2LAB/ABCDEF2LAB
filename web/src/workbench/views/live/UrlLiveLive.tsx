@@ -538,7 +538,9 @@ type GaugeSeg = { label: string; tone: GaugeTone; pct: number; sub: string };
  * 자산 탐색 → 범위 선택 → 진단 → 정리 / 저장). 범위 선택 · 결과 저장 확인은 진단 칸의 작은 글로 둔다.
  * 자산 탐색 = 방문 / 페이지 상한(서버가 탐색 완료라 하면 꽉), 진단 = 계획 완료 / 계획(계획이 없으면 마감 / 시작),
  * 재현 검증 = 고른 후보의 끝난 수 / 요청 수(후보 상태를 못 읽었으면 숫자 없이 기다림), 결과 = 재현 검증이 끝나면 꽉.
- * 사람 · 저장을 기다리는 단계는 빗금. 중지 · 실패면 그 자리에서 멈춘 모양(재현 검증은 정상 종료된 점검에서만 된다).
+ * 사람 · 저장을 기다리는 단계는 빗금. 실패나 결과 없이 멈춘 중지는 그 자리에서 멈춘 모양이다. 중지했어도 결과를 저장했고 진단을
+ * 시작했으면 재현 검증으로 넘어간다(사용자 12/15 — 중지한 점검도 재현 검증). 받을지는 서버가 정하고, 받지 않으면(409) 재현 검증 칸이
+ * 기다림으로 남는다.
  * 상태를 모르면(unknown) null.
  */
 export function gaugeSegments(
@@ -555,9 +557,12 @@ export function gaugeSegments(
     completed: resultReady ? 2 : 1,
   };
   let cur = order[flow.stage];
-  const stopped = flow.stage === "stopped" || flow.stage === "failed";
+  const began = flow.deep_runs > 0 || flow.initial_completed;
+  const stoppedSaved = flow.stage === "stopped" && resultReady && began;
+  const stopped = !stoppedSaved && (flow.stage === "stopped" || flow.stage === "failed");
+  if (stoppedSaved) cur = 2;
   // 멈춘 자리: 첫 탐색을 마쳤거나 진단을 시작했으면 진단, 아니면 자산 탐색
-  if (stopped) cur = flow.deep_runs > 0 || flow.initial_completed ? 1 : 0;
+  else if (stopped) cur = began ? 1 : 0;
   if (cur === undefined) return null;
   const auto = flow.mode === "ai_auto_v1";
   // 계획 목록이 상한(MAX_FLOW_PLAN)만큼 꽉 차 오면 앞부분만 받은 것일 수 있어 전체 완료율로 쓰지 않고 진단 마감 수로
@@ -577,7 +582,7 @@ export function gaugeSegments(
     ["재현 검증", ...verify],
     ["결과", 0, "hold", ""],
   ];
-  const doneSub = ["탐색 완료", "결과 저장", verify[2], "보고서"];
+  const doneSub = ["탐색 완료", stoppedSaved ? "중지 / 결과 저장" : "결과 저장", verify[2], "보고서"];
   // 재현 검증이 끝났으면(요청한 것이 다 끝남 · 고를 후보 없음) 결과까지 꽉
   const verifyDone = cur === 2 && verify[1] === "done";
   return rows.map(([label, pct, tone, sub], i): GaugeSeg => {
@@ -827,12 +832,14 @@ export function UrlLiveLive() {
   });
   const savedVerdicts = useProductVerdicts(savedTask, visible);
   const savedConfirmation = productConfirmationSummary(savedVerdicts);
-  // 단계 게이지 재현 검증 칸: 정상 종료하고 결과 저장을 확인한 점검의 후보 상태만 읽는다(보고서 [재현 검증] 탭과 같은 자료).
+  // 단계 게이지 재현 검증 칸: 정상 종료했거나 중지로 끝나 결과 저장을 확인한 점검의 후보 상태만 읽는다(보고서 [재현 검증] 탭과
+  // 같은 자료). 중지 점검을 받을지는 서버가 정한다(받지 않으면 409 → 칸이 기다림으로 남음).
   // 결과 목록을 읽기 전에는 부르지 않는다 — 빈 목록으로 '고를 후보 없음'을 짓지 않게
   const savedRead = !!saved.data && !saved.error;
   const savedIds = savedRead && saved.data ? saved.data.entries.map((e) => e.entry_id) : [];
   // 점검 진행 화면은 들어올 때 한 번 읽고, 진행 중인 재현 검증이 있을 때만 다시 읽는다(후보 전체를 읽으므로 주기를 아낀다)
-  const reverify = useReverify(savedTask, savedIds, visible && savedRead && flow?.stage === "completed", {
+  const reverifyable = flow?.stage === "completed" || (flow?.stage === "stopped" && !!job?.result_ready);
+  const reverify = useReverify(savedTask, savedIds, visible && savedRead && reverifyable, {
     activeMs: REVERIFY_ACTIVE_POLL_MS,
     idleMs: 0,
   });
@@ -1442,7 +1449,7 @@ export function FindingDetail({
   onFixSaved?: () => void;
   /** 있으면 머리 딱지 줄 오른쪽 끝(패널 열고 닫기 버튼 밑)에 '상세 보기' — 이 발견의 상세 페이지를 연다 (보고서) */
   onOpen?: (e: RemediationEntry) => void;
-  /** 선택 검증 칸을 둘지(보고서만 — 검증은 정상 종료된 점검에서만 된다) */
+  /** 선택 검증 칸을 둘지(보고서만 — 받을 수 있는 점검인지는 서버가 정한다) */
   verify?: boolean;
 }) {
   if (!e) {
@@ -2076,7 +2083,9 @@ function ReverifyList({
   // 못 읽은 후보가 있으면 '후보 없음'이라 하지 않는다(읽지 못한 안내만, Codex 리뷰 P1)
   let empty: string | null = "재현 검증할 후보가 없어요.";
   if (read.failed.length) empty = null;
-  else if (read.notCompleted) empty = "정상 종료된 점검만 재현 검증할 수 있어요.";
+  // 서버가 이 점검을 재현 검증 원본으로 받지 않음(409 diagnosis_not_completed): 실패 · 마감 확인 실패 등. 중지는 결과를 저장하고
+  // 송신 마감까지 확인했으면 받는다(서버 쪽 12/15)
+  else if (read.notCompleted) empty = "이 점검은 재현 검증을 받을 수 없는 상태로 끝났어요(실패, 마감 확인 실패 등).";
   return (
     <>
       <p className={s.help}>
