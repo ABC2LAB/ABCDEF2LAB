@@ -808,7 +808,7 @@ export const ERROR_TEXT: Readonly<Record<string, string>> = {
   access_review_not_applicable:
     "이 후보는 접근통제(객체 / 기능 권한) 후보가 아니라 프로그램 확정으로 재현할 수 없어요.",
   selected_verification_method_required: "이 점검은 선택 검증 대상 회차가 아니에요.",
-  diagnosis_not_completed: "점검이 정상 종료된 뒤에 검증할 수 있어요.",
+  diagnosis_not_completed: "끝까지 마감된 점검(정상 완료 또는 중지)만 검증할 수 있어요.",
   analysis_changed: "모델 분석 판본이 바뀌었어요. 다시 읽어 주세요.",
   analysis_not_ready: "분석이 아직 준비되지 않았어요.",
   business_answer_conflict: "이 질문엔 이미 다른 답이 저장돼 있어요.",
