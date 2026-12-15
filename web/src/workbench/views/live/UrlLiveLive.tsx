@@ -1498,8 +1498,9 @@ function FixSaveRow({ e, save }: { e: RemediationEntry; save: FixSave }) {
     }
   };
   let body: ReactNode;
-  // 넣은 뒤엔 '대상에 넣음' 딱지 대신 [점검]이 눌린 모양으로 남는다(사용자 12/15) — 다시 누를 일은 없어 꺼 둔다
-  if (saved)
+  // 넣은 뒤엔 '대상에 넣음' 딱지 대신 [점검]이 눌린 모양으로 남는다(사용자 12/15) — 다시 누를 일은 없어 꺼 둔다.
+  // 누르면 '넣는 중' 글 없이 바로 눌린 모양이 되고(사용자 12/15), 실패하면 다시 누를 수 있는 [점검]으로 돌아온다
+  if (saved || busy)
     body = (
       <button className={cx(s.btn, s.sm, s["fix-on"])} type="button" aria-pressed="true" disabled>
         점검
@@ -1508,26 +1509,25 @@ function FixSaveRow({ e, save }: { e: RemediationEntry; save: FixSave }) {
   else if (!e.available) body = <span title={e.unavailable_reason}>넣을 수 없음</span>;
   else {
     // 처음 넣는 버튼 이름은 '점검'(사용자 12/15, 하는 일은 그대로 이행점검 대상에 넣기)
-    let label = record ? "다시 넣기" : "점검";
-    if (busy) label = "넣는 중…";
     body = (
       <button
         className={cx(s.btn, s.sm)}
         type="button"
-        disabled={busy}
         title="이 취약점을 이행점검 대상에 넣어요. 같은 대상을 다시 점검하면 [이행점검] 탭에서 고쳐졌는지 견줄 수 있어요."
         onClick={() => void run()}
       >
-        {label}
+        {record ? "다시 넣기" : "점검"}
       </button>
     );
   }
+  // 줄은 위에 붙여 맞춘다: 버튼이 맨 위, 근거 바뀜 / 실패 글은 그 밑에 쌓여 글이 생기거나 없어져도 버튼이 제자리다
+  // (사용자 12/15 — 가운데 맞춤이라 '넣지 못했어요' 글이 뜨면 버튼이 위로 올라갔다)
   return (
-    <div>
+    <div className={s["fix-row"]}>
       <dt>이행점검</dt>
       <dd className={s["fix-save"]}>
-        {record?.stale ? <span className={s.help}>넣은 뒤 점검 근거가 바뀜</span> : null}
         {body}
+        {record?.stale ? <span className={s.help}>넣은 뒤 점검 근거가 바뀜</span> : null}
         {error ? (
           <span className={s.err} role="alert">
             {error}

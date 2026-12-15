@@ -2847,11 +2847,22 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     fireEvent.click(button);
     expect(await within(row()).findByRole("alert")).toHaveTextContent("근거가 바뀌어 넣지 못했어요");
     await waitFor(() => expect(a.fetchRemediation.mock.calls.length).toBeGreaterThan(readsBefore));
-    // 그 밖의 실패는 까닭(HTTP 코드)을 적고 다시 누를 수 있다
-    save.mockRejectedValueOnce(new ApiError(503, "HTTP 503"));
+    // 누르면 '넣는 중' 글 없이 바로 눌린 [점검](사용자 12/15). 그 밖의 실패는 까닭(HTTP 코드)을 적고, 눌리지 않은
+    // [점검]으로 돌아와 다시 누를 수 있다. 줄은 위에 붙여 맞춰 실패 글이 생겨도 버튼이 위로 올라가지 않는다
+    let fail: ((cause: unknown) => void) | undefined;
+    save.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        fail = reject;
+      }),
+    );
     fireEvent.click(within(row()).getByRole("button", { name: "점검" }));
+    expect(within(row()).getByRole("button", { name: "점검", pressed: true })).toBeDisabled();
+    expect(within(row()).queryByText(/넣는 중/)).toBeNull();
+    await act(async () => fail?.(new ApiError(503, "HTTP 503")));
     expect(await within(row()).findByRole("alert")).toHaveTextContent("이행점검 대상에 넣지 못했어요 (HTTP 503).");
     expect(within(row()).getByRole("button", { name: "점검" })).toBeEnabled();
+    expect(within(row()).getByRole("button", { name: "점검" })).not.toHaveAttribute("aria-pressed");
+    expect(row().className).toMatch(/fix-row/);
     // 저장 성공: 이 점검 · 이 취약점 · 기술 보완 없이 보내고, 조치 자료와 이행점검을 다시 읽어 '조치 저장됨'으로 바뀐다
     save.mockResolvedValueOnce({ id: 9, entry_id: "candidate-1", stale: false });
     a.fetchRemediation.mockResolvedValue({
@@ -2891,6 +2902,12 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     const row = await waitFor(() => within(insp).getByText("이행점검").parentElement as HTMLElement);
     expect(within(row).getByText("넣은 뒤 점검 근거가 바뀜")).toBeInTheDocument();
     expect(within(row).getByRole("button", { name: "다시 넣기" })).toBeEnabled();
+    // 근거 바뀜 글은 버튼 밑 — 다시 넣어 글이 없어져도 버튼이 움직이지 않는다
+    expect(
+      within(row)
+        .getByRole("button", { name: "다시 넣기" })
+        .compareDocumentPosition(within(row).getByText("넣은 뒤 점검 근거가 바뀜")) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     expect(within(row).queryByRole("button", { name: "점검", pressed: true })).toBeNull();
   });
 

@@ -2078,7 +2078,15 @@ a.ph:hover {
   text-align: right;
   overflow-wrap: anywhere;
 }
-/* 상태 카드 '이행점검' 줄: 버튼(또는 저장됨 딱지) 아래로 안내 · 실패 글이 오른쪽에 붙어 쌓인다 */
+/* 상태 카드 '이행점검' 줄: 위에 붙여 맞춘다. 버튼 밑에 근거 바뀜 / 실패 글이 생겨도 버튼과 이름이 제자리(사용자 12/15 —
+   가운데 맞춤이라 글이 뜨면 버튼이 위로 올라갔다). 이름 줄 높이를 작은 버튼 높이로 잡아 첫 줄은 그대로 가운데로 보인다 */
+.frows > div.fix-row {
+  align-items: flex-start;
+}
+.frows > div.fix-row > dt {
+  line-height: 28px;
+}
+/* 상태 카드 '이행점검' 줄: 버튼 아래로 안내 / 실패 글이 오른쪽에 붙어 쌓인다 */
 .frows dd.fix-save {
   display: flex;
   flex-direction: column;

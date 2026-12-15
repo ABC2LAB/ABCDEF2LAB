@@ -11,6 +11,14 @@ it("전송 통제 흐름 결과 딱지는 같은 폭, 글자 가운데(사용자
   expect(rule?.[2]).toMatch(/justify-content:\s*center/);
   expect(rule?.[2]).toMatch(/flex:\s*none/);
 });
+it("취약점 상태 카드 이행점검 줄은 위에 붙여 맞춘다 — 실패 글이 버튼 밑에 생겨도 버튼이 위로 올라가지 않는다(사용자 12/15)", () => {
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)];
+  const row = rules.find(([, sel]) => sel.trim() === ".frows > div.fix-row");
+  expect(row?.[2]).toMatch(/align-items:\s*flex-start/);
+  // 이름 줄 높이 = 작은 버튼 높이(.btn.sm 28px)라 첫 줄은 가운데로 보인다
+  const dt = rules.find(([, sel]) => sel.trim() === ".frows > div.fix-row > dt");
+  expect(dt?.[2]).toMatch(/line-height:\s*28px/);
+});
 it("전송 통제 흐름 오른쪽 패널 제목은 띄어쓰기 없는 긴 경로도 줄을 바꾼다(사용자 12/15 — 옆으로 튀어나옴)", () => {
   const rule = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, sel]) => sel.trim() === ".ef-title");
   expect(rule?.[2]).toMatch(/overflow-wrap:\s*anywhere/);
