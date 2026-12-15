@@ -4739,15 +4739,15 @@ describe("새 점검의 E③ 확정 단계 안내 · 대상 리셋 확인", () =
       .mock.calls.filter(([path, init]) => String(path).endsWith("/reset-confirmation") && init?.method === "POST");
 
   // 대상 칸 밑 '대상 리셋 확인 필요' 상자를 빼고 약관 동의의 한 칸으로 옮겼다(사용자 12/15)
-  it("선언이 확정 단계를 켤 모양이면 시작 요약에 시험 객체 안내를, 리셋 확인 전이면 경고와 약관 동의 리셋 칸을 보인다", async () => {
+  // 시험 객체 안내 줄은 정책 선언 화면과 함께 뺐다(사용자 12/15). 리셋 경고는 서버가 실제로 시작을 거절할 때라 남는다
+  it("이전 선언이 남은 대상이 리셋 확인 전이면 시험 객체 안내 없이 경고와 약관 동의 리셋 칸을 보인다", async () => {
     serve(active(declaration()), resetRequired);
     serveResetPost();
     saveHandle();
     mount("new");
     const summary = await screen.findByRole("complementary", { name: "점검 요약" });
-    expect(await within(summary).findByText("확정 단계: 대상에 시험 객체를 만듭니다")).toBeInTheDocument();
-    expect(summary).toHaveTextContent("소유자 전용 종류 1개 / 계정 tester-a가 만들고 tester-b가 읽어 봄");
     expect(await within(summary).findByText("대상 리셋 확인 전")).toBeInTheDocument();
+    expect(within(summary).queryByText("확정 단계: 대상에 시험 객체를 만듭니다")).toBeNull();
     const terms = screen.getByRole("group", { name: "약관 동의" });
     const box = await within(terms).findByRole("checkbox", { name: RESET_STATEMENT });
     // 상자, 제목, 시험 객체 수, 긴 설명, [리셋 확인] 버튼은 없다
@@ -4841,7 +4841,15 @@ describe("새 점검의 E③ 확정 단계 안내 · 대상 리셋 확인", () =
     saveHandle();
     mount("new");
     const summary = await screen.findByRole("complementary", { name: "점검 요약" });
-    expect(await within(summary).findByText("확정 단계: 대상에 시험 객체를 만듭니다")).toBeInTheDocument();
+    await within(summary).findByText("승인된 사이트 및 경로에만 요청");
+    await waitFor(() =>
+      expect(
+        vi
+          .mocked(teamApi.apiFetch)
+          .mock.calls.some(([path]) => String(path).endsWith(`/${TARGET_ID}/reset-confirmation`)),
+      ).toBe(true),
+    );
+    expect(within(summary).queryByText("확정 단계: 대상에 시험 객체를 만듭니다")).toBeNull();
     expect(within(summary).queryByText("대상 리셋 확인 전")).toBeNull();
     expect(screen.queryByRole("region", { name: "대상 리셋 확인" })).toBeNull();
   });
@@ -5047,12 +5055,13 @@ describe("새 점검의 E③ 확정 단계 안내 · 대상 리셋 확인", () =
     expect(within(summary).queryByText("확정 단계: 대상에 시험 객체를 만듭니다")).toBeNull();
   });
 
-  it("선언을 읽지 못하면 '확정 단계 없음'으로 숨기지 않고 모른다고 보인다", async () => {
+  it("선언을 읽지 못해도 확정 단계 안내 줄은 두지 않는다(화면 제거 12/15)", async () => {
     serve({ state: "broken" }, noWrites);
     saveHandle();
     mount("new");
     const summary = await screen.findByRole("complementary", { name: "점검 요약" });
-    expect(await within(summary).findByText("확정 단계 여부를 확인하지 못했습니다")).toBeInTheDocument();
+    await within(summary).findByText("승인된 사이트 및 경로에만 요청");
+    expect(within(summary).queryByText("확정 단계 여부를 확인하지 못했습니다")).toBeNull();
     expect(within(summary).queryByText("확정 단계: 대상에 시험 객체를 만듭니다")).toBeNull();
   });
 });

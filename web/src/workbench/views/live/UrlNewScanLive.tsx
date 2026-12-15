@@ -246,7 +246,6 @@ export function UrlNewScanLive() {
   const [urlAuthConsentHost, setUrlAuthConsentHost] = useState<HTMLDivElement | null>(null);
   // [URL 인증]을 그릴 자리('사이트 주소' 줄 오른쪽 끝, 사용자 12/15)
   const [urlAuthActionHost, setUrlAuthActionHost] = useState<HTMLSpanElement | null>(null);
-  const [planUnknown, setPlanUnknown] = useState(false);
   // 승인된 대상만 선언을 읽는다(선언은 승인된 대상에만 저장된다). 못 읽으면 '확정 단계 없음'으로 추정하지 않는다(규칙 5)
   const approvedTargetId = productTarget?.state === "approved" ? productTarget.id : null;
   // 로그인 칸의 시험 계정 상자가 쓰는 대상(승인 전이면 null — 칸은 보이고 저장만 막힌다). 상자는 id 만 쓴다
@@ -260,7 +259,6 @@ export function UrlNewScanLive() {
   useEffect(() => {
     setConfirmationPlan(null);
     setDeclarationActive(false);
-    setPlanUnknown(false);
     if (!approvedTargetId) return;
     const controller = new AbortController();
     getDeclaration(approvedTargetId, controller.signal)
@@ -268,12 +266,13 @@ export function UrlNewScanLive() {
         if (controller.signal.aborted) return;
         setConfirmationPlan(confirmationPlanOf(load));
         setDeclarationActive(load.state === "current");
-        setPlanUnknown(load.state === "unavailable" || load.state === "invalid");
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
-        console.warn("정책 선언을 읽지 못해 확정 단계 여부를 모름", error instanceof Error ? error.name : "unknown");
-        setPlanUnknown(true);
+        console.warn(
+          "이전 정책 선언을 읽지 못함(리셋 경고 · 계정 이름에만 씀)",
+          error instanceof Error ? error.name : "unknown",
+        );
       });
     return () => controller.abort();
   }, [approvedTargetId, entryGen]);
@@ -1219,30 +1218,8 @@ export function UrlNewScanLive() {
                     .filter(Boolean)
                     .join(" / ")}
                 />
-                {/* E③ 확정 단계 안내: 이 대상에 API로 남은 이전 정책 선언이 확정 단계를 켤 모양일 때(화면은 12/15 뺐다, 이전 호환).
-                    서버가 실행 때 최종으로 정하므로 조건은 (?) 메모에 둔다. 못 읽으면 '없음'으로 추정하지 않고 모른다고 보인다(규칙 5) */}
-                {confirmationPlan ? (
-                  <Rule
-                    warn
-                    t="확정 단계: 대상에 시험 객체를 만듭니다"
-                    sub={`소유자 전용 종류 ${confirmationPlan.types}개 / 계정 ${confirmationPlan.ownerAccount}가 만들고 ${confirmationPlan.crossAccount}가 읽어 봄`}
-                    tip={
-                      <HelpTip label="확정 단계 설명 보기">
-                        확정 단계는 점검 시작 때 이 대상에 남은 이전 설정을 고정해 읽고, 모델 단계가 끝난 뒤 프로그램이
-                        소유자 전용 종류마다 시험 객체를 만들어 두 시험 계정으로 읽어 봅니다. 두 계정이 인증되고 대상
-                        등록에 되돌릴 수 있는 쓰기 동의가 있을 때만 돌고, 아니면 확정 단계는 꺼진 채 점검합니다. 끝나면
-                        대상을 리셋하고 확인해야 다음 확정 점검이 시작됩니다.
-                      </HelpTip>
-                    }
-                  />
-                ) : null}
-                {!confirmationPlan && planUnknown ? (
-                  <Rule
-                    warn
-                    t="확정 단계 여부를 확인하지 못했습니다"
-                    sub="시험 객체를 만드는 확정 단계 설정을 읽지 못함"
-                  />
-                ) : null}
+                {/* 확정 단계(시험 객체 생성) 안내 줄과 '확정 단계 여부를 확인하지 못했습니다' 줄은 정책 선언 화면과 함께 뺐다(사용자
+                    12/15). 재현 검증은 고른 후보만 선언 없이 돈다. 리셋 경고는 서버가 실제로 시작을 거절할 때라 남긴다 */}
                 {/* 서버가 실제로 시작을 거절할 때만(유효한 선언 + 지난 확정 단계 쓰기 + 리셋 확인 없음,
                     reset_confirmation_missing). 처음 점검하는 대상은 쓰기 기록이 없어 리셋 확인 없이 시작한다 */}
                 {declarationActive && resetState?.resetRequired ? (
