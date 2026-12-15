@@ -2022,13 +2022,7 @@ export function UrlReportLive() {
   // 자산 탐색 숫자 칸 3개(발견한 API · 보낸 요청 · 막은 요청)를 보고서에도(사용자 11/25). 보고서는 끝난 점검이라 전송 기록을
   // 한 번만 읽는다. 탐색 흐름이 없는 점검(flow 없음)은 칸을 두지 않는다
   const crawlE2 = useE2FlowFor(flow ? taskId : null, visible, true);
-  // 자산 커버리지 (요약 칸): 서버 task 의 방문 · 검사한 자산 비율(판정 커버리지 아님 · 리뷰 #479).
-  // 꺼졌거나 못 읽으면 값을 만들지 않고 "—"
-  const covOff = useCoverageForbidden(taskId);
-  const cov = usePoll(() => covOff.track(taskId as string, fetchCoverage(taskId as string)), [taskId], {
-    enabled: visible && !!taskId && !covOff.forbidden,
-  });
-  const covPct = cov.data?.enabled && cov.data.pct !== null ? Math.round(cov.data.pct * 100) : null;
+  // 자산 커버리지 칸은 회차 요약에서 뺐다(사용자 12/15) — 보고서는 커버리지를 읽지 않는다
   const tabRefs = useRef<Partial<Record<RTab, HTMLButtonElement | null>>>({});
   const [sel, setSel] = useState<string | null>(null);
   // 다른 취약점을 고르면 오른쪽 패널을 맨 위로(사용자 11/24)
@@ -2110,13 +2104,6 @@ export function UrlReportLive() {
     sorted[0];
   const detailEntry = detail ? (sorted.find((e) => e.entry_id === detail) ?? null) : null;
   const profile = cap.kind === "v2" ? cap.catalog.profiles.find((p) => p.id === job.input.profile_id) : undefined;
-  let covSub: string | null = "읽는 중";
-  if (covPct !== null) covSub = `미검사 ${100 - covPct}%`;
-  else if (cov.data && !cov.data.enabled) covSub = "이 점검에서 꺼짐";
-  else if (cov.data) covSub = "검사 대상 자산 없음";
-  // 이 점검에서 커버리지를 주지 않으면(403) '—'만 둔다(사용자 12/14 — '이 점검에선 제공 안 함' 글 뺌)
-  else if (covOff.forbidden) covSub = null;
-  else if (cov.error) covSub = "읽지 못함";
 
   // 탭: 화살표로 옮기고 고른 탭만 Tab 순서에 둔다 (시안 selTab)
   const pickTab = (k: RTab, focus = false) => {
@@ -2217,21 +2204,28 @@ export function UrlReportLive() {
   // 자산 커버리지는 아래 요약 칸에 있어 머리에서 빼고 그 자리에 모델 사용량을 둔다(사용자 11/17).
   // 모델 사용량은 이 진단의 전송 통제 예산 기록(job.model_usage), 기록이 없으면 "—"
   const usage = job?.model_usage;
-  // 회차 요약 줄의 시작 · 종료(월/일 시:분, 마우스를 올리면 초까지)
+  // 머리의 시작(월/일 시:분, 마우스를 올리면 초까지). 종료 칸은 뺐다(사용자 12/15)
   const startShort = job.started_at ? dateTimeOf(job.started_at).slice(5, 16).replace("-", "/") : null;
-  const endShort = job.finished_at ? dateTimeOf(job.finished_at).slice(5, 16).replace("-", "/") : null;
   const durationSec = runDurationSec(job);
-  // 머리 메타는 모델 줄, 토큰 줄 두 줄(사용자 12/15 — 11/30 엔 한 줄). 시작 / 종료 / 소요는 아래 회차 요약 줄에 있다.
+  // 머리 메타는 시작과 모델 한 줄, 토큰 한 줄(사용자 12/15 — 시작을 회차 요약 줄에서 머리로 올림). 소요는 아래 회차 요약 줄에 있다.
   // 그 밑의 단가 상한 한 줄은 뺐다(사용자 12/15 '단가 상한 나온 거 다 지워')
   const meta = (
     <>
-      {profile ? (
-        <span className={s["vh-meta-ln"]}>
+      <span className={s["vh-meta-ln"]}>
+        <span>
+          시작{" "}
+          {startShort ? (
+            <b title={dateTimeOf(job.started_at as string)}>{startShort}</b>
+          ) : (
+            <NotYet why={runStartMissingWhy(job)} />
+          )}
+        </span>
+        {profile ? (
           <span>
             모델 <b>{`${profile.model_label} / ${profile.model?.external_transfer ? "외부" : "로컬"}`}</b>
           </span>
-        </span>
-      ) : null}
+        ) : null}
+      </span>
       <span className={s["vh-meta-ln"]}>
         {/* 머리는 토큰(입력 / 출력)에서 끝낸다(사용자 11/19 — 길어서 '모델 사용량' → '토큰', 요청 수는 두지 않음) */}
         <span title={usage ? tokenExact(usage) : undefined}>토큰 {usage ? <TokenChips u={usage} /> : <b>—</b>}</span>
@@ -2276,11 +2270,10 @@ export function UrlReportLive() {
         <div className={s.vb}>
           <div className={s.vm}>
             {counts ? (
-              // 회차 요약 한 줄(사용자 11/30): 시작 · 종료 · 소요 · 판정 · 자산 탐색 숫자를 나란히. 보조 글은 경고(제품 판정 읽는 중 ·
-              // 못 읽음, 커버리지 없음 까닭)이거나 확정 단계 확정 수일 때만 둔다
+              // 회차 요약 한 줄(사용자 11/30, 12/15): 소요, 판정 확정, 취약점 수, 판단 불가, 자산 탐색 숫자를 나란히. 시작은 머리로
+              // 올리고 종료, 검토 필요, 자산 커버리지 칸은 뺐다(사용자 12/15). 보조 글은 경고(제품 판정 읽는 중, 못 읽음)이거나
+              // 확정 단계 확정 수일 때만 둔다
               <section className={s.rstats} aria-label="회차 요약">
-                <RunStat k="시작" v={startShort ?? <NotYet why={runStartMissingWhy(job)} />} />
-                <RunStat k="종료" v={endShort ?? "—"} />
                 <RunStat
                   k="소요"
                   v={durationSec !== null ? fmtDur(durationSec) : <NotYet why={runDurationMissingWhy(job)} />}
@@ -2290,17 +2283,13 @@ export function UrlReportLive() {
                   v={counts.confirmed + productConfirmed}
                   note={productConfirmationNotice ?? (productConfirmed ? `확정 단계 확정 ${productConfirmed}` : null)}
                 />
-                <RunStat k={diagnosticOutcomeLabels.review} v={counts.review} />
+                {/* 취약점 = 아래 [취약점 목록] 탭 수와 같은 수(사용자 12/15 '검토 필요 자리에 취약점 몇 개') */}
+                <RunStat k="취약점" v={sorted.length} />
                 <RunStat k="판단 불가" v={counts.not_executed + counts.unknown} />
                 <RunStat k="발견한 API" v={flow ? flow.counts.found : "—"} />
                 <RunStat
                   k="보낸 요청"
                   v={flow ? <SentRequestsValue flow={crawlE2.data} failed={!!crawlE2.error && !crawlE2.data} /> : "—"}
-                />
-                <RunStat
-                  k="자산 커버리지"
-                  v={covPct !== null ? `${covPct}%` : "—"}
-                  note={covPct === null ? covSub : null}
                 />
               </section>
             ) : null}

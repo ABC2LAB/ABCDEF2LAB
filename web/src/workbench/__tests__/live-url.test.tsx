@@ -2284,7 +2284,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(await screen.findByText("중지/마감 중")).toBeInTheDocument();
   });
 
-  it("보고서 회차 요약은 한 줄 아홉 칸(시작 · 종료 · 소요 · 판정 확정 · 검토 필요 · 판단 불가 · 발견한 API · 보낸 요청 · 자산 커버리지), 옛 요약 칸 · 자산 탐색 칸은 없다(사용자 11/30)", async () => {
+  it("보고서 회차 요약은 한 줄 여섯 칸(소요, 판정 확정, 취약점, 판단 불가, 발견한 API, 보낸 요청), 시작은 머리로, 종료, 검토 필요, 자산 커버리지는 없다(사용자 11/30, 12/15)", async () => {
     saveHandle();
     u.readURLStatus.mockResolvedValue({ ...completed, started_at: STARTED_AT, finished_at: FINISHED_AT });
     // 두 번째 후보는 근거 지문이 깨져 결과 불명 — 판단 불가 = 미실행 + 결과 불명
@@ -2294,36 +2294,34 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     });
     mount("report");
     const strip = await screen.findByRole("region", { name: "회차 요약" });
-    await waitFor(() => expect(within(strip).getByText("검토 필요").parentElement).toHaveTextContent(/^검토 필요1$/));
+    // 취약점 = [취약점 목록] 탭 수(검토 필요 1 + 결과 불명 1)
+    await waitFor(() => expect(within(strip).getByText("취약점").parentElement).toHaveTextContent(/^취약점2$/));
+    expect(screen.getByRole("tab", { name: /취약점 목록/ })).toHaveTextContent(/2$/);
     expect(within(strip).getByText("판단 불가").parentElement).toHaveTextContent(/^판단 불가1$/);
     expect([...strip.children].map((c) => c.firstElementChild?.textContent)).toEqual([
-      "시작",
-      "종료",
       "소요",
       "판정 확정",
-      "검토 필요",
+      "취약점",
       "판단 불가",
       "발견한 API",
       "보낸 요청",
-      "자산 커버리지",
     ]);
+    expect(strip).not.toHaveTextContent(/시작|종료|검토 필요|자산 커버리지/);
     // 탐색 흐름이 없는 점검은 발견한 API · 보낸 요청이 '—'(0 으로 지어내지 않음)
     expect(within(strip).getByText("발견한 API").parentElement).toHaveTextContent(/^발견한 API—$/);
     expect(screen.queryByRole("region", { name: "판정 집계" })).toBeNull();
     expect(document.getElementById("cFound")).toBeNull();
   });
 
-  it("보고서 회차 요약: 이 점검이 커버리지를 주지 않으면(403) 자산 커버리지는 '—'만 두고 까닭 글은 없다(사용자 12/14)", async () => {
+  it("보고서는 자산 커버리지 칸을 두지 않고 커버리지를 읽지 않는다(사용자 12/15)", async () => {
     saveHandle();
     u.readURLStatus.mockResolvedValue({ ...completed, started_at: STARTED_AT, finished_at: FINISHED_AT });
     a.fetchRemediation.mockResolvedValue({ task_id: 42, entries: [] });
-    a.fetchCoverage.mockRejectedValue(new ApiError(403, "HTTP 403"));
     mount("report");
     const strip = await screen.findByRole("region", { name: "회차 요약" });
-    await waitFor(() => expect(a.fetchCoverage).toHaveBeenCalled());
-    await waitFor(() =>
-      expect(within(strip).getByText("자산 커버리지").parentElement).toHaveTextContent(/^자산 커버리지—$/),
-    );
+    await waitFor(() => expect(within(strip).getByText("소요").parentElement).toHaveTextContent(/^소요5분$/));
+    expect(screen.queryByText("자산 커버리지")).toBeNull();
+    expect(a.fetchCoverage).not.toHaveBeenCalled();
   });
 
   it("보고서 머리 메타(모델 · 토큰) 밑, 단계 줄 오른쪽 끝에 [이 주소로 다시 점검] — 누르면 이전 점검 값을 넘기고 새 점검으로 간다(사용자 11/27)", async () => {
@@ -2348,7 +2346,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     });
   });
 
-  it("보고서 회차 요약 줄: 서버 시작 · 마감 시각이 둘 다 있으면 시작 · 종료(월/일 시:분)와 소요(finished − started)를 보인다(사용자 11/30)", async () => {
+  it("보고서: 시작(월/일 시:분)은 머리 모델 줄 앞, 소요(finished − started)는 회차 요약 줄, 종료는 어디에도 없다(사용자 11/30, 12/15)", async () => {
     saveHandle();
     u.readURLStatus.mockResolvedValue({ ...completed, started_at: STARTED_AT, finished_at: FINISHED_AT });
     a.fetchRemediation.mockResolvedValue({ task_id: 42, entries: [] });
@@ -2356,15 +2354,16 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     const strip = await screen.findByRole("region", { name: "회차 요약" });
     const cell = (k: string) => within(strip).getByText(k).parentElement as HTMLElement;
     await waitFor(() => expect(cell("소요")).toHaveTextContent(/^소요5분$/));
-    expect(cell("시작")).toHaveTextContent(`시작${dateTimeOf(STARTED_AT).slice(5, 16).replace("-", "/")}`);
-    expect(cell("종료")).toHaveTextContent(`종료${dateTimeOf(FINISHED_AT).slice(5, 16).replace("-", "/")}`);
-    expect(strip).not.toHaveTextContent("연결 전");
-    // 머리 메타는 모델 · 토큰 한 줄 — 시작 · 소요는 요약 줄에만(겹쳐 보이지 않게)
+    expect(strip).not.toHaveTextContent(/시작|종료|연결 전/);
+    // 머리 메타 첫 줄: 시작 값, 그 뒤 모델(마우스를 올리면 초까지)
     const header = screen
       .getByRole("heading", { level: 1, name: "target.example 보고서" })
       .closest("header") as HTMLElement;
-    expect(within(header).queryByText(/^시작/)).toBeNull();
-    expect(within(header).queryByText(/^소요/)).toBeNull();
+    const start = within(header).getByText(dateTimeOf(STARTED_AT).slice(5, 16).replace("-", "/"));
+    expect(start).toHaveAttribute("title", dateTimeOf(STARTED_AT));
+    expect(start.parentElement).toHaveTextContent(/^시작 /);
+    expect(start.closest(`.${s["vh-meta-ln"]}`)).toHaveTextContent(/^시작 \S+ \S+모델 /);
+    expect(header).not.toHaveTextContent(/종료|소요/);
   });
 
   it.each([
@@ -2598,11 +2597,11 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     // 커버리지는 서버 값 그대로
     const strip = await screen.findByRole("region", { name: "회차 요약" });
     const cell = (label: string) => within(strip).getByText(label).parentElement as HTMLElement;
-    await waitFor(() => expect(cell("검토 필요")).toHaveTextContent(/^검토 필요1$/));
+    await waitFor(() => expect(cell("취약점")).toHaveTextContent(/^취약점1$/));
     expect(cell("판단 불가")).toHaveTextContent(/^판단 불가0$/);
     expect(cell("판정 확정")).toHaveTextContent(/^판정 확정0$/);
-    // 자산 커버리지(방문 · 검사한 자산 비율)라고 이름 붙인다 — 판정 커버리지로 읽히지 않게 (리뷰 #479)
-    await waitFor(() => expect(cell("자산 커버리지")).toHaveTextContent(/^자산 커버리지40%$/));
+    // 자산 커버리지 칸은 뺐다(사용자 12/15)
+    expect(strip).not.toHaveTextContent("자산 커버리지");
     // 머리 줄: 시작 · 소요 · 모델 · 토큰(모델 사용량, 사용자 11/19 짧게). 서버가 주지 않는 시작 · 소요는 '연결 전'(값을
     // 만들지 않음). 자산 커버리지는 요약 칸에만 두고 머리에서 뺐다(사용자 11/17). 모델 사용량 기록이 없으면 '—'
     const header = screen
@@ -2619,10 +2618,9 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(within(steps).getByRole("link", { name: /자산 탐색/ })).toHaveAttribute("href", "#crawl");
     expect(within(steps).getByRole("link", { name: /범위 확인/ })).toHaveAttribute("href", "#scope");
     expect(within(steps).getByRole("link", { name: /점검 진행/ })).toHaveAttribute("href", "#live");
-    // 서버가 주지 않는 시작 · 소요는 요약 줄에서 '연결 전'(값을 만들지 않음), 머리엔 없다
-    expect(cell("시작")).toHaveTextContent("연결 전");
+    // 서버가 주지 않는 시작은 머리에서, 소요는 요약 줄에서 '연결 전'(값을 만들지 않음)
+    expect(within(header).getByText("연결 전").parentElement).toHaveTextContent(/^시작 연결 전/);
     expect(cell("소요")).toHaveTextContent("연결 전");
-    expect(within(header).queryByText(/^시작/)).toBeNull();
     expect(header).not.toHaveTextContent(/task #|모델 요청/);
     // 시안 머리 버튼은 '발견 상세'(좁은 화면) 하나
     expect(within(header).queryByRole("button", { name: /새로고침/ })).toBeNull();
