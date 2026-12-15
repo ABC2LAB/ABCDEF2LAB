@@ -279,7 +279,7 @@ it("상세 보기 페이지의 요약은 해석까지 보이되 정상 동작 �
   expect(screen.queryByText(/취약점 확정이 아닙니다/)).toBeNull();
   expect(screen.queryByRole("button", { name: "AI 분석 설명" })).toBeNull();
   // 요약 밑엔 PoC 칸만(사용자 12/15)
-  expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["요약", "증거 / PoC"]);
+  expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["요약", "증거"]);
   expect(screen.queryByRole("region", { name: "상세 보고" })).toBeNull();
   expect(screen.queryByText("보고 본문")).toBeNull();
 });
@@ -450,7 +450,8 @@ it("거부된 E② 시도를 실제 송신·응답으로 표시하지 않는다"
   panel.unmount();
 
   render(<DiagnosticEntrySections task="42" entry={entry} onReload={vi.fn()} layout="page" />);
-  expect(screen.getByText(/전송되지 않았거나 응답이 없는 시도도 포함/)).toBeVisible();
+  // 증거 칸 안내 문장은 뺐다(사용자 12/15)
+  expect(screen.queryByText(/전송되지 않았거나 응답이 없는 시도도 포함/)).toBeNull();
   expect(screen.getByRole("region", { name: "요청 요약" })).toHaveTextContent(/요청 1개/);
   expect(screen.queryByText(/실제 요청\/응답|실제로 보내고/)).toBeNull();
   expect(pocCopyText(entry)).toContain("요청 / 응답:");

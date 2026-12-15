@@ -2075,6 +2075,15 @@ a.ph:hover {
   align-items: flex-end;
   gap: 4px;
 }
+/* 이행점검 대상에 넣은 뒤의 [점검]: 눌린 채 남은 모양(진하게 채움, 꺼져도 흐리지 않게) */
+.frows dd.fix-save .btn.fix-on,
+.frows dd.fix-save .btn.fix-on:disabled {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--bg);
+  opacity: 1;
+  cursor: default;
+}
 /* 범위 확인 '제외' 거르기의 새 점검 제외 경로 패턴 */
 .exin {
   border: 1px dashed var(--rule-2);

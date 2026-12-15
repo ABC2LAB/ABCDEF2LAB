@@ -370,10 +370,8 @@ export function DiagnosticEntrySections({
           {truncNote}
         </Isec>
         <Isec>
-          <h3>증거 / PoC</h3>
-          <p className={s.help}>
-            E②에 기록된 요청 시도와 응답 관찰입니다. 전송되지 않았거나 응답이 없는 시도도 포함될 수 있습니다.
-          </p>
+          {/* 칸 이름은 '증거'만, 안내 문장은 뺐다(사용자 12/15) — 칸 맨 밑 [PoC 복사]는 그대로 */}
+          <h3>증거</h3>
           <RequestSteps task={task} entry={entry} />
           <EvidenceRaw entry={entry} />
           {/* 칸 맨 밑: 이 칸 내용(단계 · 요청 · 응답 증거)을 글로 복사 (사용자 11/18) */}

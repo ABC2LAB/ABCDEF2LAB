@@ -2746,7 +2746,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
       within(page)
         .getAllByRole("heading", { level: 3 })
         .map((h) => h.textContent),
-    ).toEqual(["요약", "증거 / PoC", "상태"]);
+    ).toEqual(["요약", "증거", "상태"]);
     expect(within(page).queryByRole("region", { name: "상세 보고" })).toBeNull();
     // 페이지를 연 동안 목록 · 오른쪽 발견 상세 패널은 두지 않는다
     expect(screen.queryByRole("tabpanel", { name: "취약점 목록" })).toBeNull();
@@ -2849,13 +2849,16 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
       entries: [{ ...first, record: { id: 9, entry_id: "candidate-1", stale: false } }, blocked],
     });
     fireEvent.click(within(row()).getByRole("button", { name: "점검" }));
-    expect(await within(row()).findByText("대상에 넣음")).toBeInTheDocument();
+    // 넣은 뒤엔 딱지 대신 [점검]이 눌린 채 꺼져 남는다(사용자 12/15)
+    const pressed = await within(row()).findByRole("button", { name: "점검", pressed: true });
+    expect(pressed).toBeDisabled();
+    expect(within(row()).queryByText("대상에 넣음")).toBeNull();
     expect(save.mock.calls.at(-1)?.slice(0, 3)).toEqual([
       "42",
       expect.objectContaining({ entry_id: "candidate-1" }),
       [],
     ]);
-    expect(within(row()).queryByRole("button")).toBeNull();
+    expect(within(row()).getAllByRole("button")).toEqual([pressed]);
     expect(within(row()).queryByRole("alert")).toBeNull();
     expect(followupReads()).toBeGreaterThan(followupBefore);
     // 지금 근거로 조치를 만들 수 없는 취약점: 버튼 없이 '저장할 수 없음'(까닭은 마우스 글)
@@ -2878,7 +2881,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     const row = await waitFor(() => within(insp).getByText("이행점검").parentElement as HTMLElement);
     expect(within(row).getByText("넣은 뒤 점검 근거가 바뀜")).toBeInTheDocument();
     expect(within(row).getByRole("button", { name: "다시 넣기" })).toBeEnabled();
-    expect(within(row).queryByText("대상에 넣음")).toBeNull();
+    expect(within(row).queryByRole("button", { name: "점검", pressed: true })).toBeNull();
   });
 
   it("점검 진행 화면의 취약점 상세(끝나기 전)에는 '이행점검 · 조치 저장' 줄이 없다 — 보고서에서만 저장한다", async () => {

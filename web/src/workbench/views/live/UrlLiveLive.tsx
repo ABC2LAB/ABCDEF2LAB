@@ -1506,7 +1506,13 @@ function FixSaveRow({ e, save }: { e: RemediationEntry; save: FixSave }) {
     }
   };
   let body: ReactNode;
-  if (saved) body = <span className={cx(s.tag, s.in)}>대상에 넣음</span>;
+  // 넣은 뒤엔 '대상에 넣음' 딱지 대신 [점검]이 눌린 모양으로 남는다(사용자 12/15) — 다시 누를 일은 없어 꺼 둔다
+  if (saved)
+    body = (
+      <button className={cx(s.btn, s.sm, s["fix-on"])} type="button" aria-pressed="true" disabled>
+        점검
+      </button>
+    );
   else if (!e.available) body = <span title={e.unavailable_reason}>넣을 수 없음</span>;
   else {
     // 처음 넣는 버튼 이름은 '점검'(사용자 12/15, 하는 일은 그대로 이행점검 대상에 넣기)
