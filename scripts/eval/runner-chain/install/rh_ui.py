@@ -529,8 +529,7 @@ def run_steps(page: Page, rec: Recorder, plan: dict, values: dict, wanted: set[s
             st.check("쓰기 메서드(POST) 승인됨", "POST" in text)
 
     token = None
-    # 7단계도 저장된 선언을 API로 읽어 소유자 칸을 확인한다(화면의 '현재 선언' 영역은 요약만 보여 종류별 칸이 없다).
-    if want("5") or want("6") or want("7"):
+    if want("5") or want("6"):
         token = admin_token(values)
         state["target_id"] = target_id(token, origin)
 
@@ -617,53 +616,10 @@ def run_steps(page: Page, rec: Recorder, plan: dict, values: dict, wanted: set[s
                 st.check("비밀번호 값이 화면에 없음", not any(values["accounts"][l]["password"] in text for l in plan["accounts"]))
 
     if want("7"):
-        d = plan["declaration"]
-        k = d["kind"]
-        with Step(rec, "7", "정책 선언(화면)", "저장 뒤 선언이 활성(현재)으로 보인다") as st:
-            goto(page, "#declaration")
-            select_target(page, "선언할 대상", plan)
-            page.wait_for_timeout(2500)
-            target_line = re.sub(r"\s+", " ", page.get_by_role("region", name="대상 선택").inner_text())
-            st.note("대상 줄: " + target_line[:160])
-            st.check("대상 줄에 승인 경로·메서드가 보임", "승인 경로 —" not in target_line and "승인 메서드 —" not in target_line)
-            page.get_by_role("textbox", name="신원 확인 경로").fill(d["identity_path"])
-            page.get_by_role("textbox", name="사용자 식별자 위치").fill(d["subject_path"])
-            page.get_by_role("textbox", name="소유 / 생성 계정").fill(d["owner"])
-            page.get_by_role("textbox", name="교차 조회 계정").fill(d["cross"])
-            page.get_by_role("checkbox", name="두 계정이 같은 권한 등급").check()
-            page.get_by_role("textbox", name="자원 종류 1 이름").fill(k["name"])
-            page.get_by_role("combobox", name="자원 종류 1 공유 방식").select_option(label=k["sharing"])
-            page.get_by_role("textbox", name="자원 종류 1 소유자 전용 필드").fill(k["owner_fields"])
-            page.get_by_role("textbox", name="자원 종류 1 생성 경로").fill(k["create_path"])
-            page.get_by_role("combobox", name="자원 종류 1 생성 메서드").select_option(label=k["create_method"])
-            st.check("승인된 POST에 'POST 가 없습니다' 경고 없음", not has(page, "대상 승인에 POST 가 없습니다"))
-            page.get_by_role("combobox", name="자원 종류 1 본문 모양").select_option(label=k["body_format"])
-            page.get_by_role("textbox", name="자원 종류 1 본문 틀").fill(k["body_template"])
-            page.wait_for_timeout(800)
-            page.get_by_role("combobox", name="자원 종류 1 표식 칸").select_option(label=k["marker_field"])
-            page.get_by_role("combobox", name="자원 종류 1 객체 ID 출처").select_option(label=k["id_source"])
-            page.wait_for_timeout(500)
-            page.get_by_role("textbox", name="자원 종류 1 객체 ID 위치").fill(k["id_location"])
-            page.get_by_role("textbox", name="자원 종류 1 조회 경로 틀").fill(k["read_path"])
-            page.get_by_role("textbox", name="자원 종류 1 데이터 위치").fill(k["data_location"])
-            # 12/7 사용자: 조회 응답의 소유자 칸(read.owner_path, 읽기 기반 비교 R1). 계획에 있을 때만 채운다(다른 대상 계획은 그대로).
-            if k.get("owner_path"):
-                page.get_by_role("textbox", name="자원 종류 1 소유자 ID 칸").fill(k["owner_path"])
-            rec.shot("7-form")
-            page.get_by_role("button", name="선언 저장").click()
-            page.wait_for_timeout(4000)
-            current = page.get_by_role("region", name="현재 선언").inner_text()
-            st.note("현재 선언: " + re.sub(r"\s+", " ", current)[:200])
-            st.check("현재 선언에 종류 1개·A·B", "자원 종류 1개" in current and d["owner"] in current and d["cross"] in current)
-            st.check("'아직 선언이 없습니다' 아님", "아직 선언이 없습니다" not in current)
-            if k.get("owner_path"):
-                # 12/9: 화면의 '현재 선언' 영역은 선언자·시각·종류 수·A/B 요약만 보여 종류별 칸(소유자 ID 칸)이 없다 — 화면 글로 보면
-                # 늘 실패했다(12/8·12/9 체인). 저장된 선언을 API로 읽어 그 종류의 read.owner_path가 계획 값과 같은지 본다.
-                status, body = api("GET", f"/api/product/targets/{state['target_id']}/declaration", token=token)
-                types = ((body.get("declaration") if isinstance(body, dict) else None) or {}).get("types") or []
-                stored = {(t or {}).get("type"): ((t or {}).get("read") or {}).get("owner_path") for t in types if isinstance(t, dict)}
-                st.note(f"API GET declaration → {status}, 종류 {sorted(stored, key=str)}")
-                st.check("저장된 선언(API)에 소유자 ID 칸", status == 200 and stored.get(k["name"]) == k["owner_path"])
+        # 12/15 사용자: 정책 선언 화면을 뺐다. 재현 검증은 선언 없이 등록 계정으로 돌고, 비교 기준은 후보 상세의 권한 정책 확인
+        # 상자에서 묻는다(계약 selected-access-review §4-3). 단계 번호는 순서표 호환으로 두고 건너뛴다.
+        with Step(rec, "7", "정책 선언(화면 없음)", "화면을 뺐으므로 건너뜀", shot=False) as st:
+            st.note("정책 선언 화면 제거(12/15) — 건너뜀")
 
     for idx, (start_step, report_step) in enumerate((("8", "10"), ("15", "16"), ("18", "22"))):
         # 11/30: crAPI 계획처럼 화면 점검 목록(scans)이 없는 계획은 설정 단계만 쓴다(점검 시작은 api_start_wait.py) — 없으면 건너뛴다
@@ -672,11 +628,11 @@ def run_steps(page: Page, rec: Recorder, plan: dict, values: dict, wanted: set[s
         scan = plan["scans"][idx]
         if want(start_step):
             with Step(rec, start_step, f"점검 시작({scan['mode']}) — {scan['name']}",
-                      "확정 단계 안내(소유자 전용 종류 1개, A→B), 첫 점검이면 리셋 경고 없음, 제외 경로 두 줄") as st:
+                      "시험 계정 로그인 요약, 첫 점검이면 리셋 경고 없음, 제외 경로 두 줄") as st:
                 fill_new_scan(page, plan, scan, st)
                 text = main_text(page)
                 st.note("요약: " + re.sub(r"\s+", " ", page.get_by_role("complementary", name="점검 요약").inner_text())[:500])
-                st.check("확정 단계 안내에 A→B", plan["declaration"]["owner"] in text and plan["declaration"]["cross"] in text)
+                # 12/15: 정책 선언 화면을 빼 새 점검은 선언 없이 시작한다(시험 객체를 만드는 확정 단계 안내 없음). 안내 A→B는 보지 않는다
                 st.check("요약에 '시험 계정으로 로그인해 점검합니다'", "시험 계정으로 로그인해 점검합니다" in text)
                 st.check("제외 경로 2개 표시", "직접 넣은 2개" in text)
                 if scan["mode"] == "사용자 승인":
@@ -684,9 +640,9 @@ def run_steps(page: Page, rec: Recorder, plan: dict, values: dict, wanted: set[s
                 rec.shot(f"{start_step}-before-start")
                 rec.snapshot(f"{start_step}-before-start")
                 flags = getattr(st, "state_flags", {})
-                # 사용자 11/21: 외부 모델 설치는 점검 1번뿐이라, 시험 계정 동의·확정 단계 안내·시험 계정 로그인 셋이 다
-                # 확인될 때만 시작한다(놓치면 그 설치의 1번이 그대로 버려진다). 로컬 모델은 동의 칸이 없다.
-                ready = all(ok for label, ok in st.checks if label.startswith(("확정 단계 안내", "요약에 '시험 계정"))) and \
+                # 사용자 11/21: 외부 모델 설치는 점검 1번뿐이라, 시험 계정 동의·시험 계정 로그인이 다 확인될 때만 시작한다
+                # (놓치면 그 설치의 1번이 그대로 버려진다). 로컬 모델은 동의 칸이 없다. 확정 단계 안내는 12/15부터 보지 않는다.
+                ready = all(ok for label, ok in st.checks if label.startswith("요약에 '시험 계정")) and \
                     (not flags.get("external") or flags.get("consented"))
                 if flags.get("external"):
                     st.check("외부 모델: 시험 계정 외부 전송 동의 체크됨", bool(flags.get("consented")))
