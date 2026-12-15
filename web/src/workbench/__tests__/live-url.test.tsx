@@ -2464,7 +2464,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
       capture: { status: "not_captured" as const },
     };
     const summary =
-      "GET /users/v1/_debug 는 모든 계정 비밀번호를 돌려준다. 응답은 200 이다. 남용 가능성이 있다. 개발 용도로 남겨둔 것으로 보인다. 정상적인 설명: 디버깅용 엔드포인트이지만 현재는 모든 클라이언트에게 개방되어 있다. 공격자는 계정을 가로챌 수 있다.";
+      "GET /users/v1/_debug 는 모든 계정 비밀번호를 돌려준다. 응답은 200 이다. 확인하지 못한 점: 다른 계정도 같은지. 남용 가능성이 있다. 개발 용도로 남겨둔 것으로 보인다. 정상적인 설명: 디버깅용 엔드포인트이지만 현재는 모든 클라이언트에게 개방되어 있다. 공격자는 계정을 가로챌 수 있다.";
     const md = buildPocMarkdown([{ ...candidate(1), summary, steps: [step], steps_truncated: true }], {
       targetUrl: "https://target.example/",
       mode: null,
@@ -2478,7 +2478,9 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(md).not.toContain("실행 관측이 잘렸습니다");
     // 모델 요약 끝 '정상적인 설명: …' 문장과 '사전 조건: 미확인: …' 줄은 뺀다(사용자 12/15), 요약 앞 문장은 그대로
     // 보고서엔 사실만: 추측, 가능성, 공격자 영향 문장도 뺀다(사용자 12/15)
-    expect(md).toContain("GET /users/v1/_debug 는 모든 계정 비밀번호를 돌려준다. 응답은 200 이다.\n");
+    // 문장마다 따로 문단(사용자 12/15 '. 다음은 줄 바꿈'), 못 본 것 문장('확인하지 못한 점: …')은 뺀다(사용자 12/15)
+    expect(md).toContain("GET /users/v1/_debug 는 모든 계정 비밀번호를 돌려준다.\n\n응답은 200 이다.\n");
+    expect(md).not.toMatch(/확인하지 못한 점|다른 계정도 같은지/);
     expect(md).not.toMatch(/가능성|것으로 보인다|공격자/);
     expect(md).not.toMatch(/정상적인 설명|모든 클라이언트에게 개방|사전 조건/);
     expect(md).toContain(
