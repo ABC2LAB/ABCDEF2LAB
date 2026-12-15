@@ -440,10 +440,10 @@ describe("ProductVerdictReport", () => {
     serve(cases.disabled_no_labels);
     const { unmount } = render(<ProductVerdictReport taskId="2" active />);
     const off = await screen.findByRole("region", { name: "재현 검증 결과" });
-    await waitFor(() => expect(off).toHaveTextContent("확정 단계 꺼짐 / 정책 선언 없음"));
+    await waitFor(() => expect(off).toHaveTextContent("확정 단계 꺼짐 / 시험 객체를 만드는 확정 단계 없음"));
     // 사유 코드 원문은 글에 두지 않고 마우스를 올렸을 때만(title)
     expect(off).not.toHaveTextContent("declaration_missing");
-    expect(within(off).getByTitle("declaration_missing")).toHaveTextContent("정책 선언 없음");
+    expect(within(off).getByTitle("declaration_missing")).toHaveTextContent("시험 객체를 만드는 확정 단계 없음");
     unmount();
     serve(cases.source_not_found);
     render(<ProductVerdictReport taskId="2" active />);

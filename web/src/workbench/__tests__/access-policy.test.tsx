@@ -468,6 +468,156 @@ describe("권한 정책 확인 seam (access-policy-confirmation §6)", () => {
     expect(box.textContent).not.toMatch(/취약점 없음|오탐|접근 성공/);
   });
 
+  // 선언 없이 도는 재현 검증의 비교 기준(검토 명세, 계약 selected-access-review §4-3, 사용자 12/15)
+  const specNeeded = () => ({
+    ...available(),
+    missing: ["review_spec_needed"],
+    review_spec: {
+      status: "needs_answer",
+      identity: { path: "/api/me", subject_id_path: "user.email", origin: "model_checked" },
+      object: null,
+      proposal: {
+        state: "checked",
+        identity: { path: "/api/me", subject_id_path: "user.email" },
+        object: {
+          read_path_template: "/api/Orders/{id}",
+          owner_path: "owner.email",
+          owner_only_fields: ["address"],
+        },
+        identity_accepted: true,
+        object_accepted: false,
+        rejected: ["owner_value_unmatched"],
+      },
+      questions: [{ field: "object", text: "주문 응답에서 주인을 나타내는 칸은 무엇인가요?" }],
+      choices: { identity_paths: ["/api/me"], fields: ["address", "owner.email", "total"] },
+    },
+  });
+
+  it("비교 기준: 서버 모양을 읽고, 모양이 어긋나면 받지 않는다", () => {
+    const got = parseCandidateAccessPolicy(specNeeded());
+    expect(got.reviewSpec?.status).toBe("needs_answer");
+    expect(got.reviewSpec?.identity).toEqual({ path: "/api/me", subjectIdPath: "user.email", origin: "model_checked" });
+    expect(got.reviewSpec?.proposal?.object?.ownerPath).toBe("owner.email");
+    expect(got.missing).toEqual(["review_spec_needed"]);
+    // 이 칸이 없는 서버는 null
+    expect(parseCandidateAccessPolicy(available()).reviewSpec).toBeNull();
+    // 서버 null 칸(빈 목록)도 받는다
+    const empty = specNeeded();
+    empty.review_spec = {
+      ...empty.review_spec,
+      status: "proposing",
+      identity: null as never,
+      proposal: null as never,
+      questions: null as never,
+      choices: { identity_paths: null as never, fields: null as never },
+    };
+    expect(parseCandidateAccessPolicy(empty).reviewSpec?.questions).toEqual([]);
+    for (const bad of [
+      { ...specNeeded().review_spec, status: "done" },
+      { ...specNeeded().review_spec, extra: 1 },
+      { ...specNeeded().review_spec, identity: { path: "api/me", subject_id_path: "id", origin: "operator" } },
+      { ...specNeeded().review_spec, identity: { path: "/api/me", subject_id_path: "a b", origin: "operator" } },
+      { ...specNeeded().review_spec, identity: { path: "/api/me", subject_id_path: "id", origin: "model" } },
+      {
+        ...specNeeded().review_spec,
+        object: {
+          read_path_template: "/a/{id}",
+          id_query: "id",
+          owner_path: "o",
+          owner_only_fields: ["x"],
+          origin: "operator",
+        },
+      },
+      { ...specNeeded().review_spec, questions: [{ field: "policy", text: "?" }] },
+    ]) {
+      expect(() => parseCandidateAccessPolicy({ ...specNeeded(), review_spec: bad })).toThrow(AccessPolicyShapeError);
+    }
+    // 기능 수준 후보에 객체 칸은 없다
+    expect(() =>
+      parseCandidateAccessPolicy({
+        ...fnNeeded(),
+        review_spec: {
+          ...specNeeded().review_spec,
+          object: { read_path_template: "/a/{id}", owner_path: "o", owner_only_fields: ["x"], origin: "operator" },
+        },
+      }),
+    ).toThrow(AccessPolicyShapeError);
+  });
+
+  it("비교 기준: 대조로 정한 칸은 묻지 않고 못 정한 칸만 묻고, 제안값을 채운 입력으로 답하면 명세 경로로 POST 하나만 보낸다", async () => {
+    api.mockResolvedValueOnce(specNeeded() as never);
+    render(<AccessPolicyBox task="9" entryId="candidate-7" />);
+    const box = await screen.findByRole("region", { name: "권한 정책 확인" });
+    expect(within(box).getByText("비교 기준")).toBeInTheDocument();
+    expect(box.textContent).toContain("GET /api/me → user.email");
+    expect(box.textContent).toContain("원래 점검 응답과 대조함");
+    expect(within(box).getByText("주문 응답에서 주인을 나타내는 칸은 무엇인가요?")).toBeInTheDocument();
+    // 신원은 이미 정해져 신원 입력이 없다
+    expect(within(box).queryByLabelText("신원 확인 GET 경로")).toBeNull();
+    expect(within(box).getByLabelText("조회 경로 틀")).toHaveValue("/api/Orders/{id}");
+    expect(within(box).getByLabelText("객체 주인 칸")).toHaveValue("owner.email");
+    fireEvent.change(within(box).getByLabelText("객체 주인 칸"), { target: { value: "customer.email" } });
+    fireEvent.change(within(box).getByLabelText("주인만 봐야 하는 칸"), { target: { value: "total, address, total" } });
+    const ready = {
+      ...specNeeded(),
+      verification_ready: true,
+      missing: [],
+      review_spec: {
+        ...specNeeded().review_spec,
+        status: "ready",
+        object: {
+          read_path_template: "/api/Orders/{id}",
+          owner_path: "customer.email",
+          owner_only_fields: ["address", "total"],
+          origin: "operator",
+        },
+        questions: [],
+      },
+    };
+    api.mockResolvedValueOnce(ready as never);
+    fireEvent.click(within(box).getByRole("button", { name: "비교 기준 저장" }));
+    await waitFor(() => expect(box.textContent).toContain("운영자 답"));
+    expect(api).toHaveBeenLastCalledWith(
+      "/api/tasks/9/candidates/7/access-review-spec",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          evidence_digest: DIGEST,
+          object: {
+            owner_path: "customer.email",
+            owner_only_fields: ["address", "total"],
+            read_path_template: "/api/Orders/{id}",
+          },
+        }),
+      }),
+    );
+    expect(api).toHaveBeenCalledTimes(2);
+    expect(within(box).queryByRole("button", { name: "비교 기준 저장" })).toBeNull();
+    expect(box.textContent).not.toMatch(/확정됨|취약점 있음/);
+  });
+
+  it("비교 기준: 서버가 거절하면 까닭을 보이고, 이전 선언으로 도는 후보는 비교 기준 줄을 두지 않는다", async () => {
+    api.mockResolvedValueOnce({
+      ...specNeeded(),
+      review_spec: { ...specNeeded().review_spec, identity: null },
+    } as never);
+    render(<AccessPolicyBox task="9" entryId="candidate-7" />);
+    const box = await screen.findByRole("region", { name: "권한 정책 확인" });
+    expect(within(box).getByLabelText("신원 확인 GET 경로")).toHaveValue("/api/me");
+    expect(within(box).getByLabelText("계정을 구별하는 칸")).toHaveValue("user.email");
+    api.mockRejectedValueOnce(new ApiError(400, "invalid_access_review_spec"));
+    fireEvent.click(within(box).getByRole("button", { name: "비교 기준 저장" }));
+    expect(await within(box).findByRole("alert")).toHaveTextContent("원래 점검 응답이나 승인 범위와 맞지 않아요");
+    cleanup();
+    api.mockResolvedValueOnce({
+      ...available(),
+      review_spec: { status: "declaration", identity: null, object: null, proposal: null, questions: [], choices: {} },
+    } as never);
+    render(<AccessPolicyBox task="9" entryId="candidate-8" />);
+    const second = await screen.findByRole("region", { name: "권한 정책 확인" });
+    expect(within(second).queryByText("비교 기준")).toBeNull();
+  });
+
   it("접근통제 후보가 아니거나 경로가 없는 서버(404)면 상자를 두지 않는다", async () => {
     api.mockResolvedValueOnce({
       ...needed(),

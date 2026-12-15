@@ -2,6 +2,8 @@
 // cmd/first-controlled-diagnosis/product_candidate_access_policy.go).
 //   GET  /api/tasks/{task}/candidates/{id}/access-policy
 //   POST 같은 경로 {"evidence_digest","choice","note"?,"read_only"?,"supersedes"?}
+//   POST /api/tasks/{task}/candidates/{id}/access-review-spec {"evidence_digest","identity"?,"object"?} — 선언 없이 도는 재현 검증의
+//        비교 기준(검토 명세, 계약 selected-access-review §4-3) 운영자 답
 // 서버가 만들 수 있는 모양만 받는다(하나라도 어긋나면 응답 전체를 받지 않음). 정책 답변은 송신 승인도 취약점 확정도 아니다 —
 // '정책 확인 필요'·'정책 미확인'은 판정이 아니라 검토 상태다.
 
@@ -36,6 +38,8 @@ export type AccessPolicyMissing =
   | "policy_conflict"
   | "declaration_missing"
   | "declaration_type_unmatched"
+  // 선언 없이 도는 재현 검증의 비교 기준(검토 명세)이 아직 다 정해지지 않음(계약 selected-access-review §4-3)
+  | "review_spec_needed"
   | "accounts_unconfirmed"
   | "write_consent_missing"
   | "target_not_approved"
@@ -97,6 +101,34 @@ export type CandidateAccessPolicy = {
   dataPaths: string[];
   /** 원본 관찰을 못 고른 까닭(관찰 없음일 때만, 모르면 null) */
   observationGap: AccessPolicyObservationGap | null;
+  /** 선언 없이 도는 재현 검증의 비교 기준(검토 명세). 이 칸이 없는 서버 · 조회 관찰 없는 후보는 null */
+  reviewSpec: ReviewSpec | null;
+};
+
+/** 검토 명세 칸 출처: 모델 제안을 원래 점검 응답과 대조해 받음 · 운영자 답 · 다른 후보에서 답한 신원을 다시 씀 */
+export type ReviewSpecOrigin = "model_checked" | "operator" | "operator_reused";
+export type ReviewSpecIdentity = { path: string; subjectIdPath: string };
+export type ReviewSpecObject = {
+  readPathTemplate: string;
+  idQuery: string;
+  ownerPath: string;
+  ownerOnlyFields: string[];
+};
+export type ReviewSpec = {
+  /** declaration: 이전 선언으로 돎(묻지 않음) · proposing: 모델이 찾는 중 · needs_answer: 운영자 답 필요 · ready: 다 참 */
+  status: "declaration" | "proposing" | "needs_answer" | "ready";
+  identity: (ReviewSpecIdentity & { origin: ReviewSpecOrigin }) | null;
+  object: (ReviewSpecObject & { origin: ReviewSpecOrigin }) | null;
+  proposal: {
+    state: "checked" | "model_output_invalid" | "model_unavailable";
+    identity: ReviewSpecIdentity | null;
+    object: ReviewSpecObject | null;
+    identityAccepted: boolean;
+    objectAccepted: boolean;
+    rejected: string[];
+  } | null;
+  questions: { field: "identity" | "object"; text: string }[];
+  choices: { identityPaths: string[]; fields: string[] };
 };
 
 /** 선택지(계약 §3). 서버가 종류별로 같은 목록을 검사한다 */
@@ -133,6 +165,7 @@ export const ACCESS_POLICY_MISSING_TEXT: Record<AccessPolicyMissing, string> = {
   policy_not_owner_only: "확인한 정책이 '소유자만'이 아니라 수평 확정 대상이 아님",
   policy_conflict: "확인한 정책과 정책 선언의 공유 규칙이 다름",
   declaration_missing: "이 대상에 유효한 정책 선언이 없음",
+  review_spec_needed: "비교 기준(신원 확인 경로 / 주인 칸)이 아직 정해지지 않음",
   declaration_type_unmatched: "후보 경로와 맞는 정책 선언 종류가 하나로 정해지지 않음",
   accounts_unconfirmed: "확정에 쓸 두 시험 계정이 일반 회원으로 확인되지 않음",
   write_consent_missing: "대상 등록에 시험 객체 생성(쓰기) 동의 / 초기화 가능 표시가 없음",
@@ -173,6 +206,7 @@ const MISSING: readonly AccessPolicyMissing[] = [
   "policy_conflict",
   "declaration_missing",
   "declaration_type_unmatched",
+  "review_spec_needed",
   "accounts_unconfirmed",
   "write_consent_missing",
   "target_not_approved",
@@ -253,6 +287,7 @@ export function parseCandidateAccessPolicy(raw: unknown, kindChoices = ACCESS_PO
     "missing",
     "data_paths",
     "observation_gap",
+    "review_spec",
   ];
   if (!obj(raw) || !keysWithin(raw, keys) || raw.format !== ACCESS_POLICY_FORMAT) return fail("envelope");
   if (typeof raw.candidate_id !== "number" || !Number.isSafeInteger(raw.candidate_id) || raw.candidate_id <= 0)
@@ -356,6 +391,8 @@ export function parseCandidateAccessPolicy(raw: unknown, kindChoices = ACCESS_PO
         observed !== null))
   )
     return fail("observation_gap");
+  const reviewSpec =
+    raw.review_spec === undefined ? null : parseReviewSpec(raw.review_spec, kind as AccessPolicyKind | null);
   return {
     candidateId: raw.candidate_id,
     evidenceDigest: raw.evidence_digest,
@@ -367,6 +404,110 @@ export function parseCandidateAccessPolicy(raw: unknown, kindChoices = ACCESS_PO
     missing: [...(raw.missing as AccessPolicyMissing[])],
     dataPaths: [...(dataPaths as string[])],
     observationGap: gap as AccessPolicyObservationGap | null,
+    reviewSpec,
+  };
+}
+
+/** 검토 명세 칸 경로 모양(서버 reviewFieldPathPattern 과 같음) */
+const FIELD_PATH = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
+const ORIGINS: readonly ReviewSpecOrigin[] = ["model_checked", "operator", "operator_reused"];
+const REVIEW_STATUSES: readonly ReviewSpec["status"][] = ["declaration", "proposing", "needs_answer", "ready"];
+const PROPOSAL_STATES: readonly NonNullable<ReviewSpec["proposal"]>["state"][] = [
+  "checked",
+  "model_output_invalid",
+  "model_unavailable",
+];
+const REJECTS = [
+  "identity_path_unobserved",
+  "identity_subject_missing",
+  "identity_subject_not_distinct",
+  "object_template_unmatched",
+  "object_fields_missing",
+  "owner_value_unmatched",
+  "response_unavailable",
+  "model_unavailable",
+  "model_output_invalid",
+];
+const fieldPath = (v: unknown): string => (typeof v === "string" && FIELD_PATH.test(v) ? v : fail("field_path"));
+const strings = (v: unknown, max: number, each: (x: unknown) => string): string[] =>
+  Array.isArray(v) && v.length <= max ? v.map(each) : fail("list");
+
+function specIdentity(v: unknown): ReviewSpecIdentity {
+  if (!obj(v) || !keysWithin(v, ["path", "subject_id_path", "origin"])) return fail("spec_identity");
+  const p = text(v.path, 512);
+  if (!p.startsWith("/") || /[?#{}\s]/.test(p)) return fail("spec_identity_path");
+  return { path: p, subjectIdPath: fieldPath(v.subject_id_path) };
+}
+
+function specObject(v: unknown): ReviewSpecObject {
+  const keys = ["read_path_template", "id_query", "owner_path", "owner_only_fields", "origin"];
+  if (!obj(v) || !keysWithin(v, keys)) return fail("spec_object");
+  const template = v.read_path_template === undefined ? "" : text(v.read_path_template, 512);
+  const idQuery = v.id_query === undefined ? "" : text(v.id_query, 64);
+  if ((template === "") === (idQuery === "")) return fail("spec_object_read");
+  return {
+    readPathTemplate: template,
+    idQuery,
+    ownerPath: fieldPath(v.owner_path),
+    ownerOnlyFields: strings(v.owner_only_fields, 16, fieldPath),
+  };
+}
+
+const origin = (v: unknown): ReviewSpecOrigin =>
+  ORIGINS.includes(v as ReviewSpecOrigin) ? (v as ReviewSpecOrigin) : fail("spec_origin");
+
+function parseReviewSpec(v: unknown, kind: AccessPolicyKind | null): ReviewSpec {
+  const keys = ["status", "identity", "object", "proposal", "questions", "choices"];
+  if (!obj(v) || !keysWithin(v, keys) || kind === null) return fail("review_spec");
+  const status = v.status as ReviewSpec["status"];
+  if (!REVIEW_STATUSES.includes(status)) return fail("review_spec_status");
+  const identity =
+    v.identity == null
+      ? null
+      : { ...specIdentity(v.identity), origin: origin((v.identity as Record<string, unknown>).origin) };
+  const object =
+    v.object == null ? null : { ...specObject(v.object), origin: origin((v.object as Record<string, unknown>).origin) };
+  if (object && kind !== "object") return fail("review_spec_kind");
+  let proposal: ReviewSpec["proposal"] = null;
+  if (v.proposal != null) {
+    const p = v.proposal;
+    const pk = ["state", "identity", "object", "identity_accepted", "object_accepted", "rejected"];
+    if (
+      !obj(p) ||
+      !keysWithin(p, pk) ||
+      !PROPOSAL_STATES.includes(p.state as NonNullable<ReviewSpec["proposal"]>["state"])
+    )
+      return fail("review_spec_proposal");
+    proposal = {
+      state: p.state as NonNullable<ReviewSpec["proposal"]>["state"],
+      identity: p.identity == null ? null : specIdentity(p.identity),
+      object: p.object == null ? null : specObject(p.object),
+      identityAccepted: p.identity_accepted === true,
+      objectAccepted: p.object_accepted === true,
+      rejected: strings(p.rejected ?? [], REJECTS.length, (x) =>
+        REJECTS.includes(x as string) ? (x as string) : fail("reject"),
+      ),
+    };
+  }
+  const rawQuestions = v.questions ?? [];
+  if (!Array.isArray(rawQuestions) || rawQuestions.length > 3) return fail("questions");
+  const questions = rawQuestions.map((q: unknown) => {
+    if (!obj(q) || !keysWithin(q, ["field", "text"]) || (q.field !== "identity" && q.field !== "object"))
+      return fail("question");
+    return { field: q.field as "identity" | "object", text: text(q.text, 1200) };
+  });
+  const c = v.choices;
+  if (!obj(c) || !keysWithin(c, ["identity_paths", "fields"])) return fail("review_spec_choices");
+  return {
+    status,
+    identity,
+    object,
+    proposal,
+    questions,
+    choices: {
+      identityPaths: strings(c.identity_paths ?? [], 64, (x) => text(x, 512)),
+      fields: strings(c.fields ?? [], 128, fieldPath),
+    },
   };
 }
 
@@ -411,10 +552,45 @@ export async function answerCandidateAccessPolicy(
   );
 }
 
+const specPath = (task: string, candidate: number) =>
+  path(task, candidate).replace(/access-policy$/, "access-review-spec");
+
+/**
+ * 비교 기준(검토 명세) 운영자 답 저장(계약 selected-access-review §4-3). 답은 후보 · 근거에 묶인 운영자 진술이고 송신 승인이 아니다.
+ * 서버가 원래 점검 응답에 그 칸이 있는지 · 대상 승인 범위 안인지 다시 본다. 응답은 정책 확인 조회와 같은 모양이다
+ */
+export async function answerCandidateAccessReviewSpec(
+  task: string,
+  candidate: number,
+  answer: { evidenceDigest: string; identity?: ReviewSpecIdentity; object?: ReviewSpecObject },
+): Promise<CandidateAccessPolicy> {
+  const body: Record<string, unknown> = { evidence_digest: answer.evidenceDigest };
+  if (answer.identity) body.identity = { path: answer.identity.path, subject_id_path: answer.identity.subjectIdPath };
+  if (answer.object) {
+    const o: Record<string, unknown> = {
+      owner_path: answer.object.ownerPath,
+      owner_only_fields: [...answer.object.ownerOnlyFields].sort(),
+    };
+    if (answer.object.idQuery) o.id_query = answer.object.idQuery;
+    else o.read_path_template = answer.object.readPathTemplate;
+    body.object = o;
+  }
+  return parseCandidateAccessPolicy(
+    await apiFetch<unknown>(specPath(task, candidate), {
+      method: "POST",
+      body: JSON.stringify(body),
+      redirect: "error",
+    }),
+  );
+}
+
 export const ACCESS_POLICY_FAILURE_TEXT: Record<string, string> = {
   access_policy_conflict: "다른 사람이 먼저 정책을 바꿨어요. 다시 읽은 뒤 답해 주세요.",
   candidate_evidence_changed: "후보 근거가 바뀌었어요. 다시 읽은 뒤 답해 주세요.",
   access_policy_not_applicable: "이 후보는 정책을 정할 관찰 범위가 없어요.",
   target_not_approved: "대상 승인이 바뀌어 정책을 저장할 수 없어요.",
   invalid_access_policy: "답 형식이 맞지 않아요.",
+  invalid_access_review_spec:
+    "비교 기준이 원래 점검 응답이나 승인 범위와 맞지 않아요. 칸 이름 / 경로를 다시 확인해 주세요.",
+  access_review_spec_not_applicable: "이 후보는 비교 기준을 정할 대상이 아니에요.",
 };

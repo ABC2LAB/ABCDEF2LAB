@@ -624,7 +624,7 @@ describe("후속 검토 지도(§2.5)", () => {
     expect(within(table).getByRole("row", { name: /document/ })).toHaveTextContent("취약 확정");
     const second = screen.getByRole("region", { name: "후속 검토 지도 후보 #31" });
     expect(within(second).queryByRole("table")).toBeNull();
-    expect(within(second).getByRole("note")).toHaveTextContent("정책 선언 없이 시작해");
+    expect(within(second).getByRole("note")).toHaveTextContent("재현 검증 기준 없이 시작해");
     // 원래 작업 안내는 그대로 안내(경고 아님)
     expect(screen.queryByRole("alert")).toBeNull();
     // 보기 전환은 후속 회차 지도에도 같이 적용되고 다시 읽지 않는다

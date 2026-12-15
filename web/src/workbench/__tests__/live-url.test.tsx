@@ -4076,19 +4076,17 @@ it("안전 장치 제목 옆 '정책 전체 보기'는 전송 통제 정책 화�
   expect(goTo).toHaveBeenCalledWith("controlpolicy");
 });
 
-// 정책 선언 화면은 들어가는 버튼이 없어 주소(#declaration)로만 열렸다(사용자 12/14). 안전 장치 제목 옆 [정책 전체 보기] 앞에 둔다
-it("안전 장치 제목 옆 '정책 선언'은 정책 선언 화면으로 간다", async () => {
+// 정책 선언 화면과 그 버튼은 뺐다(사용자 12/15). 안전 장치 제목 옆에는 [정책 전체 보기]만 남는다
+it("안전 장치 제목 옆에 '정책 선언' 버튼이 없다", async () => {
   u.readURLStatus.mockResolvedValue(ready);
   saveHandle(handle);
-  const { goTo } = mount("new");
+  mount("new");
   const head = (await screen.findByRole("heading", { name: "안전 장치" })).parentElement as HTMLElement;
   expect(
     within(head)
       .getAllByRole("button")
       .map((b) => b.textContent),
-  ).toEqual(["정책 선언", "정책 전체 보기"]);
-  fireEvent.click(within(head).getByRole("button", { name: "정책 선언" }));
-  expect(goTo).toHaveBeenCalledWith("declaration");
+  ).toEqual(["정책 전체 보기"]);
 });
 
 it("선택적 승인 범위는 읽기 사전 승인과 쓰기 건별 확인을 구분해 표시한다", async () => {

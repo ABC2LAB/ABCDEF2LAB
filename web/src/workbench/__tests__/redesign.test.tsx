@@ -177,7 +177,7 @@ describe("레일 현재 표시", () => {
   it("이 점검의 화면(대시보드 포함)을 보고 있을 때만 그 줄에 aria-current 를 단다", () => {
     useUrl.setState({ handle, job, verified: true, flow, flowVerified: true });
     const { rerender } = render(
-      <ShellContext.Provider value={shell("declaration")}>
+      <ShellContext.Provider value={shell("controlpolicy")}>
         <LiveRailTasks />
       </ShellContext.Provider>,
     );

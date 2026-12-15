@@ -123,7 +123,7 @@ export function notInstalled(error: unknown): boolean {
 
 /** 409 는 오류가 아니라 '이 점검에는 제품 지도를 만들 근거가 없다'는 안내다(§2.4). */
 const CONFLICT_TEXT: Record<string, string> = {
-  product_access_map_no_declaration: "이 점검은 정책 선언 없이 시작해 제품 지도를 만들 수 없습니다.",
+  product_access_map_no_declaration: "이 점검은 재현 검증 기준 없이 시작해 제품 지도를 만들 수 없습니다.",
   product_access_map_roles_undeclared: "정책 선언에 소유 / 교차 계정 역할이 없어 제품 지도를 만들 수 없습니다.",
   product_access_map_binding_unavailable: "이 점검에 결속된 회차가 없어 제품 지도를 읽을 수 없습니다.",
 };

@@ -8,7 +8,7 @@ import { createContext, useContext } from "react";
 import type { DSel } from "./store";
 
 /**
- * 열여섯 화면 (해시 이름 = data-view). running · finished = 진행 중인 점검 · 끝난 점검 (레일에서 점검을 누르면 오는 목록,
+ * 열다섯 화면 (해시 이름 = data-view). running · finished = 진행 중인 점검 · 끝난 점검 (레일에서 점검을 누르면 오는 목록,
  * 시안 v54 에서 점검 기록을 둘로 나눔). explore = 탐색 결과(공유 워크플로 스냅샷의 발견 경로·상태·출처, 운영자 전용).
  * accessmap = 접근통제 지도(신원 × 자원 교차 접근 판정, 수평 IDOR v0.1, 운영자 전용).
  * coverage = 커버리지(검사 영역별 상태 집계 — 무엇을 얼마나 검사했나, '미시도'를 '없음'으로 칠하지 않음).
@@ -16,7 +16,7 @@ import type { DSel } from "./store";
  * e2flow = 전송 통제 흐름(E② — Bash 명령→요청→허용/차단, 3분류 fail-closed, 운영자 전용).
  * classify = 시험 계정(대상 로그인 방식 · 시험 계정 · 자격, 운영자 전용). 길 이름은 예전 그대로.
  * controlpolicy = 전송 통제 정책(E² 승인 origin·경로·메서드·상한·승인 방식·감사 결속, 운영자 전용, 목업).
- * declaration = 정책 선언(대상별 자원 종류 공유·소유자 전용과 시험 객체 요청 모양 — E③ 확정 단계가 동결해 읽음, 운영자 전용).
+ * (정책 선언 화면 declaration 은 뺐다(사용자 12/15). 재현 검증 비교 기준은 후보 상세의 권한 정책 확인 상자에서 묻는다.)
  */
 export type View =
   | "dashboard"
@@ -31,7 +31,6 @@ export type View =
   | "e2flow"
   | "controlpolicy"
   | "classify"
-  | "declaration"
   | "scope"
   | "live"
   | "report";
@@ -48,7 +47,6 @@ export const VIEWS: readonly View[] = [
   "e2flow",
   "controlpolicy",
   "classify",
-  "declaration",
   "scope",
   "live",
   "report",

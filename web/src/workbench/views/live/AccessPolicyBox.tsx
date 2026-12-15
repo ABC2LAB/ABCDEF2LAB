@@ -4,6 +4,8 @@
 // 전엔 옆에 같은 모양의 '업무 규칙 검토' 상자가 있었는데 묻기만 하고 답할 길이 없어 뺐다(사용자 12/14). 실제 관찰을 질문보다 먼저 보인다.
 // ※ 운영자에게 '취약점인가'를 묻지 않고 정상 권한 정책을 묻는다. 답은 송신 승인도 확정도 아니다. '잘 모르겠어요'면 후보는 그대로
 //   '취약 의심 · 검토 필요'다. 서버가 접근통제 후보가 아니라고 하면(또는 이 경로가 없는 서버면) 상자를 두지 않는다.
+// 정책 선언 화면을 없앤 뒤(12/15) 재현 검증의 비교 기준(신원 확인 경로 · 주인 칸)도 이 상자에서 묻는다(계약 selected-access-review
+// §4-3). 모델이 원래 점검 응답에서 찾아 서버가 대조한 칸은 묻지 않고, 못 정한 칸만 모델 질문(없으면 고정 질문)으로 묻는다.
 
 import { useEffect, useState } from "react";
 
@@ -17,8 +19,11 @@ import {
   ACCESS_POLICY_MISSING_TEXT,
   accessPolicyQuestion,
   answerCandidateAccessPolicy,
+  answerCandidateAccessReviewSpec,
   type CandidateAccessPolicy,
   getCandidateAccessPolicy,
+  type ReviewSpec,
+  type ReviewSpecOrigin,
 } from "../../live/accessPolicy";
 import { Isec } from "../../ui/parts";
 import s from "../../workbench.module.css";
@@ -49,6 +54,36 @@ const MANUAL_REVIEW_STATUSES: ReadonlySet<CandidateAccessPolicy["status"]> = new
 
 const ROLE_TEXT = { member: "일반 회원", admin: "관리자" } as const;
 
+const SPEC_ORIGIN_TEXT: Record<ReviewSpecOrigin, string> = {
+  model_checked: "원래 점검 응답과 대조함",
+  operator: "운영자 답",
+  operator_reused: "이전에 답한 신원 확인을 다시 씀",
+};
+
+// 모델이 찾는 동안 · 찾기 전 다시 읽는 간격과 횟수(선택 직후 서버가 모델에 한 번 묻는다)
+const SPEC_POLL_MS = 5000;
+const SPEC_POLL_MAX = 24;
+
+/** 비교 기준 입력 초기값: 지금 칸 → 모델 제안 → 관찰 틀 순서 */
+const EMPTY_SPEC_DRAFT = { identityPath: "", subject: "", template: "", idQuery: "", ownerPath: "", ownerFields: "" };
+
+function specDraft(v: CandidateAccessPolicy): typeof EMPTY_SPEC_DRAFT {
+  const r = v.reviewSpec;
+  if (!r) return EMPTY_SPEC_DRAFT;
+  const id = r.identity ?? r.proposal?.identity ?? null;
+  const ob = r.object ?? r.proposal?.object ?? null;
+  const firstIdentity = r.choices.identityPaths.length ? r.choices.identityPaths[0] : "";
+  const observedTemplate = v.observation ? v.observation.template : "";
+  return {
+    identityPath: id ? id.path : firstIdentity,
+    subject: id ? id.subjectIdPath : "",
+    template: ob ? ob.readPathTemplate : observedTemplate,
+    idQuery: ob ? ob.idQuery : "",
+    ownerPath: ob ? ob.ownerPath : "",
+    ownerFields: ob ? ob.ownerOnlyFields.join(", ") : "",
+  };
+}
+
 /** 관찰을 실은 세션 한 줄: 계정(역할) · 세션 없음 · 귀속 불명(섞임 · 미확인 세션). 모델 주장이 아니라 E② 귀속이다 */
 function sessionText(o: NonNullable<CandidateAccessPolicy["observation"]>): string {
   if (!o.accountLabel) return o.authContext === "none" ? "비로그인" : "계정 귀속 불명";
@@ -72,6 +107,16 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
   const [changing, setChanging] = useState(false);
   // 읽기 실패 뒤 다시 읽기(#1064 이경준 리뷰 P3)
   const [readTry, setReadTry] = useState(0);
+  // 비교 기준(검토 명세) 입력
+  const [spec, setSpec] = useState({
+    identityPath: "",
+    subject: "",
+    template: "",
+    idQuery: "",
+    ownerPath: "",
+    ownerFields: "",
+  });
+  const [specPolls, setSpecPolls] = useState(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: readTry 는 다시 읽기 트리거
   useEffect(() => {
     if (!candidate) return;
@@ -84,6 +129,7 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
       .then((view) => {
         if (live) {
           setGot({ key, view, failed: false });
+          setSpec(specDraft(view));
           setReadOnly(view.policy?.readOnly ?? false);
           setDataPath(
             view.policy?.dataPath && view.dataPaths.includes(view.policy.dataPath) ? view.policy.dataPath : "",
@@ -100,6 +146,18 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
       live = false;
     };
   }, [task, candidate, key, readTry]);
+  // 모델이 비교 기준을 찾는 중이거나 아직 제안이 없으면 잠시 뒤 다시 읽는다(횟수 상한)
+  const specStatus = got?.view?.reviewSpec?.status;
+  const specWaiting =
+    specStatus === "proposing" || (specStatus === "needs_answer" && got?.view?.reviewSpec?.proposal === null);
+  useEffect(() => {
+    if (!specWaiting || specPolls >= SPEC_POLL_MAX) return;
+    const t = setTimeout(() => {
+      setSpecPolls((n) => n + 1);
+      setReadTry((n) => n + 1);
+    }, SPEC_POLL_MS);
+    return () => clearTimeout(t);
+  }, [specWaiting, specPolls]);
   if (!candidate || got?.key !== key) return null;
   if (got.failed)
     return (
@@ -149,6 +207,41 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
       .catch((e: unknown) => {
         const code = e instanceof Error ? e.message : "";
         setError(ACCESS_POLICY_FAILURE_TEXT[code] ?? "정책을 저장하지 못했어요. 다시 읽은 뒤 시도해 주세요.");
+      })
+      .finally(() => setBusy(false));
+  }
+
+  const r: ReviewSpec | null = v.reviewSpec && v.reviewSpec.status !== "declaration" ? v.reviewSpec : null;
+  const askIdentity = r?.status === "needs_answer" && !r.identity;
+  const askObject = r?.status === "needs_answer" && kind === "object" && !r.object;
+
+  function answerSpec() {
+    if (busy || !v) return;
+    const fields = spec.ownerFields
+      .split(",")
+      .map((f) => f.trim())
+      .filter(Boolean);
+    setBusy(true);
+    setError("");
+    answerCandidateAccessReviewSpec(task, candidate, {
+      evidenceDigest: v.evidenceDigest,
+      identity: askIdentity ? { path: spec.identityPath.trim(), subjectIdPath: spec.subject.trim() } : undefined,
+      object: askObject
+        ? {
+            readPathTemplate: spec.idQuery.trim() ? "" : spec.template.trim(),
+            idQuery: spec.idQuery.trim(),
+            ownerPath: spec.ownerPath.trim(),
+            ownerOnlyFields: [...new Set(fields)],
+          }
+        : undefined,
+    })
+      .then((next) => {
+        setGot({ key, view: next, failed: false });
+        setSpec(specDraft(next));
+      })
+      .catch((e: unknown) => {
+        const code = e instanceof Error ? e.message : "";
+        setError(ACCESS_POLICY_FAILURE_TEXT[code] ?? "비교 기준을 저장하지 못했어요. 다시 읽은 뒤 시도해 주세요.");
       })
       .finally(() => setBusy(false));
   }
@@ -262,6 +355,124 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
               </dd>
             </div>
           ) : null}
+          {r ? (
+            <div>
+              <dt>비교 기준</dt>
+              <dd>
+                {r.status === "proposing" ? <p>등록한 시험 계정 응답에서 비교 기준을 찾는 중이에요.</p> : null}
+                {r.identity ? (
+                  <p>
+                    {"신원 확인 "}
+                    <span className={s.mono}>{`GET ${r.identity.path} → ${r.identity.subjectIdPath}`}</span>
+                    {` (${SPEC_ORIGIN_TEXT[r.identity.origin]})`}
+                  </p>
+                ) : null}
+                {r.object ? (
+                  <p>
+                    {"조회 "}
+                    <span className={s.mono}>
+                      {r.object.idQuery ? `?${r.object.idQuery}={id}` : r.object.readPathTemplate}
+                    </span>
+                    {" / 주인 칸 "}
+                    <span className={s.mono}>{r.object.ownerPath}</span>
+                    {" / 주인만 볼 칸 "}
+                    <span className={s.mono}>{r.object.ownerOnlyFields.join(", ")}</span>
+                    {` (${SPEC_ORIGIN_TEXT[r.object.origin]})`}
+                  </p>
+                ) : null}
+                {askIdentity || askObject ? (
+                  <>
+                    {r.questions.map((q) => (
+                      <p key={`${q.field}:${q.text}`}>{q.text}</p>
+                    ))}
+                    {askIdentity ? (
+                      <span className={s.acts}>
+                        <input
+                          className={s.inp}
+                          type="text"
+                          list={`spec-id-${candidate}`}
+                          aria-label="신원 확인 GET 경로"
+                          placeholder="신원 확인 GET 경로(예: /api/me)"
+                          maxLength={512}
+                          value={spec.identityPath}
+                          disabled={busy}
+                          onChange={(ev) => setSpec({ ...spec, identityPath: ev.target.value })}
+                        />
+                        <datalist id={`spec-id-${candidate}`}>
+                          {r.choices.identityPaths.map((p) => (
+                            <option key={p} value={p} />
+                          ))}
+                        </datalist>
+                        <input
+                          className={s.inp}
+                          type="text"
+                          aria-label="계정을 구별하는 칸"
+                          placeholder="계정을 구별하는 칸(예: user.email)"
+                          maxLength={128}
+                          value={spec.subject}
+                          disabled={busy}
+                          onChange={(ev) => setSpec({ ...spec, subject: ev.target.value })}
+                        />
+                      </span>
+                    ) : null}
+                    {askObject ? (
+                      <span className={s.acts}>
+                        <input
+                          className={s.inp}
+                          type="text"
+                          aria-label="조회 경로 틀"
+                          placeholder="조회 경로 틀(객체 ID 자리를 {id}로)"
+                          maxLength={512}
+                          value={spec.template}
+                          disabled={busy || !!spec.idQuery}
+                          onChange={(ev) => setSpec({ ...spec, template: ev.target.value })}
+                        />
+                        <input
+                          className={s.inp}
+                          type="text"
+                          aria-label="객체 ID 쿼리 키(선택)"
+                          placeholder="ID가 쿼리에 있으면 그 키(선택)"
+                          maxLength={64}
+                          value={spec.idQuery}
+                          disabled={busy}
+                          onChange={(ev) => setSpec({ ...spec, idQuery: ev.target.value })}
+                        />
+                        <input
+                          className={s.inp}
+                          type="text"
+                          list={`spec-fields-${candidate}`}
+                          aria-label="객체 주인 칸"
+                          placeholder="응답에서 주인을 나타내는 칸"
+                          maxLength={128}
+                          value={spec.ownerPath}
+                          disabled={busy}
+                          onChange={(ev) => setSpec({ ...spec, ownerPath: ev.target.value })}
+                        />
+                        <input
+                          className={s.inp}
+                          type="text"
+                          aria-label="주인만 봐야 하는 칸"
+                          placeholder="주인만 봐야 하는 칸(쉼표로 구분)"
+                          maxLength={1024}
+                          value={spec.ownerFields}
+                          disabled={busy}
+                          onChange={(ev) => setSpec({ ...spec, ownerFields: ev.target.value })}
+                        />
+                        <datalist id={`spec-fields-${candidate}`}>
+                          {r.choices.fields.map((f) => (
+                            <option key={f} value={f} />
+                          ))}
+                        </datalist>
+                      </span>
+                    ) : null}
+                    <button className={cx(s.btn, s.sm)} type="button" disabled={busy} onClick={answerSpec}>
+                      비교 기준 저장
+                    </button>
+                  </>
+                ) : null}
+              </dd>
+            </div>
+          ) : null}
           {v.missing.length ? (
             <div>
               <dt>재현 검증 전 남은 것</dt>
@@ -274,7 +485,7 @@ export function AccessPolicyBox({ task, entryId }: { task: string; entryId: stri
             정책 바꾸기
           </button>
         ) : null}
-        <p className={s.help}>정책 답은 요청을 보내지 않고 취약점을 확정하지도 않아요.</p>
+        <p className={s.help}>정책 / 비교 기준 답은 요청을 보내지 않고 취약점을 확정하지도 않아요.</p>
         {error ? (
           <p className={s.err} role="alert">
             {error}

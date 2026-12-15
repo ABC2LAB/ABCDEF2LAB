@@ -1185,11 +1185,7 @@ export function UrlNewScanLive() {
             <div className={s.sh}>
               <h3>안전 장치</h3>
               <div className={s["sh-acts"]}>
-                {/* 정책 선언 화면은 들어가는 버튼이 없어 주소(#declaration)로만 열렸다(사용자 12/14). 확정 단계가 시작 때 읽는
-                    선언이라 시작 전 이 자리에서 연다 — 그 화면의 돌아가기도 새 점검이다 */}
-                <button className={cx(s.btn, s.sm)} type="button" onClick={() => goTo("declaration")}>
-                  정책 선언
-                </button>
+                {/* [정책 선언]은 화면과 함께 뺐다(사용자 12/15). 재현 검증은 선언 없이 후보 상세에서 비교 기준을 묻는다 */}
                 <button className={cx(s.btn, s.sm)} type="button" onClick={() => goTo("controlpolicy")}>
                   정책 전체 보기
                 </button>
@@ -1223,8 +1219,8 @@ export function UrlNewScanLive() {
                     .filter(Boolean)
                     .join(" / ")}
                 />
-                {/* E③ 확정 단계 안내: 이 대상의 현재 정책 선언이 확정 단계를 켤 모양일 때. 서버가 실행 때 최종으로 정하므로
-                    조건은 (?) 메모에 둔다. 선언을 못 읽으면 '없음'으로 추정하지 않고 모른다고 보인다(규칙 5) */}
+                {/* E③ 확정 단계 안내: 이 대상에 API로 남은 이전 정책 선언이 확정 단계를 켤 모양일 때(화면은 12/15 뺐다, 이전 호환).
+                    서버가 실행 때 최종으로 정하므로 조건은 (?) 메모에 둔다. 못 읽으면 '없음'으로 추정하지 않고 모른다고 보인다(규칙 5) */}
                 {confirmationPlan ? (
                   <Rule
                     warn
@@ -1232,10 +1228,10 @@ export function UrlNewScanLive() {
                     sub={`소유자 전용 종류 ${confirmationPlan.types}개 / 계정 ${confirmationPlan.ownerAccount}가 만들고 ${confirmationPlan.crossAccount}가 읽어 봄`}
                     tip={
                       <HelpTip label="확정 단계 설명 보기">
-                        확정 단계는 점검 시작 때 정책 선언을 고정해 읽고, 모델 단계가 끝난 뒤 프로그램이 소유자 전용
-                        종류마다 시험 객체를 만들어 두 시험 계정으로 읽어 봅니다. 두 계정이 인증되고 대상 등록에 되돌릴
-                        수 있는 쓰기 동의가 있을 때만 돌고, 아니면 확정 단계는 꺼진 채 점검합니다. 끝나면 대상을
-                        리셋하고 확인해야 다음 확정 점검이 시작됩니다.
+                        확정 단계는 점검 시작 때 이 대상에 남은 이전 설정을 고정해 읽고, 모델 단계가 끝난 뒤 프로그램이
+                        소유자 전용 종류마다 시험 객체를 만들어 두 시험 계정으로 읽어 봅니다. 두 계정이 인증되고 대상
+                        등록에 되돌릴 수 있는 쓰기 동의가 있을 때만 돌고, 아니면 확정 단계는 꺼진 채 점검합니다. 끝나면
+                        대상을 리셋하고 확인해야 다음 확정 점검이 시작됩니다.
                       </HelpTip>
                     }
                   />
@@ -1244,7 +1240,7 @@ export function UrlNewScanLive() {
                   <Rule
                     warn
                     t="확정 단계 여부를 확인하지 못했습니다"
-                    sub="정책 선언을 읽지 못함 / 정책 선언 화면에서 확인"
+                    sub="시험 객체를 만드는 확정 단계 설정을 읽지 못함"
                   />
                 ) : null}
                 {/* 서버가 실제로 시작을 거절할 때만(유효한 선언 + 지난 확정 단계 쓰기 + 리셋 확인 없음,

@@ -538,6 +538,7 @@ describe("접근통제 후보의 재현 검증(프로그램 확정 e3/v1)", () =
     missing: ["policy_unresolved" as const],
     dataPaths: [] as string[],
     observationGap: null,
+    reviewSpec: null,
     ...over,
   });
   const review = (state: string, over: Record<string, unknown> = {}) =>

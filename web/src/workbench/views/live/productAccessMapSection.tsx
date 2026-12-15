@@ -50,9 +50,9 @@ export function ProductAccessMapSection({
   if (poll.error && notInstalled(poll.error)) return null;
   return (
     <section className={s.isec} aria-label="제품 접근통제 지도">
-      <h2>제품 접근통제 지도 (정책 선언 기준 / 수평)</h2>
+      <h2>제품 접근통제 지도 (재현 검증 기준 / 수평)</h2>
       <p className={s.help}>
-        정책 선언의 자원 종류 × 소유 / 교차 시험 계정과 교차 계정 판정입니다. 격자와 그래프는 같은 자료를 다르게 보인
+        재현 검증의 자원 종류 × 소유 / 교차 시험 계정과 교차 계정 판정입니다. 격자와 그래프는 같은 자료를 다르게 보인
         것이고, 평가 KG 격자 / 자산 지식 그래프와 출처가 달라 잇지 않습니다. 계정 자격 / 표식 값은 없습니다.
       </p>
       {/* biome-ignore lint/a11y/useSemanticElements: 보기 전환 버튼 묶음 (fieldset 은 폼 입력 묶음이라 맞지 않음) */}

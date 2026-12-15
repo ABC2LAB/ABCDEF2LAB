@@ -420,7 +420,7 @@ function ReviewCurrent({
       {st === "requested" ? (
         <>
           <p className={s.help}>
-            권한 정책 / 정책 선언 / 시험 계정 조건이 맞으면 새 실행에서 이 후보 하나만 확인해요. 조건이 맞기 전에는
+            권한 정책 / 비교 기준 / 시험 계정 조건이 맞으면 새 실행에서 이 후보 하나만 확인해요. 조건이 맞기 전에는
             대상에 보내지 않아요.
           </p>
           <AccessPolicyBox task={ids[0]} entryId={`candidate-${ids[1]}`} />
