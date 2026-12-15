@@ -365,6 +365,29 @@ describe("권한 정책 확인 seam (access-policy-confirmation §6)", () => {
     expect(rule?.[2]).toMatch(/height:\s*auto/);
   });
 
+  it("칸 항목은 이름 위, 글 아래로 쌓고(두 칸 표 아님) 남은 것은 까닭마다 한 줄이다(사용자 12/15 가독성)", async () => {
+    api.mockResolvedValueOnce(needed() as never);
+    render(<AccessPolicyBox task="9" entryId="candidate-7" />);
+    const box = await screen.findByRole("region", { name: "권한 정책 확인" });
+    // 두 칸 표(.kv)에 묶음을 넣으면 항목이 왼쪽, 오른쪽 칸에 번갈아 끼어 글이 몇 글자씩 꺾였다
+    const list = box.querySelector("dl");
+    expect(list).toHaveClass(s["brr-kv"]);
+    expect(list).not.toHaveClass(s.kv);
+    // 답 버튼과 입력은 질문 칸 안에서 위아래로
+    const ask = within(box).getByText("확인할 질문").nextElementSibling;
+    expect(ask).toHaveClass(s["brr-ask"]);
+    expect(within(ask as HTMLElement).getByRole("button", { name: "소유자만 볼 수 있어요" })).toBeInTheDocument();
+    // 재현 검증 전 남은 것: '/' 로 잇지 않고 까닭마다 한 줄
+    const left = within(box).getByText("재현 검증 전 남은 것").nextElementSibling as HTMLElement;
+    expect(within(left).getAllByRole("listitem")).toHaveLength(2);
+    expect(left.textContent).not.toContain(" / ");
+    const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
+    const rule = (sel: string) => [...plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, x]) => x.trim() === sel)?.[2];
+    expect(rule(".brr-kv")).toMatch(/flex-direction:\s*column/);
+    expect(rule(".brr-ask .acts")).toMatch(/flex-direction:\s*column/);
+    expect(rule(".brr-ask .acts")).toMatch(/align-items:\s*stretch/);
+  });
+
   it("정책 바꾸기는 지금 정책 id 를 supersedes 로 싣는다", async () => {
     api.mockResolvedValueOnce(available("owner_only", true) as never);
     render(<AccessPolicyBox task="9" entryId="candidate-7" />);
