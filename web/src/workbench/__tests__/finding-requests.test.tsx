@@ -10,6 +10,7 @@ import { type E2DetailRead, type E2RequestDetail, readE2RequestDetail } from "..
 import {
   callNamesOf,
   callReadOf,
+  e2PathKey,
   findingRequestsOf,
   knownPrereq,
   markedLines,
@@ -17,6 +18,7 @@ import {
   pairCurls,
   pathHit,
   pathQueryOf,
+  reportPathsOf,
   requestLines,
   requestMsgOf,
   responseCutOf,
@@ -593,6 +595,23 @@ it("toolCallsOf: 명령 · 출력 · 호출 참조 · 시도 순번 → 시도 I
   expect(toolCallsOf('{"command":"x"}')).toBeNull();
   expect(toolCallsOf('{"command":"x","tool_output":"y","related_calls":[{"command":1}]}')).toBeNull();
   expect(toolCallsOf('{"command":"x","tool_output":"y"}')?.[0]).toMatchObject({ callRef: null, command: "x" });
+});
+
+it("reportPathsOf: 보고서 요청 줄 경로 — 틀이면 진단 요청 기록의 정확한 경로, 없으면 증거 curl 경로, 그것도 없으면 틀 그대로(사용자 12/15)", () => {
+  // 증거만: 첫 요청은 틀에 맞는 curl(/users/v1), 둘째는 남은 curl 이 없어 틀 그대로, 틀 아닌 경로는 그대로
+  expect(reportPathsOf(entry())).toEqual(["/users/v1", "/{segment}/{resource}", "/books/v1"]);
+  // 진단 요청 기록의 정확한 경로가 curl 짝보다 먼저
+  const exact = new Map([
+    [e2PathKey("call_aaa", A1), "/users/v1/_debug"],
+    [e2PathKey("call_aaa", A2), "/users/v1/name1"],
+  ]);
+  expect(reportPathsOf(entry(), exact)).toEqual(["/users/v1/_debug", "/users/v1/name1", "/books/v1"]);
+  // 증거가 없으면 틀 그대로(지어내지 않음)
+  expect(reportPathsOf({ ...entry(), evidence: "" })).toEqual([
+    "/{segment}/{resource}",
+    "/{segment}/{resource}",
+    "/books/v1",
+  ]);
 });
 
 it("findingRequestsOf: 단계의 호출 참조 · attempt-<순번> 으로 호출과 시도 ID 를 잇고, 못 이으면 비운다", () => {

@@ -317,6 +317,31 @@ export function pairCurls(
   return out;
 }
 
+/**
+ * 보고서 줄에 쓸 요청 경로(요청마다): 저장 항목이 아는 경로(stepPathOf)가 일반화 틀({이름})이면 ① 진단 요청 기록(E② 저널)이
+ * 그 시도의 정확한 경로를 남겼으면 그것(exact — 키는 e2PathKey), ② 아니면 저장 증거의 명령에서 그 요청을 보낸 curl 을 짝지어
+ * 그 curl 의 실제 경로. 둘 다 없거나 curl 경로에도 모르는 자리(반복문, 변수)가 있으면 틀 그대로 둔다(지어내지 않음)
+ */
+export const e2PathKey = (callRef: string, attemptId: string) => `${callRef}\n${attemptId}`;
+export function reportPathsOf(entry: RemediationEntry, exact?: ReadonlyMap<string, string>): string[] {
+  const calls = entry.evidence ? toolCallsOf(entry.evidence) : null;
+  const reqs = findingRequestsOf(entry, calls);
+  const reads = (calls ?? []).map(callReadOf);
+  const pairs = pairCurls(
+    reqs,
+    reqs.map((r) => r.path),
+    reads,
+  );
+  return reqs.map((r, i) => {
+    if (!PATH_SLOT.test(r.path)) return r.path;
+    const logged = r.attemptRef ? exact?.get(e2PathKey(r.step.call_ref, r.attemptRef)) : undefined;
+    if (logged) return logged;
+    const pair = pairs[i];
+    const curl = pair && pair.curl >= 0 && r.callIndex >= 0 ? reads[r.callIndex]?.shell.curls[pair.curl] : undefined;
+    return curl && !curl.wild && curl.path ? curl.path : r.path;
+  });
+}
+
 /** 출력에서 자른 요청 하나의 응답 */
 export type ResponseCut = {
   /** 출력 줄 범위 [start, end) — '전체 출력' 탭에서 칠한다 */
