@@ -1509,7 +1509,8 @@ function FixSaveRow({ e, save }: { e: RemediationEntry; save: FixSave }) {
   if (saved) body = <span className={cx(s.tag, s.in)}>대상에 넣음</span>;
   else if (!e.available) body = <span title={e.unavailable_reason}>넣을 수 없음</span>;
   else {
-    let label = record ? "다시 넣기" : "대상에 넣기";
+    // 처음 넣는 버튼 이름은 '점검'(사용자 12/15, 하는 일은 그대로 이행점검 대상에 넣기)
+    let label = record ? "다시 넣기" : "점검";
     if (busy) label = "넣는 중…";
     body = (
       <button

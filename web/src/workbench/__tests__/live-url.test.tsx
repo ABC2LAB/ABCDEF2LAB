@@ -2628,7 +2628,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     // 이행점검 대상으로 남기는 것뿐 — 사용자 12/02)
     const state = within(insp).getByRole("heading", { name: "상태" }).parentElement as HTMLElement;
     expect(state).toHaveTextContent(
-      /^상태IDcandidate-1위험도위험도 미평가판정검토 필요유형idor관련 경로GET \/api\/items\/\{id\}발견 시간\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}이행점검대상에 넣기$/,
+      /^상태IDcandidate-1위험도위험도 미평가판정검토 필요유형idor관련 경로GET \/api\/items\/\{id\}발견 시간\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}이행점검점검$/,
     );
     expect(within(state).queryByRole("combobox")).toBeNull();
     // 상세는 정리했다(사용자 11/17): '연결 전' 자리(계정별 응답 비교 · 다음 단계)와 머리와 겹치는 분류는 두지 않는다
@@ -2828,7 +2828,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
       vi.mocked(teamApi.apiFetch).mock.calls.filter(([path]) => String(path).includes("/remediation-followup")).length;
     await waitFor(() => expect(within(insp).getByText("다른 계정 책 조회 1")).toBeInTheDocument());
     // 저장 전: 버튼. 조치 내용 · 프롬프트 칸은 두지 않는다(사용자 11/19) — 저장만
-    const button = within(row()).getByRole("button", { name: "대상에 넣기" });
+    const button = within(row()).getByRole("button", { name: "점검" });
     expect(within(insp).queryByRole("heading", { name: /보안 조치|AI 수정 작업용 프롬프트/ })).toBeNull();
     // 근거가 바뀌어 거절(409): 저장하지 않았다고 알리고 다시 읽는다
     save.mockRejectedValueOnce(new ApiError(409, "stale"));
@@ -2839,16 +2839,16 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     await waitFor(() => expect(a.fetchRemediation.mock.calls.length).toBeGreaterThan(readsBefore));
     // 그 밖의 실패는 까닭(HTTP 코드)을 적고 다시 누를 수 있다
     save.mockRejectedValueOnce(new ApiError(503, "HTTP 503"));
-    fireEvent.click(within(row()).getByRole("button", { name: "대상에 넣기" }));
+    fireEvent.click(within(row()).getByRole("button", { name: "점검" }));
     expect(await within(row()).findByRole("alert")).toHaveTextContent("이행점검 대상에 넣지 못했어요 (HTTP 503).");
-    expect(within(row()).getByRole("button", { name: "대상에 넣기" })).toBeEnabled();
+    expect(within(row()).getByRole("button", { name: "점검" })).toBeEnabled();
     // 저장 성공: 이 점검 · 이 취약점 · 기술 보완 없이 보내고, 조치 자료와 이행점검을 다시 읽어 '조치 저장됨'으로 바뀐다
     save.mockResolvedValueOnce({ id: 9, entry_id: "candidate-1", stale: false });
     a.fetchRemediation.mockResolvedValue({
       task_id: 42,
       entries: [{ ...first, record: { id: 9, entry_id: "candidate-1", stale: false } }, blocked],
     });
-    fireEvent.click(within(row()).getByRole("button", { name: "대상에 넣기" }));
+    fireEvent.click(within(row()).getByRole("button", { name: "점검" }));
     expect(await within(row()).findByText("대상에 넣음")).toBeInTheDocument();
     expect(save.mock.calls.at(-1)?.slice(0, 3)).toEqual([
       "42",
@@ -2890,7 +2890,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     const insp = await screen.findByRole("complementary", { name: /취약점 상세|진행 요약/ });
     await waitFor(() => expect(within(insp).getByText("발견 시간")).toBeInTheDocument());
     expect(within(insp).queryByText("이행점검")).toBeNull();
-    expect(within(insp).queryByRole("button", { name: /대상에 넣기|다시 넣기/ })).toBeNull();
+    expect(within(insp).queryByRole("button", { name: /^점검$|다시 넣기/ })).toBeNull();
   });
 
   it("보고서 발견 목록은 위험도로 거르고(있는 등급만 · 수) 판정 · 위험도 · 발견 시각 순으로 정렬한다", async () => {

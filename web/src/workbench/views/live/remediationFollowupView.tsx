@@ -452,9 +452,7 @@ export function useReportFollowup(
 
   let body: ReactNode;
   if (none)
-    body = (
-      <p className={s.empty}>이행점검 대상에 넣은 취약점이 없어요. 취약점 상세의 [대상에 넣기]로 넣을 수 있어요.</p>
-    );
+    body = <p className={s.empty}>이행점검 대상에 넣은 취약점이 없어요. 취약점 상세의 [점검]으로 넣을 수 있어요.</p>;
   else if (base.error && !base.data)
     body = (
       <p
