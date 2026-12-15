@@ -115,13 +115,13 @@ function useLater(source: string, enabled: boolean): Poll<Later[]> & { rows: URL
   return { ...poll, rows };
 }
 
-/** 패널 이유 칸: '아직 판정하지 않음'은 아래 '마지막 판정'의 '판정 전'과 같은 말이라 두지 않는다 */
+/** 패널 이유 칸: '미판정'은 아래 '마지막 판정'의 '판정 전'과 같은 말이라 두지 않는다 */
 const shownReason = (i: FollowupItem) => !!i.reason && !(i.reason === "no_linked_review" && !i.review);
 
 /**
  * 표 '판정 근거' 칸: 저장된 판정은 담당자 / 시각(+ 까닭), 판정 없는 조치는 까닭. 판본은 오른쪽 패널 '마지막 판정'에만 둔다
  * (사용자 12/15, OFFen 이행점검처럼 까닭과 시각만). 아직 판정하지 않은 조치도 '—' 대신
- * '아직 판정하지 않음'을 적는다(사용자 12/15, OFFen 이행점검의 '아직 점검하지 않았습니다.'처럼)
+ * '미판정'을 적는다(사용자 12/15, 처음엔 OFFen 이행점검처럼 '아직 판정하지 않음')
  */
 function basisText(i: FollowupItem): string {
   const parts = [

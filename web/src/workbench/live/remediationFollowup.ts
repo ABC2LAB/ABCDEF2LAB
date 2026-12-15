@@ -317,7 +317,7 @@ export const REASON_TEXT: Readonly<Record<string, string>> = {
   access_unavailable: "접근 불가",
   review_evidence_changed: "판정 뒤 근거가 바뀜 — 다시 판정해야 해요",
   original_evidence_unavailable: "원래 관찰을 비교에 쓸 수 없음",
-  no_linked_review: "아직 판정하지 않음",
+  no_linked_review: "미판정",
   not_checked: "후속 점검을 고르지 않음",
   result_pending: "후속 점검 결과 저장 전",
   result_unavailable: "후속 점검 결과를 읽을 수 없음",

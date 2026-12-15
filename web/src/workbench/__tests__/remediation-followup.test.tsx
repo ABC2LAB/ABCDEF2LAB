@@ -340,9 +340,10 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
     expect(within(close).getByText("app.test")).toHaveClass(s["fu-close-t"]);
     // 원래 보고서에 없는 조치는 위험도 · 원래 판정 '—'
     expect(rows[1]).toHaveTextContent(/—.*관리자 화면 열람/);
-    // 아직 판정하지 않은 조치도 근거 칸을 '—'로 두지 않고 '아직 판정하지 않음'(사용자 12/15, OFFen 이행점검처럼)
-    expect(rows[0]).toHaveTextContent(/미점검.*아직 판정하지 않음/);
-    expect(within(table).getAllByText("아직 판정하지 않음")).toHaveLength(2);
+    // 아직 판정하지 않은 조치도 근거 칸을 '—'로 두지 않고 '미판정'(사용자 12/15, 처음엔 '아직 판정하지 않음')
+    expect(rows[0]).toHaveTextContent(/미점검.*미판정/);
+    expect(within(table).getAllByText("미판정")).toHaveLength(2);
+    expect(table).not.toHaveTextContent("아직 판정하지 않음");
     // 머리 칸 이름은 '이행점검'만, 판정 근거 칸도 머리 칸과 함께 가운데(사용자 12/15)
     const head = table.querySelector(`.${s["fu-th"]}`);
     expect([...(head?.children ?? [])].map((c) => c.textContent)).toEqual([
@@ -354,7 +355,7 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
       "",
     ]);
     expect(within(head as HTMLElement).getByText("판정 근거")).toHaveClass(s["fu-thc"]);
-    for (const cell of within(table).getAllByText("아직 판정하지 않음")) expect(cell).toHaveClass(s["fu-cc"]);
+    for (const cell of within(table).getAllByText("미판정")) expect(cell).toHaveClass(s["fu-cc"]);
     // 표 머리는 '원래 판정' 대신 '판정'(사용자 12/15)
     expect(within(table).getByText("판정")).toBeInTheDocument();
     expect(within(table).queryByText("원래 판정")).toBeNull();
