@@ -850,9 +850,21 @@ func loadE2HTTPRuntimeOptions(ctx context.Context, input E2HTTPFileOptions, froz
 		if request.WorkerCount > 0 {
 			slots = min(request.WorkerCount, limits.MaxConcurrent)
 		}
+		// 확인된 등록 계정 세션 파일(12/15 사용자 결정): 모델 직접 로그인 회차(로그인 판정기가 붙은 실행)에서 판정기가 성공으로
+		// 확인한 세션을 Bash 호출마다 작업 공간에 덮어쓴다. 모델이 토큰을 명령에 옮겨 적지 않고 파일로 싣게 한다. 판정기와
+		// 저장소는 러너 뒤에 붙으므로 호출 때 읽는다. 판정기가 없는 실행(프로그램 로그인·선택 후보 검증·후속)은 넣지 않는다:
+		// 그 세션은 프로그램이 로그인해 받은 값이고 지침의 세션 줄·refresh_session이 따로 다룬다(파일 안내는 모델 직접 로그인
+		// 지침에만 있다).
+		sessionFiles := func() map[string][]byte {
+			store := accountSessionStore.Load()
+			if accountLoginAttempts.Load() == nil || store == nil {
+				return nil
+			}
+			return e2HTTPSessionWorkspaceFiles(store.snapshot())
+		}
 		runner, createErr := e2runner.New(e2runner.Config{BashSlots: slots, Execution: execution, Helper: policy.Helper, RootDir: callRoot, CACert: filepath.Join(dir, policy.CACert.File), Proxy: proxy, CommandTimeout: workerTimeout, DrainTimeout: drainTimeout, OutputLimit: policy.Runtime.OutputLimit,
 			// 같은 intent의 Bash 호출 사이에 /work를 잇는다(C29, docs/workspace-decision.md).
-			PersistWorkspace: true})
+			PersistWorkspace: true, WorkspaceFiles: sessionFiles})
 		if createErr != nil || current(taskctx) != nil {
 			return failed(execution, runner)
 		}

@@ -11,9 +11,11 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"log"
 	"net"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -424,6 +426,7 @@ func (s *runningCall) initialize(ctx context.Context, command string) error {
 		if err != nil {
 			return ErrUnavailable
 		}
+		saved = s.owner.withWorkspaceFiles(saved, e2sandbox.WorkspaceLimit(sandboxConfig))
 		sandboxConfig.WorkspaceIn, sandboxConfig.SaveWorkspace = saved, true
 		// 큰 출력을 작업 공간에 남기려면 샌드박스에서 모델용 상한보다 길게 받아야 한다. 모델에는 OutputLimit까지만 준다.
 		sandboxConfig.OutputLimit = maxOutputBytes
@@ -861,6 +864,29 @@ func (r *Runner) loadWorkspaceLocked(intentID int64, contentLimit uint64) ([]byt
 		return nil, ErrUnavailable
 	}
 	return data, nil
+}
+
+// withWorkspaceFiles는 이번 호출에 넣을 작업 공간에 호스트 파일(Config.WorkspaceFiles)을 덮어쓴다. 이름 순서로 넣고,
+// 넣지 못한 파일(명령이 그 자리를 다른 종류로 바꿨거나 상한을 넘음)은 건너뛴다. 호출을 실패시키지 않고 로그만 남긴다.
+func (r *Runner) withWorkspaceFiles(archive []byte, contentLimit uint64) []byte {
+	if r.cfg.WorkspaceFiles == nil {
+		return archive
+	}
+	files := r.cfg.WorkspaceFiles()
+	names := make([]string, 0, len(files))
+	for name := range files {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		next, err := e2sandbox.AppendWorkspaceFile(archive, name, files[name], contentLimit)
+		if err != nil {
+			log.Printf("[e2-runner] 호스트 작업 공간 파일을 넣지 못해 건너뜀(%s): %v", name, err)
+			continue
+		}
+		archive = next
+	}
+	return archive
 }
 
 // storeWorkspace는 정상 마감한 호출의 작업 공간을 다시 검사한 뒤 원자적으로 바꿔 둔다. 저장하지 못하면 이전 보관본을

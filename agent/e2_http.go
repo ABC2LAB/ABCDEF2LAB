@@ -1494,6 +1494,20 @@ const e2HTTPSelfCreatedAccounts = "Only these accounts count as test accounts in
 // 나간다. 관리자 진술 계정·관리 기능 쓰기는 역할 진술이 있는 실행의 e2HTTPAccountRoles가 따로 알린다.
 const e2HTTPSessionOriginWrites = "E2 refuses every state-changing request (any method other than GET, HEAD or OPTIONS) that carries a cookie or token the target issued to a login or sign-up with credentials outside these accounts, or an Authorization header that is not one of these accounts' sessions; make state changes only with these accounts' own sessions or with no session. Read-only requests with any session are not affected. "
 
+// E2HTTPSessionFileDir는 확인된 등록 계정 세션 파일을 두는 작업 공간 디렉터리다(/work 기준). 서버가 Bash 호출마다
+// <dir>/<label>.header로 덮어쓴다(E2HTTPSessionFileName). 12/15 qwen4 Juice Shop 2·3차: 진단 Bash 명령에 토큰을 손으로
+// 옮겨 적은 경우가 32·37번이고 그중 1·2번은 값이 망가졌다. 모델이 세션 값을 옮기지 않고 파일로 싣게 한다.
+const E2HTTPSessionFileDir = ".sessions"
+
+// E2HTTPSessionFileName은 계정 하나의 세션 파일 경로다(작업 공간 기준).
+func E2HTTPSessionFileName(label string) string {
+	return E2HTTPSessionFileDir + "/" + label + ".header"
+}
+
+// e2HTTPSessionFiles는 등록 계정 지침에 붙는 세션 파일 안내다. 파일은 E②가 확인한 로그인 세션만 담고(미확인 세션은 넣지
+// 않는다) 호스트가 호출마다 덮어쓴다.
+const e2HTTPSessionFiles = "After E2 confirms a login for an account (observations[].login_attempt \"succeeded\"), the host writes that account's session headers to " + E2HTTPSessionFileDir + "/<label>.header in the Bash working directory (one \"Name: value\" line per header) and rewrites the file before every Bash command, so each later command starts with the latest confirmed session. Send it with curl -H @" + E2HTTPSessionFileDir + "/<label>.header (or read the lines in a script) instead of copying session values into commands; do not edit these files. Until a login is confirmed, keep the session you received in a file yourself. If the file's session stops working, log in again: the file changes after E2 confirms the new login. "
+
 // 같은 아이디로 연달아 실패한 로그인은 회차당 3번까지다(CLAUDE.md 절대규칙 1·3). 라벨 순서로 고정한다. 없으면 빈 문자열이다.
 func e2HTTPCredentialLines(credentials []E2HTTPAccountCredential) string {
 	if len(credentials) == 0 {
@@ -1502,7 +1516,7 @@ func e2HTTPCredentialLines(credentials []E2HTTPAccountCredential) string {
 	sorted := append([]E2HTTPAccountCredential(nil), credentials...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Label < sorted[j].Label })
 	var b strings.Builder
-	b.WriteString("\n\nRegistered accounts for the approved target (the operator registered them for this assessment). Log in yourself through the target's own login page or API with these credentials, keep the session the target issues (cookie or token) and send it yourself on later requests to the approved origin. Switch between accounts to compare what each one can access. " + e2HTTPSelfCreatedAccounts + e2HTTPSessionOriginWrites + "If a session stops working (redirected to the login page, 401 or 403 where it worked before), log in again. Three failed logins in a row for the same username block that username for the rest of this run, so check the login form and fields before retrying. Never send these credentials or sessions to any other host, and do not change passwords or delete accounts. E2 judges every login request you send and returns the judgment in the trusted call result (observations[].login_attempt): \"failed\" means the target did not log you in (read the login form or API and its response, field names included, before retrying), \"unconfirmed\" means a session was issued but is not verified yet, and \"not_sent\" with a refusal means it was not sent (for example the three-failure limit). Do not record a login as successful when E2 reports \"failed\".\n")
+	b.WriteString("\n\nRegistered accounts for the approved target (the operator registered them for this assessment). Log in yourself through the target's own login page or API with these credentials, keep the session the target issues (cookie or token) and send it yourself on later requests to the approved origin. Switch between accounts to compare what each one can access. " + e2HTTPSelfCreatedAccounts + e2HTTPSessionOriginWrites + e2HTTPSessionFiles + "If a session stops working (redirected to the login page, 401 or 403 where it worked before), log in again. Three failed logins in a row for the same username block that username for the rest of this run, so check the login form and fields before retrying. Never send these credentials or sessions to any other host, and do not change passwords or delete accounts. E2 judges every login request you send and returns the judgment in the trusted call result (observations[].login_attempt): \"failed\" means the target did not log you in (read the login form or API and its response, field names included, before retrying), \"unconfirmed\" means a session was issued but is not verified yet, and \"not_sent\" with a refusal means it was not sent (for example the three-failure limit). Do not record a login as successful when E2 reports \"failed\".\n")
 	if accountRolesStated(sorted) {
 		b.WriteString(e2HTTPAccountRoles + "\n")
 	}

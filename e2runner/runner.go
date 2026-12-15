@@ -53,6 +53,9 @@ type Config struct {
 	// PersistWorkspace면 같은 intent의 호출 사이에 /work를 잇는다(C29, docs/workspace-decision.md). 보관은
 	// RootDir의 intent별 파일 하나이고, intent가 끝나거나(DrainIntent) Runner가 닫히면 지운다.
 	PersistWorkspace bool
+	// WorkspaceFiles는 PersistWorkspace 호출마다 명령 전에 작업 공간에 덮어쓸 호스트 파일이다(/work 기준 상대 경로 → 내용).
+	// 호출마다 다시 불러 그때 값으로 쓴다. 넣지 못한 파일은 건너뛰고 명령은 그대로 실행한다. nil이면 넣지 않는다.
+	WorkspaceFiles func() map[string][]byte
 }
 
 // TrustedResult is built by the host, separately from the tool's stdout. Final

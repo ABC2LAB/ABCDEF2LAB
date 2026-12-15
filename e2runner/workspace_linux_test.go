@@ -173,3 +173,39 @@ func TestRunnerWorkspaceKeepsRedactedFullOutput(t *testing.T) {
 		t.Fatalf("short output: file=%q truncated=%v", short.OutputFile, short.Trusted.OutputTruncated)
 	}
 }
+
+// 호스트 파일(Config.WorkspaceFiles)은 호출마다 그때 값으로 덮어써진다. 명령이 바꾼 내용은 다음 호출에서 호스트 값으로
+// 돌아가고, 넣을 수 없는 파일은 건너뛰고 명령은 그대로 실행한다.
+func TestRunnerWorkspaceFilesOverwrittenEveryCall(t *testing.T) {
+	base := runnerTestDirectory(t)
+	helper := runnerTestHelper(t, base)
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	t.Cleanup(target.Close)
+	value := "v1"
+	f := newRunnerFixtureConfigured(t, base, helper, target.URL, nil, nil, true, func(c *Config) {
+		c.PersistWorkspace = true
+		c.WorkspaceFiles = func() map[string][]byte {
+			return map[string][]byte{"host/a.header": []byte("X-A: " + value + "\n"), "../escape": []byte("x")}
+		}
+	})
+	if err := f.execution.RegisterIntent(t.Context(), 2); err != nil {
+		t.Fatal(err)
+	}
+	first, err := f.runner.RunForIntent(t.Context(), 2, "cat host/a.header; printf tampered > host/a.header; echo ran")
+	if err != nil || !strings.Contains(first.ToolOutput, "X-A: v1") || !strings.Contains(first.ToolOutput, "ran") || first.Workspace != "saved" {
+		t.Fatalf("first: %q %+v %v", first.ToolOutput, first, err)
+	}
+	value = "v2"
+	second, err := f.runner.RunForIntent(t.Context(), 2, "cat host/a.header; test -e ../escape || echo no-escape")
+	if err != nil || !strings.Contains(second.ToolOutput, "X-A: v2") || strings.Contains(second.ToolOutput, "tampered") || !strings.Contains(second.ToolOutput, "no-escape") {
+		t.Fatalf("second: %q %v", second.ToolOutput, err)
+	}
+	// 명령이 그 자리를 다른 종류(일반 파일 host)로 바꾸면 그 파일만 건너뛰고 명령은 실행한다.
+	if r, err := f.runner.RunForIntent(t.Context(), 2, "rm -r host && printf plain > host"); err != nil || r.Workspace != "saved" {
+		t.Fatalf("replace: %+v %v", r, err)
+	}
+	third, err := f.runner.RunForIntent(t.Context(), 2, "cat host; echo third-ran")
+	if err != nil || !strings.Contains(third.ToolOutput, "plain") || !strings.Contains(third.ToolOutput, "third-ran") {
+		t.Fatalf("third: %q %v", third.ToolOutput, err)
+	}
+}
