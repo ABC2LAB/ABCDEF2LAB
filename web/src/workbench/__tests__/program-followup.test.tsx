@@ -563,15 +563,11 @@ describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당�
     expect(step("결과")).toHaveClass(s["fu-step-todo"]);
     expect(within(row.closest("section") as HTMLElement).getByText("승인 대기")).toBeInTheDocument();
     fireEvent.click(within(planBox).getByRole("button", { name: "승인하고 실행" }));
-    expect(await within(panel).findByText("프로그램: 다시 재현됨")).toBeInTheDocument();
+    expect(await within(panel).findByText("프로그램: 미해결")).toBeInTheDocument();
     expect(within(panel).getByText("끝남")).toBeInTheDocument();
     // 결과 카드는 결과 색(다시 재현됨 = 빨강)과 아이콘, 단계 줄은 다 지남. 지난 '승인했어요' 안내는 접는다
-    expect(within(panel).getByText("프로그램: 다시 재현됨").closest(`.${s["fu-out"]}`)).toHaveClass(
-      s["fu-out-reproduced"],
-    );
-    expect(
-      within(panel).getByText("프로그램: 다시 재현됨").closest(`.${s["fu-out"]}`)?.querySelector("svg"),
-    ).not.toBeNull();
+    expect(within(panel).getByText("프로그램: 미해결").closest(`.${s["fu-out"]}`)).toHaveClass(s["fu-out-reproduced"]);
+    expect(within(panel).getByText("프로그램: 미해결").closest(`.${s["fu-out"]}`)?.querySelector("svg")).not.toBeNull();
     for (const k of ["요청", "계획", "승인", "실행", "결과"])
       expect(
         within(within(panel).getByRole("list", { name: "프로그램 재현 단계" }))
@@ -587,7 +583,7 @@ describe("이행점검 탭 '프로그램 재현' 칸 (팀 결정 3B — 담당�
     expect(panel).not.toHaveTextContent("비교할 회차");
     // 끝난 요청 뒤에는 새로 요청할 수 있고, 표 줄도 결과로 바뀐다
     expect(within(panel).getByRole("button", { name: "새로 요청" })).toBeEnabled();
-    expect(within(table).getByRole("button")).toHaveTextContent("프로그램: 다시 재현됨");
+    expect(within(table).getByRole("button")).toHaveTextContent("프로그램: 미해결");
     expect(screen.getByText("탭 수 2")).toBeInTheDocument();
   });
 

@@ -47,7 +47,7 @@ import { StateIcon, VerdictTag } from "./verdictTag";
 /** 물어볼 뒤 회차 수(최근 것부터). 목록엔 대상이 없어 서버에 묻고, 다른 대상은 서버가 보고서를 읽기 전에 409 로 돌려준다 */
 const MAX_LATER_RUNS = 20;
 
-/** 결과 딱지 색: 확인 불가는 OFFen 이행점검의 '판정 불가'처럼 주황(사용자 12/15) — 미점검(회색)과 갈린다 */
+/** 결과 딱지 색: 판단보류는 OFFen 이행점검의 '판정 불가'처럼 주황(사용자 12/15) — 미점검(회색)과 갈린다 */
 const RESULT_TONE: Readonly<Record<FollowupState, string>> = {
   fixed: "in",
   reproduced: "deny",
@@ -131,8 +131,8 @@ function basisText(i: FollowupItem): string {
 }
 
 /**
- * 종결 현황(사용자 11/30): 조치마다 조치 확인 / 여전히 취약 / 확인 불가 / 미점검을 쌓은 막대 하나와 '%'.
- * % = 조치 확인 / 전체 — 여전히 취약, 확인 불가는 아직 닫히지 않은 조치다. 제목 '종결 현황'과 % 옆 '종결' 글자는 뺐고,
+ * 종결 현황(사용자 11/30): 조치마다 해결 / 미해결 / 판단보류 / 미점검을 쌓은 막대 하나와 '%'.
+ * % = 해결 / 전체 — 미해결, 판단보류는 아직 닫히지 않은 조치다. 제목 '종결 현황'과 % 옆 '종결' 글자는 뺐고,
  * '조치 n건 기준 / 비교 회차 #n' 줄 대신 비교한 점검의 주소만 둔다(사용자 12/15 — 레일 점검 줄처럼 주소, 괄호 붙은 점검 이름은
  * 쓰지 않는다. 조치 수는 아래 '전체 n'과 같다). 서버는 같은 대상끼리만 비교하므로 원래 점검 주소(target_url)와 같다
  */
@@ -184,7 +184,7 @@ function FollowupPanel({
 }) {
   const evidence = evidenceFor(item, page.current);
   const kinds = [...new Set(item.original_requests.map((r) => r.vuln_class).filter(Boolean))].join(", ");
-  // 지금 결과는 표와 같은 상태로: 판정 전 조치를 서버 값(inconclusive) 그대로 '확인 불가'로 보이지 않는다(절대규칙 5)
+  // 지금 결과는 표와 같은 상태로: 판정 전 조치를 서버 값(inconclusive) 그대로 '판단보류'로 보이지 않는다(절대규칙 5)
   const state = followupState(item);
   // 담당자가 직접 고르게 미리 고르지 않는다 — 저장된 판정이 아직 유효하면 그 판정, 근거가 하나뿐이면 그 근거만 채운다
   const kept = item.review && item.reason !== "review_evidence_changed";
@@ -337,7 +337,7 @@ function FollowupPanel({
               </label>
             ))
           ) : (
-            <p className={s.help}>판정에 쓸 수 있는 같은 요청 관찰이 없어 '확인 불가'로만 판정할 수 있어요.</p>
+            <p className={s.help}>판정에 쓸 수 있는 같은 요청 관찰이 없어 '판단보류'로만 판정할 수 있어요.</p>
           )}
         </fieldset>
         <fieldset className={s["fu-set"]}>
@@ -374,7 +374,7 @@ function FollowupPanel({
           </div>
         ) : (
           <label className={s["fu-set"]}>
-            <span className={s.help}>확인 불가 이유</span>
+            <span className={s.help}>판단보류 이유</span>
             <select className={s.inp} value={reason} onChange={(e) => setReason(e.target.value as InconclusiveReason)}>
               {INCONCLUSIVE_REASONS.map((r) => (
                 <option key={r} value={r}>

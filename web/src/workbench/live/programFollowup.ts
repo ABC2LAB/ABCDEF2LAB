@@ -227,11 +227,14 @@ export const PROGRAM_STATE_TEXT: Readonly<Record<ProgramState, string>> = {
   expired: "기한 지남",
 };
 
-/** 프로그램 결과 이름 — 담당자 판정(조치 확인 / 여전히 취약 / 확인 불가)과 섞어 읽히지 않게 '프로그램'을 붙여 보인다 */
+/**
+ * 프로그램 결과 이름 — 담당자 판정과 같은 말(해결 / 미해결 / 판단보류, 사용자 12/15)에 '프로그램'을 붙여 담당자 판정과 섞어
+ * 읽히지 않게 한다. 처음엔 고쳐짐 / 다시 재현됨 / 확인 못 함
+ */
 export const PROGRAM_OUTCOME_TEXT: Readonly<Record<ProgramOutcome, string>> = {
-  fixed: "프로그램: 고쳐짐",
-  reproduced: "프로그램: 다시 재현됨",
-  inconclusive: "프로그램: 확인 못 함",
+  fixed: "프로그램: 해결",
+  reproduced: "프로그램: 미해결",
+  inconclusive: "프로그램: 판단보류",
 };
 
 /** 고정 사유 · 오류 코드 → 사람이 읽는 글. 모르는 코드는 코드 그대로 보인다(뜻을 지어내지 않는다) */
