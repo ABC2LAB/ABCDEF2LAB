@@ -57,7 +57,7 @@ import {
   useSavedApprovals,
 } from "../views/live/savedApprovals";
 import { UrlDashboardLive } from "../views/live/UrlDashboardLive";
-import { gaugeSegments, prettyEvidence, UrlLiveLive } from "../views/live/UrlLiveLive";
+import { gaugeSegments, UrlLiveLive } from "../views/live/UrlLiveLive";
 import {
   crawlBar,
   eventText,
@@ -156,22 +156,6 @@ beforeEach(() => {
   localStorage.setItem("abc2lab-dash-mode", "run");
 });
 afterEach(cleanup);
-
-describe("증거 펼치기", () => {
-  it("안에 든 JSON 문자열까지 들여 펼치고 값은 가리지 않는다(DLP 폐기)", () => {
-    const raw = JSON.stringify({
-      tool_output: JSON.stringify({ status: 200, body: JSON.stringify({ token: "abc123", ok: true }) }),
-    });
-    const out = prettyEvidence(raw);
-    expect(out).toContain('"status": 200');
-    expect(out).toContain('"ok": true');
-    expect(out).toContain('"token": "abc123"');
-    expect(out).not.toContain('\\"');
-  });
-  it("JSON 이 아니면 글 그대로", () => {
-    expect(prettyEvidence("GET / HTTP/1.1")).toBe("GET / HTTP/1.1");
-  });
-});
 
 describe("레일 현재 표시", () => {
   it("이 점검의 화면(대시보드 포함)을 보고 있을 때만 그 줄에 aria-current 를 단다", () => {

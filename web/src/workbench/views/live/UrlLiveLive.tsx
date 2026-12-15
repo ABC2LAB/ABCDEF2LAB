@@ -1284,30 +1284,6 @@ export function EntryEp({ e }: { e: RemediationEntry }) {
   );
 }
 
-/** 증거 글을 읽기 좋게: JSON 이면 들여쓰고, 안에 든 JSON 문자열(tool_output 등)도 펼친다. 비밀 값은 가린다. */
-export function prettyEvidence(raw: string): string {
-  const unwrap = (v: unknown, depth = 0): unknown => {
-    if (depth > 8) return v;
-    if (typeof v === "string") {
-      const t = v.trim();
-      if ((t.startsWith("{") && t.endsWith("}")) || (t.startsWith("[") && t.endsWith("]"))) {
-        try {
-          return unwrap(JSON.parse(t), depth + 1);
-        } catch {
-          return v;
-        }
-      }
-      return v;
-    }
-    if (Array.isArray(v)) return v.map((x) => unwrap(x, depth + 1));
-    if (v && typeof v === "object")
-      return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, unwrap(x, depth + 1)]));
-    return v;
-  };
-  const value = unwrap(raw);
-  return typeof value === "string" ? value : JSON.stringify(value, null, 2);
-}
-
 type Format = "html" | "docx";
 /** 내려받는 동안 버튼 글 (Word 는 어느 파일인지 남긴다). */
 const busyText = (label: string, format: Format) => (format === "docx" ? `${label} 다운로드 중…` : "다운로드 중…");
@@ -1747,21 +1723,40 @@ function mdCode(v: string): string {
 /**
  * 취약점 제목 밑 표(사용자 12/15 양식 그림: 취약점 개요 / URL / 보안대책): 개요와 보안대책은 유형 표준 설명(vulnGuide), 표에 없는
  * 유형이면 개요는 비우고 보안대책은 모델이 적은 권고. URL 은 메서드 + 대상 주소 + 경로(나머지 경로가 더 있으면 '외 n개').
+ * 그 밑에 유형 / 경로 / 발견 시간 / AI 분석 줄(사용자 12/15 '그 위에 줄은 표로' — 표 밑 한 줄과 요약 문단이던 것, 값 없는 줄은 뺀다).
+ * AI 분석은 관찰한 사실 문장만(factSentences, 사용자 12/15), 표 칸이라 문장은 띄어쓰기로 잇는다. 표 칸 안에선 참조형 Markdown
+ * 정의([이름]: 주소)가 정의로 읽히지 않고 주소가 글로 보이므로 그런 줄은 뺀다.
  * Markdown 표는 머리 줄이 있어야 해 빈 머리 줄을 두고 화면에선 숨긴다(.pocbox .md h2 + table thead).
  */
 function vulnTableLines(e: RemediationEntry, origin: string | null): string[] {
   const guide = vulnGuideOf(e.vuln_class);
   const ep = entryEp(e);
   const url = ep ? `${ep.m ? `${ep.m} ` : ""}${origin && ep.p.startsWith("/") ? origin : ""}${ep.p}` : null;
+  const at = dateTimeOf(e.observed_at);
+  const facts: [string, string][] = [
+    ["유형", e.vuln_class ?? ""],
+    [entryPathLabel(e), ep ? `${ep.m ? `${ep.m} ` : ""}${ep.p}${ep.more ? ` 외 ${ep.more}개` : ""}` : ""],
+    ["발견 시간", at ?? ""],
+    [
+      "AI 분석",
+      factSentences(e.summary)
+        .filter((x) => !REF_DEF.test(x))
+        .join(" "),
+    ],
+  ];
   return [
     "|  |  |",
     "| --- | --- |",
     `| 취약점 개요 | ${mdCell(guide?.summary)} |`,
     `| URL | ${url ? `${mdCell(mdCode(url))}${ep?.more ? ` 외 ${ep.more}개` : ""}` : "—"} |`,
     `| 보안대책 | ${mdCell(guide ? guide.fix : e.remediation)} |`,
+    ...facts.filter(([, v]) => v.trim()).map(([k, v]) => `| ${k} | ${mdCell(v)} |`),
     "",
   ];
 }
+
+/** 참조형 Markdown 정의 줄([이름]: 주소) */
+const REF_DEF = /^\s*\[[^\]]+\]:\s*\S/;
 
 /** 대상 주소의 origin(못 읽으면 null) */
 function originOf(url: string | null): string | null {
@@ -1771,13 +1766,6 @@ function originOf(url: string | null): string | null {
   } catch {
     return null;
   }
-}
-
-/** 코드 상자: 본문 안의 ` 줄보다 긴 울타리로 감싼다(본문이 상자를 닫지 못하게). */
-function mdFence(body: string): string {
-  const longest = Math.max(2, ...[...body.matchAll(/`+/g)].map((m) => m[0].length));
-  const f = "`".repeat(longest + 1);
-  return `${f}text\n${body}\n${f}`;
 }
 
 /** 보고서 탭 문서 머리에 넣는 점검 정보 (서버가 준 값만). */
@@ -1821,8 +1809,6 @@ export function buildPocMarkdown(entries: readonly RemediationEntry[], info: Poc
   // 보고서엔 사실만(사용자 12/15): 덧붙이던 안내 문장은 뺐다
   if (!list.length) out.push("저장된 취약점이 없습니다.");
   list.forEach((e, i) => {
-    const ep = entryEp(e);
-    const at = dateTimeOf(e.observed_at);
     const tag = `[${entrySeverityLabel(e)} / ${diagnosticOutcomeLabels[diagnosticOutcome(e)]}]`;
     // 취약점마다 구분선 + 제목(h2, 진한 띠) — 어디까지가 몇 번 취약점인지 보이게(사용자 11/18)
     if (i > 0) out.push("---", "");
@@ -1830,26 +1816,7 @@ export function buildPocMarkdown(entries: readonly RemediationEntry[], info: Poc
     out.push(`## ${i + 1}. ${tag} ${mdInline(e.title || e.entry_id).replace(/#/g, "\\#")}`, "");
     // 제목 바로 밑에 취약점 개요 / URL / 보안대책 표(사용자 12/15 '개발자가 저걸 보고 보안하게끔')
     out.push(...vulnTableLines(e, origin));
-    // 오른쪽 상세와 같은 출처별 경로 이름 · 발견 시각, 내부 ID(candidate-n)는 두지 않는다
-    const facts = [
-      e.vuln_class ? `유형 ${mdInline(e.vuln_class)}` : "",
-      ep ? `${entryPathLabel(e)} ${ep.m ? `${ep.m} ` : ""}${mdInline(ep.p)}${ep.more ? ` 외 ${ep.more}개` : ""}` : "",
-      at ? `발견 시간 ${at}` : "",
-    ].filter(Boolean);
-    if (facts.length) out.push(facts.join(" / "), "");
-    // 요약은 관찰한 사실 문장만: 정상 동작 설명, 못 본 것, 해석, 영향, 추측, 가능성 문장은 뺀다(사용자 12/15)
-    // 문장마다 줄을 바꾼다(사용자 12/15 '. 다음은 줄 바꿈'). 문장마다 따로 문단으로 둔다 — 한 문단 안 줄바꿈이면 참조형
-    // Markdown 정의([이름]: 주소)가 문단 글로 읽혀 주소가 보인다
-    const summary = factSentences(e.summary ?? "").join("\n\n");
-    if (summary) out.push(summary, "");
-    // 'PoC 증거' 칸은 증거 원문(명령과 응답)만 둔다(사용자 12/15 '요청 한 줄 빼고 증거만'): 요청 목록, 단계 제목, 사전 조건,
-    // 관찰 글은 보고서에 두지 않는다 — 요청마다의 결과는 취약점 상세 '증거' 칸과 요청 보기 창에 있다
-    out.push("**PoC 증거:**", "");
-    if (e.source_load_failed) out.push("근거 불러오기 실패", "");
-    else {
-      out.push(e.evidence ? mdFence(prettyEvidence(e.evidence)) : "저장된 증거 본문 없음", "");
-      if (e.truncated) out.push("실제 도구 출력이 잘렸습니다.", "");
-    }
+    // 표 밑 PoC 증거 상자는 뺐다(사용자 12/15): 요청마다의 결과와 증거 원문은 취약점 상세 '증거' 칸과 요청 보기 창에 있다
   });
   return out.join("\n");
 }
