@@ -3805,11 +3805,13 @@ select.inp {
   font-family: var(--mono);
   word-break: break-all;
 }
-/* 보고서 회차 요약 한 줄(사용자 11/30): 시작 · 종료 · 소요 · 판정 · 자산 탐색 숫자. 좁으면 두 줄로 꺾인다 */
+/* 보고서 회차 요약 한 줄(사용자 11/30, 12/15): 소요, 판정, 취약점, 자산 탐색 숫자. 좁으면 두 줄로 꺾인다 */
 .rstats {
   display: grid;
-  /* 시작 · 종료는 날짜 · 시각이라 조금 넓게, 나머지 수 일곱 칸은 같은 폭(오른쪽 패널을 열어도 한 줄) */
-  grid-template-columns: repeat(2, minmax(92px, 1.4fr)) repeat(7, minmax(60px, 1fr));
+  /* 칸 수를 박지 않고 있는 칸이 폭을 똑같이 나눠 끝까지 채운다(사용자 12/15 '오른쪽 너무 빔' — 아홉 칸 틀에 여섯 칸만 남아
+     오른쪽 세 칸이 비었음) */
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   margin-bottom: 16px;
   padding: 12px 4px;
   border: 1px solid var(--rule);
@@ -3826,6 +3828,7 @@ select.inp {
 /* 좁은 화면: 다섯 칸씩 꺾는다 */
 @media (max-width: 1100px) {
   .rstats {
+    grid-auto-flow: row;
     grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
     row-gap: 10px;
   }

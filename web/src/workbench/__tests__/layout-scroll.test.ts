@@ -180,3 +180,10 @@ it("승인된 대상 줄([승인 철회])은 주소 칸에서 8px 떨어진다 �
   expect(groupGap + top(rule(".tgt.tgt-ok"))).toBe(8);
   expect(groupGap + top(rule(".tgt"))).toBe(0);
 });
+
+it("보고서 회차 요약 칸은 있는 칸이 폭을 똑같이 나눠 끝까지 채운다 — 칸 수를 박은 틀이 없다(사용자 12/15 '오른쪽 너무 빔')", () => {
+  const rule = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, s]) => s.trim() === ".rstats")?.[2] ?? "";
+  expect(rule).toMatch(/grid-auto-flow:\s*column/);
+  expect(rule).toMatch(/grid-auto-columns:\s*minmax\(0,\s*1fr\)/);
+  expect(rule).not.toMatch(/grid-template-columns/);
+});
