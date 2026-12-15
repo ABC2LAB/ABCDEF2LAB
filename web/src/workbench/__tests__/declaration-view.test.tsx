@@ -170,7 +170,7 @@ describe("PolicyDeclarationLive (대상 · 조회 상태)", () => {
     expect(screen.getByText("확정 단계 시험 대상")).toBeInTheDocument();
   });
 
-  it("현재 선언과 승인 범위는 이름 / 값 칸, 선언 시간은 로컬 시간, 입력은 두 칸 격자와 자원 종류 카드로 묶는다(사용자 12/15 가독성)", async () => {
+  it("현재 선언과 승인 범위는 이름 / 값 칸, 선언 시간은 로컬 시간, 입력은 화면 폭을 다 쓰는 격자와 자원 종류 카드로 묶고 설명 글은 두지 않는다(사용자 12/15)", async () => {
     serve({ [GET_T]: [TARGETS], [GET_ONE("t1")]: [ONE("t1")], [GET_D("t1")]: [active(stored())] });
     mount();
     await pick("t1");
@@ -193,7 +193,17 @@ describe("PolicyDeclarationLive (대상 · 조회 상태)", () => {
     // jsdom 은 배치를 재지 않아 규칙으로 본다
     const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
     const rule = (sel: string) => [...plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, x]) => x.trim() === sel)?.[2];
-    expect(rule(".decl-grid")).toMatch(/grid-template-columns:\s*repeat\(2,/);
+    expect(rule(".decl-grid")).toMatch(/grid-template-columns:\s*repeat\(auto-fill,/);
+    // 오른쪽 패널이 없으니 폭 상한을 두지 않는다
+    expect(plain).not.toMatch(/decl-vm/);
+    // 칸 밑 도움말, 위 안내 상자, 계정 설명 문단을 두지 않는다(예시는 칸 안 흐린 글로)
+    const view = screen.getByRole("region", { name: "선언 입력" });
+    expect(view.querySelector(`.${s.field} > .${s.help}`)).toBeNull();
+    expect(screen.queryByRole("note")).toBeNull();
+    expect(document.body.textContent).not.toMatch(
+      /관리자처럼 남의 객체|resource_ref 접두|쉼표로 나눕니다|대상마다 하나/,
+    );
+    expect(screen.getByLabelText("사용자 식별자 위치")).toHaveAttribute("placeholder", "id");
     expect(rule(".decl-wide")).toMatch(/grid-column:\s*1 \/ -1/);
   });
 
@@ -514,7 +524,7 @@ describe("PolicyDeclarationLive (입력 · 저장)", () => {
     await screen.findByText(/아직 선언이 없습니다/);
     expect(screen.getByRole("heading", { name: "시험 객체 생성" })).toBeInTheDocument();
     type("자원 종류 1 소유자 ID 칸", "owner.id");
-    expect(screen.getByRole("heading", { name: "시험 객체 생성 (읽기 비교만이면 비워 두세요)" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "시험 객체 생성 (선택)" })).toBeInTheDocument();
   });
 
   it("내보내기 · 공유 · 모델로 보내기 버튼은 없다", async () => {
