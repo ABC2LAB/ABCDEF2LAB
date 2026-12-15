@@ -347,9 +347,17 @@ def verdict_text(page: Page, scan_name: str | None = None) -> dict:
         goto(page, "#report", 5000)
     sec = page.get_by_role("region", name="재현 검증 결과")
     out["report"] = re.sub(r"\s+", " ", sec.inner_text()) if sec.count() else ""
-    goto(page, "#accessmap", 5000)
+    # 접근통제 지도는 따로 된 화면(#accessmap)이 없어지고 보고서 [접근통제 지도] 탭 하나다(12/15). 읽은 뒤 [취약점 목록] 탭으로
+    # 돌려 둔다 — 탭은 같은 점검 안에서 이어져서, 다음 호출의 '재현 검증 결과'(취약점 목록 탭)가 숨겨진 채 읽히지 않게
+    tab = page.get_by_role("tab", name="접근통제 지도")
+    if tab.count():
+        tab.first.click()
+        page.wait_for_timeout(5000)
     sec = page.get_by_role("region", name="제품 확정 단계 표")
     out["map"] = re.sub(r"\s+", " ", sec.inner_text()) if sec.count() else ""
+    back = page.get_by_role("tab", name=re.compile(r"^취약점 목록"))
+    if back.count():
+        back.first.click()
     return out
 
 

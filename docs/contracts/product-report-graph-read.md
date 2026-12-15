@@ -1,6 +1,6 @@
 # 제품 보고서의 자산 그래프·접근통제 지도 연결
 
-UI 인계 대상은 기존 `UrlLiveLive.tsx` 보고서 탭과 `UrlAccessMapLive.tsx`다. 프론트엔드 구현은 이 변경에 포함하지 않는다.
+UI 인계 대상은 기존 `UrlLiveLive.tsx` 보고서 탭과 `UrlAccessMapLive.tsx`(12/15부터 보고서 탭의 `AccessMapPanel.tsx`)다. 프론트엔드 구현은 이 변경에 포함하지 않는다.
 기존 `CoverageGraphData`와 [접근통제 지도 DTO·셀 의미](access-map-read.md)를 사용한다.
 KG 조회 v1은 같은 `coverage-graph` route에 `?view=kg-v1` 하나를 붙여 연다([kg-query-v1.md](kg-query-v1.md) §3·§11-3).
 인증·결속 task·직접 원천 권한 확인·`X-ABC2LAB-Report-Read-Scope` 재확인은 아래 무인자 조회와 같고, 다른 점은 응답 투영뿐이다.

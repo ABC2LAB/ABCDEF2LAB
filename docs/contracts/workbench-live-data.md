@@ -47,7 +47,7 @@
 
 ## 2. 접근통제 지도 — 지금 연결 가능
 
-`GET /api/tasks/{id}/access-map`([읽기 계약](access-map-read.md))이 있다. 웹 `getAccessMap(taskId)`도 이미 이 경로를 읽고 `mapApiAccessMap`으로 바꾼다. 화면(`UrlAccessMapLive`)이 지금 `null`(예시)을 넘기는 자리에 현재 점검의 task id(워크플로 snapshot의 `task_id`)를 넘기면 켜진다. 서버가 범위를 하나로 확인하지 못하면 409이고, 화면은 가짜 지도 대신 오류를 보인다.
+`GET /api/tasks/{id}/access-map`([읽기 계약](access-map-read.md))이 있다. 웹 `getAccessMap(taskId)`도 이미 이 경로를 읽고 `mapApiAccessMap`으로 바꾼다. 화면(당시 `UrlAccessMapLive`, 지금은 보고서 탭의 `AccessMapPanel`)이 지금 `null`(예시)을 넘기는 자리에 현재 점검의 task id(워크플로 snapshot의 `task_id`)를 넘기면 켜진다. 서버가 범위를 하나로 확인하지 못하면 409이고, 화면은 가짜 지도 대신 오류를 보인다.
 
 ## 3. 전송 통제 정책 읽기 — 새 API
 

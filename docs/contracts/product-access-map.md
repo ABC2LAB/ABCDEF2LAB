@@ -197,7 +197,7 @@ type ProductSkippedType struct {
 
 ## 3. 화면 (이경준)
 
-- 지도 화면(`UrlAccessMapLive`)과 보고서 탭 지도: 평가 지도가 409일 때 지금의 안내 + `ProductVerdictMap` 표 대신 제품 지도 격자를 그린다. 평가 지도가 200이면 평가 격자를 그대로 두고 제품 격자는 따로 둔다(두 출처를 한 격자에 섞지 않는다).
+- 보고서 [접근통제 지도] 탭(`AccessMapPanel`. 따로 있던 지도 화면 `UrlAccessMapLive`는 12/15에 없애고 탭 하나로 합쳤다): 평가 지도가 409일 때 지금의 안내 + `ProductVerdictMap` 표 대신 제품 지도 격자를 그린다. 평가 지도가 200이면 평가 격자를 그대로 두고 제품 격자는 따로 둔다(두 출처를 한 격자에 섞지 않는다).
 - seam: `web/src/workbench/live/productAccessMap.ts`에 `getProductAccessMap(taskId)` + exact 파서(§2.2 allowlist, 서버가 만들 수 없는 값은 받지 않음 — #689 방어 파서 원칙). 레이아웃이 바뀌어도 이 getter만 갈아 끼우게 둔다. 제품 판정 목록 seam(`fetchProductVerdicts`)과 같은 자리이고, `lib/diagnosis`는 `workbench`를 가져오지 않아 `kg.ts`에 두지 않는다(#871에서 정정).
 - **파서 분리**: 제품 지도 파서는 평가 지도 파서(`checkAccessMapResponse`·`API_STATE_DECISION`)와 따로 둔다. `owner_control`·`na`·`na_basis`는 제품 파서에서만 받고, 평가 지도 응답에 이 값이 오면 지금처럼 fail-closed(`미등록 state`)다. 두 파서가 상태 표를 공유하지 않는다.
 - 셀 표시: `owner_control` = "소유 계정(선언) · 판정 대상 아님" — 체크·성공 색을 쓰지 않는 중립 표시로, A 조회 성공으로 읽히지 않게 한다. `na` = "—(공유 선언)", 나머지는 평가 지도와 같은 라벨·색(취약 확정·취약 의심·판정 불가). `projection_error`는 셀 설명 문구로, 원인을 추정하지 않는다(`observation_unavailable` = "관측 근거 없음" — 확정 단계 상태는 격자 위 줄에 따로).
