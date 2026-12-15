@@ -18,10 +18,15 @@ import {
 import { candidateIdOf } from "./productVerdicts";
 import { type Poll, usePoll } from "./usePoll";
 
-/** 후보 하나의 재현·검증 상태: 운영자 입력 대기 · 진행 중 · 요청 전 · 끝남 */
-export type ReverifyState = "waiting" | "active" | "idle" | "ended";
+/**
+ * 후보 하나의 재현·검증 상태: 운영자 입력 대기 · 진행 중 · 요청 전 · 실패 · 취소(실패 · 취소 · 만료 · 거부로 멈춤 — 끝남과 섞지
+ * 않는다, 절대규칙 5) · 끝남(검증을 마쳐 결과가 있음. 판정이 판단 불가여도 검증은 마친 것이고 판정은 오른쪽 칸에 있다)
+ */
+export type ReverifyState = "waiting" | "active" | "idle" | "stopped" | "ended";
 /** 화면에 묶는 순서(손이 필요한 것부터) */
-export const REVERIFY_ORDER: readonly ReverifyState[] = ["waiting", "active", "idle", "ended"];
+export const REVERIFY_ORDER: readonly ReverifyState[] = ["waiting", "active", "idle", "stopped", "ended"];
+/** 결과 없이 멈춘 처리 상태 */
+const STOPPED_STATES: readonly ProcessState[] = ["failed", "cancelled", "expired", "rejected"];
 
 export type ReverifyRow = {
   entryId: string;
@@ -43,7 +48,7 @@ export type ReverifyRead = {
 export const REVERIFY_READ_CONCURRENCY = 4;
 /** 진행 중인 재현·검증이 있을 때 다시 읽는 간격(후보 칸과 같은 값) */
 export const REVERIFY_ACTIVE_POLL_MS = 4000;
-/** 진행 중이 없을 때 다시 읽는 간격: 오른쪽 칸에서 새로 요청한 후보를 목록 · 게이지에 옮겨 온다 */
+/** 진행 중이 없을 때 다시 읽는 간격([재현·검증] 탭을 보는 동안만): 오른쪽 칸에서 새로 요청한 후보를 목록에 옮겨 온다 */
 export const REVERIFY_IDLE_POLL_MS = 15000;
 
 /**
@@ -61,6 +66,7 @@ export function reverifyRow(entryId: string, page: VerificationPage): ReverifyRo
   if (at && WAITING_STATES.includes(at)) state = "waiting";
   else if (at === "requested" && latest?.method === ACCESS_REVIEW_METHOD) state = "waiting";
   else if (at && ACTIVE_STATES.includes(at)) state = "active";
+  else if (at && STOPPED_STATES.includes(at)) state = "stopped";
   else if (at) state = "ended";
   return { entryId, state, latest: at, access: page.access_class ? page.access_class.class : null };
 }
@@ -95,38 +101,50 @@ export async function readReverify(task: string, entryIds: readonly string[], si
   return read;
 }
 
-export type ReverifySummary = Record<ReverifyState, number> & { total: number; failed: number };
+export type ReverifySummary = Record<ReverifyState, number> & {
+  total: number;
+  /** 이력을 읽지 못한 후보 수 */
+  failed: number;
+  /** 재현·검증 판이 아니라 상태를 확인할 수 없는 후보가 있음(409 diagnosis_not_completed) */
+  notCompleted: boolean;
+  /** 마지막 다시 읽기가 실패해 지난 상태다 — 지금 상태로 단정하지 않는다 */
+  stale: boolean;
+};
 
-export function summarizeReverify(read: ReverifyRead): ReverifySummary {
+export function summarizeReverify(read: ReverifyRead, stale = false): ReverifySummary {
   const n: ReverifySummary = {
     waiting: 0,
     active: 0,
     idle: 0,
+    stopped: 0,
     ended: 0,
     total: read.rows.length,
     failed: read.failed.length,
+    notCompleted: read.notCompleted,
+    stale,
   };
   for (const r of read.rows) n[r.state] += 1;
   return n;
 }
 
 /**
- * 후보들의 재현·검증 상태를 읽는다. 진행 중이 있으면 REVERIFY_ACTIVE_POLL_MS, 아니면 idleMs(0 이면 진입 · reload 때만) 쉬고
- * 다시 읽는다(응답 뒤에 쉬어 겹치지 않음) — 운영자가 오른쪽 칸에서 요청한 것도 그 간격 안에 목록에 옮겨 온다.
+ * 후보들의 재현·검증 상태를 읽는다. 들어올 때(enabled 가 켜질 때) 한 번 읽고, poll 이 켜져 있을 때만 다시 읽는다 — 진행 중이
+ * 있으면 REVERIFY_ACTIVE_POLL_MS, 아니면 idleMs(0 이면 다시 읽지 않음) 쉬고(응답 뒤에 쉬어 겹치지 않음). 매번 후보 전체를
+ * 읽으므로 화면이 그 상태를 보여 줄 때만 켠다(Codex 리뷰 P2 — 탭 밖에서 후보 수만큼 계속 읽지 않게).
  */
 export function useReverify(
   task: string | null,
   entryIds: readonly string[],
   enabled: boolean,
-  idleMs: number,
+  poll: { activeMs: number; idleMs: number },
 ): Poll<ReverifyRead> {
   const key = entryIds.join(",");
   const [active, setActive] = useState(false);
-  const poll = usePoll((signal) => readReverify(task as string, key ? key.split(",") : [], signal), [task, key], {
+  const read = usePoll((signal) => readReverify(task as string, key ? key.split(",") : [], signal), [task, key], {
     enabled: enabled && !!task,
-    intervalMs: active ? REVERIFY_ACTIVE_POLL_MS : idleMs,
+    intervalMs: active ? poll.activeMs : poll.idleMs,
   });
-  const nowActive = !!poll.data?.rows.some((r) => r.state === "active");
+  const nowActive = !!read.data?.rows.some((r) => r.state === "active");
   useEffect(() => setActive(nowActive), [nowActive]);
-  return poll;
+  return read;
 }

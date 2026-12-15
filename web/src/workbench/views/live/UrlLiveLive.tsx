@@ -63,6 +63,7 @@ import {
 import { ErrorNote, LoadingRow, NotYet } from "../../live/parts";
 import { type ReportTab, showReportTab, useReportTab } from "../../live/reportTab";
 import {
+  REVERIFY_ACTIVE_POLL_MS,
   REVERIFY_IDLE_POLL_MS,
   REVERIFY_ORDER,
   type ReverifyRead,
@@ -588,16 +589,20 @@ export function gaugeSegments(
 }
 
 /**
- * 재현·검증 칸(결과 저장 뒤): 진행 중이면 끝난 수 / 요청 수, 운영자 입력 대기 · 요청 전이면 기다림, 요청한 것이 다 끝났거나 고를
- * 후보가 없으면 끝. 후보 상태를 아직 못 읽었거나 일부를 못 읽었으면 숫자를 짓지 않는다(절대규칙 5).
+ * 재현·검증 칸(결과 저장 뒤): 진행 중이면 끝난 수 / 요청 수, 운영자 입력 대기 · 요청 전 · 실패 · 취소면 기다림, 요청한 것이 다
+ * 결과를 내고 끝났거나 고를 후보가 없으면 끝. 끝은 확인한 상태로만 짓는다(절대규칙 5): 후보 상태를 아직 못 읽었거나 · 일부를
+ * 못 읽었거나 · 다시 읽기가 실패했거나 · 재현·검증 판이 아닌 후보가 있으면 끝으로 세지 않고, 실패 · 취소는 끝남과 섞지 않는다.
  */
 function reverifySeg(n: ReverifySummary | null): [number, GaugeTone, string] {
   if (!n) return [0, "hold", "보고서에서 후보 고르기"];
-  if (n.failed) return [0, "hold", `후보 ${n.failed}건 상태를 읽지 못함`];
-  const asked = n.waiting + n.active + n.ended;
+  if (n.stale) return [0, "hold", "상태를 다시 읽지 못함"];
+  const asked = n.waiting + n.active + n.stopped + n.ended;
   if (n.active) return [asked ? Math.round((n.ended / asked) * 100) : 0, "run", `진행 ${n.active} / 끝남 ${n.ended}`];
   if (n.waiting) return [0, "hold", `입력 대기 ${n.waiting}건`];
+  if (n.failed) return [0, "hold", `후보 ${n.failed}건 상태를 읽지 못함`];
+  if (n.stopped) return [0, "hold", `실패 · 취소 ${n.stopped}건`];
   if (n.idle && !asked) return [0, "hold", `요청 전 ${n.idle}건`];
+  if (n.notCompleted) return [0, "hold", "재현·검증할 수 없는 후보 있음"];
   if (!n.total) return [100, "done", "고를 후보 없음"];
   return [100, "done", `끝남 ${n.ended}건`];
 }
@@ -826,12 +831,11 @@ export function UrlLiveLive() {
   // 결과 목록을 읽기 전에는 부르지 않는다 — 빈 목록으로 '고를 후보 없음'을 짓지 않게
   const savedRead = !!saved.data && !saved.error;
   const savedIds = savedRead && saved.data ? saved.data.entries.map((e) => e.entry_id) : [];
-  const reverify = useReverify(
-    savedTask,
-    savedIds,
-    visible && savedRead && flow?.stage === "completed",
-    REVERIFY_IDLE_POLL_MS,
-  );
+  // 점검 진행 화면은 들어올 때 한 번 읽고, 진행 중인 재현·검증이 있을 때만 다시 읽는다(후보 전체를 읽으므로 주기를 아낀다)
+  const reverify = useReverify(savedTask, savedIds, visible && savedRead && flow?.stage === "completed", {
+    activeMs: REVERIFY_ACTIVE_POLL_MS,
+    idleMs: 0,
+  });
   if (!handle || !job) {
     return (
       <>
@@ -961,7 +965,11 @@ export function UrlLiveLive() {
     : 0;
   const gauge =
     flow && job.state !== "unknown"
-      ? gaugeSegments(flow, !!job.result_ready, reverify.data ? summarizeReverify(reverify.data) : null)
+      ? gaugeSegments(
+          flow,
+          !!job.result_ready,
+          reverify.data ? summarizeReverify(reverify.data, !!reverify.error) : null,
+        )
       : null;
   const stats: { k: string; v: string; sub: string; warn?: boolean }[] = [];
   if (flow && job.state !== "unknown") {
@@ -2028,6 +2036,7 @@ const REVERIFY_GROUP_TEXT: Readonly<Record<ReverifyState, string>> = {
   waiting: "입력 대기",
   active: "진행 중",
   idle: "요청 전",
+  stopped: "실패 · 취소",
   ended: "끝남",
 };
 
@@ -2064,14 +2073,27 @@ function ReverifyList({
   const groups = REVERIFY_ORDER.map((st) => [st, entries.filter((e) => byId.get(e.entry_id) === st)] as const).filter(
     ([, list]) => list.length > 0,
   );
-  let empty = "재현·검증할 후보가 없어요.";
-  if (read.notCompleted) empty = "정상 종료된 점검만 재현·검증할 수 있어요.";
+  // 못 읽은 후보가 있으면 '후보 없음'이라 하지 않는다(읽지 못한 안내만, Codex 리뷰 P1)
+  let empty: string | null = "재현·검증할 후보가 없어요.";
+  if (read.failed.length) empty = null;
+  else if (read.notCompleted) empty = "정상 종료된 점검만 재현·검증할 수 있어요.";
   return (
     <>
       <p className={s.help}>
         후보를 고르면 오른쪽 칸에서 재현·검증을 요청해요. 접근통제(IDOR) 후보의 결과는 [접근통제 지도] 탭에도 그려져요.
         기능 수준(BFLA) 후보는 아직 지도에 그리지 않아요(미완).
       </p>
+      {/* 다시 읽기가 실패하면 지난 상태를 지금 상태처럼 두지 않는다(Codex 리뷰 P2) */}
+      {poll.error ? (
+        <div className={cx(s.note, s.warn)} role="alert">
+          <span
+            className={s["lv-grow"]}
+          >{`재현·검증 상태를 다시 읽지 못했어요${poll.error instanceof ApiError ? ` (HTTP ${poll.error.status})` : ""}. 아래는 마지막으로 읽은 상태예요.`}</span>
+          <button className={cx(s.btn, s.sm)} type="button" onClick={poll.reload}>
+            다시 읽기
+          </button>
+        </div>
+      ) : null}
       {read.failed.length ? (
         <div className={cx(s.note, s.warn)} role="alert">
           <span className={s["lv-grow"]}>{`후보 ${read.failed.length}건은 재현·검증 상태를 읽지 못했어요.`}</span>
@@ -2080,18 +2102,15 @@ function ReverifyList({
           </button>
         </div>
       ) : null}
-      {groups.length ? (
-        groups.map(([st, list]) => (
-          <section key={st} className={s.sec} aria-label={REVERIFY_GROUP_TEXT[st]} data-reverify={st}>
-            <div className={s.sh}>
-              <h2>{`${REVERIFY_GROUP_TEXT[st]} ${list.length}건`}</h2>
-            </div>
-            <FindingRows entries={list} chosen={chosen} onPick={onPick} />
-          </section>
-        ))
-      ) : (
-        <p className={s.empty}>{empty}</p>
-      )}
+      {groups.map(([st, list]) => (
+        <section key={st} className={s.sec} aria-label={REVERIFY_GROUP_TEXT[st]} data-reverify={st}>
+          <div className={s.sh}>
+            <h2>{`${REVERIFY_GROUP_TEXT[st]} ${list.length}건`}</h2>
+          </div>
+          <FindingRows entries={list} chosen={chosen} onPick={onPick} />
+        </section>
+      ))}
+      {!groups.length && empty ? <p className={s.empty}>{empty}</p> : null}
     </>
   );
 }
@@ -2134,7 +2153,14 @@ export function UrlReportLive() {
   // 결과 목록을 읽기 전에는 부르지 않는다(빈 목록으로 '후보 없음'을 짓지 않게)
   const remRead = !!rem.data && !rem.error;
   const rvIds = remRead && rem.data ? rem.data.entries.map((e) => e.entry_id) : [];
-  const rv = useReverify(taskId, rvIds, visible && remRead, tab === "verify" ? REVERIFY_IDLE_POLL_MS : 0);
+  const rv = useReverify(
+    taskId,
+    rvIds,
+    visible && remRead,
+    tab === "verify"
+      ? { activeMs: REVERIFY_ACTIVE_POLL_MS, idleMs: REVERIFY_IDLE_POLL_MS }
+      : { activeMs: 0, idleMs: 0 },
+  );
   // 이행점검 표의 위험도 · 원래 판정은 이 보고서의 취약점에서 잇는다(사용자 11/30)
   const fu = useReportFollowup(
     taskId ?? "",
@@ -2453,7 +2479,13 @@ export function UrlReportLive() {
                     {/* 조회 실패는 0 이 아니다 — 숫자 대신 '불러오지 못함', 읽는 중이면 숫자 없이(#1097 리뷰 P2) */}
                     {k === "list" && rem.error ? <span className={cx(s.c, s["c-fail"])}>불러오지 못함</span> : null}
                     {k === "list" && !rem.error && rem.data ? <span className={s.c}>{sorted.length}</span> : null}
-                    {k === "verify" && rv.data ? <span className={s.c}>{rv.data.rows.length}</span> : null}
+                    {/* 못 읽은 후보가 있으면 수를 0 · 일부 수로 보이지 않는다(목록 탭과 같은 '불러오지 못함') */}
+                    {k === "verify" && rv.data && rv.data.failed.length ? (
+                      <span className={cx(s.c, s["c-fail"])}>불러오지 못함</span>
+                    ) : null}
+                    {k === "verify" && rv.data && !rv.data.failed.length ? (
+                      <span className={s.c}>{rv.data.rows.length}</span>
+                    ) : null}
                     {k === "approvals" && savedAp.data ? (
                       <span className={s.c}>{savedAp.data.approvals.length}</span>
                     ) : null}

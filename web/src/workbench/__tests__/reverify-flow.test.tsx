@@ -2,7 +2,7 @@
 // 머리 단계 줄.
 import "@testing-library/jest-dom/vitest";
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { readFileSync } from "node:fs";
@@ -23,6 +23,7 @@ import {
   readReverify,
   reverifyRow,
   summarizeReverify,
+  useReverify,
 } from "../live/reverifyQueue";
 import { resetUrl, useUrl } from "../live/urlDiagnosis";
 import type { WorkflowSnapshot } from "../live/workflow";
@@ -88,8 +89,15 @@ describe("재현·검증 모아 보기 자료", () => {
         ?.state,
     ).toBe("active");
     expect(
-      reverifyRow("candidate-7", page([verification("101", "requested"), verification("102", "failed")]))?.state,
+      reverifyRow("candidate-7", page([verification("101", "requested"), verification("102", "model_refuted")]))?.state,
     ).toBe("ended");
+  });
+
+  it("실패 · 취소 · 만료 · 거부로 멈춘 것은 끝남과 섞지 않는다(절대규칙 5, Codex 리뷰 P1)", () => {
+    for (const name of ["failed", "cancelled", "expired"])
+      expect(reverifyRow("candidate-7", page([verification("101", name)]))?.state).toBe("stopped");
+    // 판정이 판단 불가여도 검증을 마친 것은 끝남(판정은 오른쪽 칸에 있다)
+    expect(reverifyRow("candidate-7", page([verification("101", "insufficient")]))?.state).toBe("ended");
   });
 
   it("접근통제 재현 검증(e3/v1)의 요청됨은 조건(권한 정책 · 비교 기준 · 시험 계정) 답을 기다리는 입력 대기다", () => {
@@ -102,7 +110,7 @@ describe("재현·검증 모아 보기 자료", () => {
   it("선택 검증 대상이 아니고 이력도 없으면 재현·검증 후보가 아니다. 이력이 있으면 대상이 아니어도 남긴다", () => {
     const off = { automatic: { status: "confirmed", reason: "automatic_confirmed" } };
     expect(reverifyRow("candidate-7", page([], off))).toBeNull();
-    expect(reverifyRow("candidate-7", page([verification("101", "cancelled")], off))?.state).toBe("ended");
+    expect(reverifyRow("candidate-7", page([verification("101", "model_supported")], off))?.state).toBe("ended");
   });
 
   it("접근통제 분류를 같이 담는다(지도에 그려지는 IDOR 와 아직 안 그리는 BFLA 를 가른다)", () => {
@@ -135,7 +143,17 @@ describe("재현·검증 모아 보기 자료", () => {
     ]);
     expect(read.failed).toEqual(["candidate-4", "candidate-5"]);
     expect(read.notCompleted).toBe(true);
-    expect(summarizeReverify(read)).toEqual({ waiting: 0, active: 1, idle: 1, ended: 0, total: 2, failed: 2 });
+    expect(summarizeReverify(read)).toEqual({
+      waiting: 0,
+      active: 1,
+      idle: 1,
+      stopped: 0,
+      ended: 0,
+      total: 2,
+      failed: 2,
+      notCompleted: true,
+      stale: false,
+    });
   });
 
   it(`한꺼번에 몰아 보내지 않는다(동시에 ${REVERIFY_READ_CONCURRENCY}건까지)`, async () => {
@@ -155,6 +173,45 @@ describe("재현·검증 모아 보기 자료", () => {
   });
 });
 
+describe("다시 읽기 주기 (후보 전체를 읽으므로 보이는 자리에서만)", () => {
+  it("주기를 끈 자리(보고서의 다른 탭)에서는 진행 중이 있어도 다시 읽지 않고, 켜면 진행 중 주기로 다시 읽는다(Codex 리뷰 P2)", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(apiFetch).mockImplementation(async (path) =>
+        rawPage([verification("101", "running", candidateOf(path))], { candidate_id: candidateOf(path) }),
+      );
+      const ids = ["candidate-1", "candidate-2"];
+      const reads = () => vi.mocked(apiFetch).mock.calls.length;
+      const off = { activeMs: 0, idleMs: 0 };
+      const on = { activeMs: 4000, idleMs: 15000 };
+      const { result, rerender } = renderHook(({ p }) => useReverify("42", ids, true, p), {
+        initialProps: { p: off },
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      expect(reads()).toBe(2);
+      expect(result.current.data?.rows.every((r) => r.state === "active")).toBe(true);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20000);
+      });
+      expect(reads()).toBe(2);
+      // [재현·검증] 탭을 열면 바로 한 번, 그 뒤 진행 중 주기로
+      rerender({ p: on });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      expect(reads()).toBe(4);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4100);
+      });
+      expect(reads()).toBe(6);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 const flow = {
   mode: "user_approval_v1",
   stage: "completed",
@@ -171,9 +228,12 @@ const sum = (over: Partial<ReverifySummary>): ReverifySummary => ({
   waiting: 0,
   active: 0,
   idle: 0,
+  stopped: 0,
   ended: 0,
   total: 0,
   failed: 0,
+  notCompleted: false,
+  stale: false,
   ...over,
 });
 const verifyCells = (n: ReverifySummary | null) =>
@@ -203,6 +263,20 @@ describe("단계 게이지의 재현·검증 칸 (결과 저장 뒤)", () => {
       "재현·검증|hold|0|후보 1건 상태를 읽지 못함",
       "결과|wait|0|",
     ]);
+    // 일부만 못 읽어도 나머지가 끝났다고 끝으로 세지 않는다
+    expect(verifyCells(sum({ failed: 1, ended: 2, total: 2 }))[0]).toBe("재현·검증|hold|0|후보 1건 상태를 읽지 못함");
+  });
+
+  it("실패 · 취소 · 다시 읽기 실패 · 재현·검증 판이 아닌 후보가 있으면 끝으로 세지 않는다(Codex 리뷰 P1 · P2)", () => {
+    expect(verifyCells(sum({ stopped: 1, ended: 1, total: 2 }))).toEqual([
+      "재현·검증|hold|0|실패 · 취소 1건",
+      "결과|wait|0|",
+    ]);
+    expect(verifyCells(sum({ ended: 2, total: 2, stale: true }))[0]).toBe("재현·검증|hold|0|상태를 다시 읽지 못함");
+    expect(verifyCells(sum({ notCompleted: true }))[0]).toBe("재현·검증|hold|0|재현·검증할 수 없는 후보 있음");
+    expect(verifyCells(sum({ ended: 1, total: 1, notCompleted: true }))[0]).toBe(
+      "재현·검증|hold|0|재현·검증할 수 없는 후보 있음",
+    );
   });
 });
 

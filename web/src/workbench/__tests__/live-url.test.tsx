@@ -2796,6 +2796,23 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(screen.queryByRole("button", { name: /접근통제 지도 화면 열기/ })).toBeNull();
   });
 
+  it("[재현·검증] 후보 상태를 못 읽으면 '후보 없음' · 0건으로 보이지 않고 읽지 못했다고만 한다 (Codex 리뷰 P1)", async () => {
+    saveHandle();
+    u.readURLStatus.mockResolvedValue(completed);
+    a.fetchRemediation.mockResolvedValue({ task_id: 42, entries: [candidate(1)] });
+    cv.reply = () => {
+      throw new ApiError(500, "internal");
+    };
+    mount("report");
+    await screen.findByRole("tabpanel", { name: "취약점 목록" });
+    const tab = screen.getByRole("tab", { name: /재현·검증/ });
+    await waitFor(() => expect(tab).toHaveTextContent(/^재현·검증불러오지 못함$/));
+    fireEvent.click(tab);
+    const panel = screen.getByRole("tabpanel", { name: "재현·검증" });
+    expect(within(panel).getByText("후보 1건은 재현·검증 상태를 읽지 못했어요.")).toBeInTheDocument();
+    expect(within(panel).queryByText(/재현·검증할 후보가 없어요/)).toBeNull();
+  });
+
   it("오른쪽 발견 상세 머리의 '상세 보기'는 고른 발견의 상세 페이지(왼쪽 카드 · 오른쪽 상태 카드)로 가운데를 바꾸고, '발견 목록으로' 돌아온다", async () => {
     saveHandle();
     u.readURLStatus.mockResolvedValue(completed);
