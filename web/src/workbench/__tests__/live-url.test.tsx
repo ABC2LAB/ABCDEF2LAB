@@ -3370,6 +3370,19 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     page.unmount();
   });
 
+  it("취약점 유형: 약어가 아닌 이름은 영어 딱지 밑에 한국어 이름이 따로 보인다(사용자 12/15 — 한 줄이면 좁은 패널에서 한국어가 잘렸다)", () => {
+    const e = { ...candidate(1), vuln_class: "Security Misconfiguration - Wildcard CORS" } as unknown as Parameters<
+      typeof entryEp
+    >[0];
+    const view = render(<FindingDetail e={e} host="crapi.test:9443" taskId="42" onReload={noop} />);
+    const dl = view.container.querySelector("dl[class*='frows-1']") as HTMLElement;
+    const dd = within(dl).getByText("취약점 유형").nextElementSibling as HTMLElement;
+    expect(dd).toHaveAttribute("title", "Security Misconfiguration - Wildcard CORS");
+    expect(within(dd).getByText("Security Misconfiguration").className).toMatch(/chip/);
+    expect(within(dd).getByText("보안 설정 오류").className).toMatch(/vt-ko/);
+    view.unmount();
+  });
+
   it("취약점 상세 상태 카드는 값을 한 줄로 — 넘치면 … 로 자르고 전체는 마우스 글, 요청 경로는 경로만 줄이고 '외 n개'는 남긴다(사용자 12/09)", () => {
     const long = "CSRF (Cross-Site Request Forgery) + Misconfigured CORS";
     const e = {
@@ -3387,7 +3400,6 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     const dl = view.container.querySelector("dl[class*='frows-1']") as HTMLElement;
     expect(dl).not.toBeNull();
     const dd = (name: string) => within(dl).getByText(name).nextElementSibling as HTMLElement;
-    // 마우스 글에 전체 값
     // 칸 이름은 '취약점 유형', 값은 짧은 이름, 마우스 글에 모델이 적은 전체 값(사용자 12/15)
     expect(within(dl).queryByText("유형")).toBeNull();
     expect(dd("취약점 유형")).toHaveAttribute("title", long);

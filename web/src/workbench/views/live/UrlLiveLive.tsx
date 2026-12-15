@@ -1566,12 +1566,14 @@ function StatusCard({ e, host, save }: { e: RemediationEntry; host?: string | nu
         <div>
           {/* 모델이 적은 유형 글을 짧은 이름(IDOR, XSS …)으로, 원문은 마우스 글(사용자 12/15) */}
           <dt>취약점 유형</dt>
-          <dd title={e.vuln_class ?? undefined}>
+          {/* 영어 이름 딱지 밑에 한국어 이름(약어는 영어만). 둘을 한 줄로 두면 좁은 패널에서 한국어가 잘렸다(사용자 12/15) */}
+          <dd className={s.vtype} title={e.vuln_class ?? undefined}>
             {e.vuln_class ? (
               <span className={s["chip-list"]}>
-                {vulnShortNames(e.vuln_class).map((part) => (
-                  <span key={part} className={s.chip}>
-                    {part}
+                {vulnShortNames(e.vuln_class).map((v) => (
+                  <span key={v.name} className={s["vt-one"]}>
+                    <span className={s.chip}>{v.name}</span>
+                    {v.ko ? <span className={s["vt-ko"]}>{v.ko}</span> : null}
                   </span>
                 ))}
               </span>
