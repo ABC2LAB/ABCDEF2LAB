@@ -187,3 +187,11 @@ it("보고서 회차 요약 칸은 있는 칸이 폭을 똑같이 나눠 끝까�
   expect(rule).toMatch(/grid-auto-columns:\s*minmax\(0,\s*1fr\)/);
   expect(rule).not.toMatch(/grid-template-columns/);
 });
+
+it("보고서 회차 요약 글자는 이름 12.5px, 값 20px, 보조 12px 이상이다(사용자 12/15 '글자가 좀 작은 거 같은데')", () => {
+  const rule = (sel: string) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, s]) => s.trim() === sel)?.[2] ?? "";
+  const size = (body: string) => Number(/(?:^|;)\s*font-size:\s*([\d.]+)px/.exec(body)?.[1] ?? Number.NaN);
+  expect(size(rule(".rstat-k"))).toBeGreaterThanOrEqual(12.5);
+  expect(size(rule(".rstat-v"))).toBeGreaterThanOrEqual(20);
+  expect(size(rule(".rstat-note"))).toBeGreaterThanOrEqual(12);
+});
