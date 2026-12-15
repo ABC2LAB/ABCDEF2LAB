@@ -8,9 +8,9 @@ import { createContext, useContext } from "react";
 import type { DSel } from "./store";
 
 /**
- * 열여섯 화면 (해시 이름 = data-view). running · finished = 진행 중인 점검 · 끝난 점검 (레일에서 점검을 누르면 오는 목록,
+ * 열다섯 화면 (해시 이름 = data-view). running · finished = 진행 중인 점검 · 끝난 점검 (레일에서 점검을 누르면 오는 목록,
  * 시안 v54 에서 점검 기록을 둘로 나눔). explore = 탐색 결과(공유 워크플로 스냅샷의 발견 경로·상태·출처, 운영자 전용).
- * accessmap = 접근통제 지도(신원 × 자원 교차 접근 판정, 수평 IDOR v0.1, 운영자 전용).
+ * 접근통제 지도는 따로 화면을 두지 않고 보고서 [접근통제 지도] 탭 하나다(사용자 12/15).
  * coverage = 커버리지(검사 영역별 상태 집계 — 무엇을 얼마나 검사했나, '미시도'를 '없음'으로 칠하지 않음).
  * finding = 단독 발견 상세(보고서 '상세 보기'로 고른 발견을 같은 페이지로, 저장 결과 기준 — E③ 원문 · 다계정 비교는 백엔드 후속).
  * e2flow = 전송 통제 흐름(E② — Bash 명령→요청→허용/차단, 3분류 fail-closed, 운영자 전용).
@@ -25,7 +25,6 @@ export type View =
   | "new"
   | "crawl"
   | "explore"
-  | "accessmap"
   | "coverage"
   | "finding"
   | "e2flow"
@@ -42,7 +41,6 @@ export const VIEWS: readonly View[] = [
   "new",
   "crawl",
   "explore",
-  "accessmap",
   "coverage",
   "finding",
   "e2flow",

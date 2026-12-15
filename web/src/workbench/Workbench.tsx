@@ -26,7 +26,6 @@ import {
 } from "./views/live/byMode";
 import { PolicyDeclarationLive } from "./views/live/PolicyDeclarationLive";
 import { TargetAccountsLive } from "./views/live/TargetAccountsLive";
-import { UrlAccessMapLive } from "./views/live/UrlAccessMapLive";
 import { UrlAssetsLive } from "./views/live/UrlAssetsLive";
 import { UrlControlPolicyLive } from "./views/live/UrlControlPolicyLive";
 import { UrlCoverageLive } from "./views/live/UrlCoverageLive";
@@ -376,7 +375,6 @@ export function Workbench() {
             {section("new", pick("새 점검", <NewScanByMode />))}
             {section("crawl", pick("자산 탐색", <UrlAssetsLive />))}
             {section("explore", pick("탐색 결과", <UrlExploreLive />))}
-            {section("accessmap", pick("접근통제 지도", <UrlAccessMapLive />))}
             {section("coverage", pick("커버리지", <UrlCoverageLive />))}
             {section("finding", pick("취약점 상세", <UrlFindingLive />))}
             {section("e2flow", pick("전송 통제 흐름", <UrlE2FlowLive />))}

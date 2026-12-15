@@ -37,9 +37,9 @@ import {
   productMapTally,
 } from "../live/productAccessMap";
 import { resetUrl, useUrl } from "../live/urlDiagnosis";
+import { AccessMapPanel } from "../views/live/AccessMapPanel";
 import { ProductAccessMapSection } from "../views/live/productAccessMapSection";
 import { ProductMapGrid } from "../views/live/productAccessMapView";
-import { AccessMapPanel } from "../views/live/UrlAccessMapLive";
 import golden from "./product-access-map.server-golden.json";
 
 type Json = Record<string, unknown>;

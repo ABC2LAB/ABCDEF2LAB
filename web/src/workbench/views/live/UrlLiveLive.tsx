@@ -100,7 +100,7 @@ import {
   useSavedApprovals,
 } from "./savedApprovals";
 import { SentRequestsValue, useE2FlowFor } from "./sentRequests";
-import { AccessMapPanel } from "./UrlAccessMapLive";
+import { AccessMapPanel } from "./AccessMapPanel";
 import {
   BackButton,
   HeadTimeLeft,
@@ -2344,14 +2344,8 @@ export function UrlReportLive() {
                 {/* 이 점검의 저장 지도(GET /api/tasks/{id}/access-map, #683). 탭이 보일 때만 읽고 409(평가 KG 지도 범위 없음 — KG
                     미등록 · 실행 전 · 세대 무효)·503 은 그 뜻대로 보인다 — 빈 격자 · 예시로 대신하지 않는다. 제품 회차는 이 경로가
                     늘 409("현재 세대의 지도 조회 범위를 확인할 수 없습니다", #875 §3.4)라 패널이 제품 지도를 [격자 | 그래프]로 따로 그린다.
-                    넓게 보려면 지도 화면으로 간다 */}
+                    따로 있던 지도 화면(#accessmap)은 이 탭과 같은 지도라 없앴다(사용자 12/15 — 지도는 탭 하나) */}
                 <AccessMapPanel active={visible && tab === "map"} />
-                <div>
-                  <button className={s.btn} type="button" onClick={() => goTo("accessmap")}>
-                    접근통제 지도 화면 열기
-                    <Icon name="arrow" />
-                  </button>
-                </div>
               </div>
               {/* '증거 · 요청 기록' 탭은 없앴다(사용자 11/19 — 취약점 목록과 겹치고 볼 게 적음). 내려받기 · 진단으로
                   고른 경로는 보고서 문서 아래로, 요청 · 탐색 수는 머리 줄로 */}

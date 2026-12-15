@@ -2667,11 +2667,11 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(within(graphTab).queryByText(/^연결 전/)).toBeNull();
     expect(graphTab).toHaveTextContent(/KG 조회 v1\)를 불러오는 중|포함 근거 조회 실패/);
     // 접근통제 지도 탭은 이 점검의 저장 지도를 읽는다(그리기·409·경쟁은 report-access-map.test.tsx). '연결 전' 자리는 없고
-    // 지도 화면 바로가기는 있다
+    // 따로 있던 지도 화면 바로가기는 없앴다(사용자 12/15 — 지도는 탭 하나)
     fireEvent.click(screen.getByRole("tab", { name: "접근통제 지도" }));
     const mapTab = screen.getByRole("tabpanel", { name: "접근통제 지도" });
     expect(within(mapTab).queryByText(/^연결 전/)).toBeNull();
-    expect(within(mapTab).getByRole("button", { name: /접근통제 지도 화면 열기/ })).toBeInTheDocument();
+    expect(within(mapTab).queryByRole("button", { name: /접근통제 지도 화면 열기/ })).toBeNull();
     // '증거 · 요청 기록' 탭은 없고 머리 줄은 토큰(입 · 출)에서 끝난다(사용자 11/19 — 요청 수는 두지 않음).
     // 실행 종료 기록(단계 · 결과 · 실행 ID · 감사)은 어디에도 없다
     expect(screen.queryByRole("tab", { name: "증거 / 요청 기록" })).toBeNull();

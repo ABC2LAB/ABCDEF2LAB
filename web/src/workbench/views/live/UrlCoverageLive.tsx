@@ -13,15 +13,15 @@ import {
   type CoverageStatus,
   coverageIssues,
   parseCoverage,
-  WORKFLOW_COUNT_LABEL,
   STATUS_LABEL,
   STATUS_ORDER,
   summarize,
   total,
+  WORKFLOW_COUNT_LABEL,
 } from "@/lib/diagnosis/coverage";
 
-import { useUrl } from "../../live/urlDiagnosis";
 import { cx } from "../../lib/cx";
+import { useUrl } from "../../live/urlDiagnosis";
 import { useShell } from "../../shell";
 import { Icon } from "../../ui/icons";
 import { CloseInspButton, InspHead, Isec, Kv, PaneToggle } from "../../ui/parts";
@@ -32,7 +32,7 @@ import { Pth } from "./workflowViews";
 /**
  * status → 색(인라인 React.CSSProperties). coverage.ts 의 STATUS_STYLE 은 옛 abc2lab.css 토큰
  * (--danger·--viol·--teal·--surface-2·--line-2·--faint)을 참조해 지금 안 먹는다. 실재하는 workbench 토큰으로
- * 새로 매핑하고(라이트·다크 자동), 접근통제 지도(UrlAccessMapLive)와 같은 팔레트로 맞춘다.
+ * 새로 매핑하고(라이트·다크 자동), 접근통제 지도(AccessMapPanel)와 같은 팔레트로 맞춘다.
  * 정상색(초록)은 아무 상태에도 없다 — 미시도·기록없음·판정불가를 '안전'으로 칠하지 않는다(절대규칙 5).
  */
 const STATUS_STYLE: Record<CoverageStatus, CSSProperties> = {

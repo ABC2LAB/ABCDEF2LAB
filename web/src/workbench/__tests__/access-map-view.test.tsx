@@ -7,8 +7,8 @@ import { running } from "@/lib/diagnosis/diagnosis-url-fixtures";
 import { type AccessMap, getAccessMap } from "@/lib/diagnosis/kg";
 
 import { resetUrl, useUrl } from "../live/urlDiagnosis";
-import { type Shell, ShellContext, type View } from "../shell";
-import { UrlAccessMapLive } from "../views/live/UrlAccessMapLive";
+import { isView, type Shell, ShellContext, useShell, type View } from "../shell";
+import { AccessMapPanel } from "../views/live/AccessMapPanel";
 
 // 제품 판정 목록(#801)은 이 시험 범위가 아니다 — 제품 관리 중계가 아닌 서버처럼(404) 구획을 두지 않게 한다.
 // vi.fn 이 아니어서 resetAllMocks 에도 그대로다
@@ -121,11 +121,18 @@ function shellAt(route: View, goTo: (v: View) => void = noop): Shell {
     dashPick: noop,
   };
 }
-/** Workbench 처럼 ShellContext 안에서 그린다(route=accessmap 일 때만 읽는다). */
-function show(route: View = "accessmap") {
+/**
+ * 보고서 [접근통제 지도] 탭처럼 그린다: 보고서 화면이 보일 때만 읽는다(탭은 늘 [접근통제 지도]로 둔다). 따로 있던 지도 화면
+ * (#accessmap)은 없앴다(사용자 12/15 — 지도는 탭 하나)
+ */
+function MapTab() {
+  const { route } = useShell();
+  return <AccessMapPanel active={route === "report"} />;
+}
+function show(route: View = "report") {
   const view = (r: View) => (
     <ShellContext.Provider value={shellAt(r)}>
-      <UrlAccessMapLive />
+      <MapTab />
     </ShellContext.Provider>
   );
   const out = render(view(route));
@@ -146,28 +153,9 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-describe("UrlAccessMapLive (현재 task · 예시 없음)", () => {
-  it("본문만 화면 폭 전체로 그린다 — 오른쪽 패널 칸을 빈 채로 두지 않는다(사용자 12/06)", () => {
-    vi.mocked(getAccessMap).mockReturnValue(new Promise(() => undefined));
-    const { container } = show();
-    const body = container.querySelector('[class*="vm"]')?.parentElement as HTMLElement;
-    expect(body.className).toMatch(/\bsolo\b|_solo_/);
-    // 오른쪽 패널(aside)은 없다
-    expect(container.querySelector("aside")).toBeNull();
-  });
-  it("머리의 [← 보고서]는 보고서 화면으로 돌아간다(사용자 11/24: 지도 화면에 뒤로 가기가 없음)", () => {
-    vi.mocked(getAccessMap).mockReturnValue(new Promise(() => undefined));
-    const goTo = vi.fn();
-    render(
-      <ShellContext.Provider value={shellAt("accessmap", goTo)}>
-        <UrlAccessMapLive />
-      </ShellContext.Provider>,
-    );
-    const back = screen.getByRole("button", { name: "보고서로 돌아가기" });
-    // 뒤로 가기는 모든 화면이 같은 모양 · 글('← 갈 곳')을 쓴다(사용자 11/24)
-    expect(back).toHaveTextContent(/^보고서$/);
-    fireEvent.click(back);
-    expect(goTo).toHaveBeenCalledWith("report");
+describe("접근통제 지도 탭 (현재 task · 예시 없음)", () => {
+  it("따로 있던 지도 화면(#accessmap)은 없다 — 지도는 보고서 탭 하나(사용자 12/15)", () => {
+    expect(isView("accessmap")).toBe(false);
   });
   it("현재 task 의 지도를 읽어 수평 판정 · 격자를 그리고, 예시 배너는 없다", async () => {
     f.mockResolvedValue(apiMap());
@@ -310,14 +298,14 @@ describe("UrlAccessMapLive (현재 task · 예시 없음)", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("같은 선택에서 지도 화면에 다시 들어오면 새 응답 전엔 이전 격자를 보이지 않는다", async () => {
+  it("같은 선택에서 보고서 화면에 다시 들어오면 새 응답 전엔 이전 격자를 보이지 않는다", async () => {
     f.mockResolvedValueOnce(apiMap());
     const v = show();
     await screen.findByRole("table", { name: /격자/ });
-    act(() => v.at("report"));
+    act(() => v.at("dashboard"));
     const next = deferred();
     f.mockReturnValueOnce(next.promise as never);
-    act(() => v.at("accessmap"));
+    act(() => v.at("report"));
     expect(screen.getByText("불러오는 중…")).toBeInTheDocument();
     expect(screen.queryByRole("table", { name: /격자/ })).toBeNull();
     await act(async () => next.resolve(apiMap(42, { cells: [] })));
@@ -374,9 +362,9 @@ describe("UrlAccessMapLive (현재 task · 예시 없음)", () => {
 
   it("화면이 숨겨져 있으면 읽지 않고, 열리면 읽는다", async () => {
     f.mockResolvedValue(apiMap());
-    const v = show("report");
+    const v = show("dashboard");
     expect(f).not.toHaveBeenCalled();
-    act(() => v.at("accessmap"));
+    act(() => v.at("report"));
     expect(await screen.findByRole("table", { name: /격자/ })).toBeInTheDocument();
     expect(f).toHaveBeenCalledTimes(1);
   });

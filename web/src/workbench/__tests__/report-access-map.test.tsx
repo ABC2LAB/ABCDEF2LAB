@@ -6,7 +6,7 @@ import { ApiError, apiFetch } from "@/lib/diagnosis/api";
 import { running } from "@/lib/diagnosis/diagnosis-url-fixtures";
 
 import { resetUrl, useUrl } from "../live/urlDiagnosis";
-import { AccessMapPanel } from "../views/live/UrlAccessMapLive";
+import { AccessMapPanel } from "../views/live/AccessMapPanel";
 
 // 보고서 '접근통제 지도' 탭(#683): 보고서는 <AccessMapPanel active={보고서 화면 && 지도 탭} /> 을 그린다.
 // 패널의 경쟁·선택·revision 처리는 access-map-view.test.tsx(지도 화면)와 같은 코드라 거기서 본다. 여기는 탭 조건과 오류 뜻.

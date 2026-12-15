@@ -1,6 +1,6 @@
 "use client";
 
-// 접근통제 지도 화면 (운영자 전용). v0.1 = 수평(cross-account) IDOR 조회 전용(kg-policy §0·§4.2(4)).
+// 접근통제 지도 본문 (운영자 전용, 보고서 [접근통제 지도] 탭). v0.1 = 수평(cross-account) IDOR 조회 전용(kg-policy §0·§4.2(4)).
 // 데이터는 lib/diagnosis/kg seam(getAccessMap)에서만 온다. 셀 색은 화면이 추정하지 않고 리졸버(buildCellResolver)가
 // 정규화한 decision 으로만 칠한다(fail-closed, kg-policy §4.2(2)). 격자에는 판정 상태만 — 계정 원문·표식 값은 없다(절대규칙 2).
 // ※ §4 운영자 전용: 내보내기·공유·모델 입력에 넣지 않는다 → export 버튼을 두지 않는다.
@@ -28,12 +28,10 @@ import {
 
 import { cx } from "../../lib/cx";
 import { useUrl, useUrlSelectionKey } from "../../live/urlDiagnosis";
-import { useShell } from "../../shell";
 import { Icon } from "../../ui/icons";
 import s from "../../workbench.module.css";
 import { AccountCoverageSection } from "./accountCoverageSection";
 import { ProductAccessMapSection } from "./productAccessMapSection";
-import { BackButton, UrlHead } from "./urlParts";
 
 /**
  * decision → 셀 색(인라인 React.CSSProperties). kg.ts 의 DECISION_CELL(옛 abc2lab.css 클래스)과
@@ -224,32 +222,9 @@ function failureText(error: unknown): string {
  */
 type Read = { key: string; map: AccessMap | null; error: unknown };
 
-/** 접근통제 지도 화면 (운영자 전용 · 현재 Job 의 task). 본문은 보고서 '접근통제 지도' 탭과 같은 AccessMapPanel 이다. */
-export function UrlAccessMapLive() {
-  const { route, goTo } = useShell();
-  return (
-    <>
-      {/* 보고서 '접근통제 지도' 탭의 [화면 열기]로 오므로 돌아가는 버튼을 둔다(사용자 11/24). 화면은 숨김으로만 바뀌어 보고서는
-          그 탭을 연 채로 남아 있다 */}
-      <UrlHead
-        title="접근통제 지도"
-        crumb="접근통제 지도"
-        acts={<BackButton to="보고서" onClick={() => goTo("report")} />}
-      />
-      {/* 오른쪽 패널 없이 본문만(.solo) — 지도 칸은 눌러 여는 상세가 없어, 패널 칸(384px)을 두면 빈 자리만 남아 패널이 안 뜬
-          것처럼 보였다(사용자 12/06). 전송 통제 정책 · 대상 계정 화면과 같은 방식 */}
-      <div className={cx(s.vb, s.solo)}>
-        <div className={s.vm}>
-          <AccessMapPanel active={route === "accessmap"} />
-        </div>
-      </div>
-    </>
-  );
-}
-
 /**
- * 접근통제 지도 본문(운영자 전용 · 현재 Job 의 task). active 일 때만 읽는다 — 지도 화면은 그 화면이 보일 때, 보고서는
- * '접근통제 지도' 탭이 보일 때. 다시 active 가 되면 지난 결과를 버리고 새로 읽는다(진입 세대).
+ * 접근통제 지도 본문(운영자 전용 · 현재 Job 의 task). active 일 때만 읽는다 — 보고서 '접근통제 지도' 탭이 보일 때(따로 있던
+ * 지도 화면은 없앴다, 사용자 12/15). 다시 active 가 되면 지난 결과를 버리고 새로 읽는다(진입 세대).
  */
 export function AccessMapPanel({ active }: { active: boolean }) {
   // 서버에서 확인된(verified) 현재 Job 의 task 만. 없으면 부르지 않고 예시도 그리지 않는다.
