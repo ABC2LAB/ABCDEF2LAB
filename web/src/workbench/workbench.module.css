@@ -3811,59 +3811,111 @@ select.inp {
   overflow-wrap: anywhere;
 }
 /* 보고서 이행점검 탭(11/26): 뒤에 돌린 점검 카드 줄 · 고른 회차의 조치별 결과 목록 · 오른쪽 패널 판정 칸 */
-/* 이행점검 탭(사용자 11/30): 비교할 회차 · 종결 막대 · 거르기 · 조치별 표 */
+/* 이행점검 탭(사용자 11/30): 종결 막대 / 거르기 / 조치별 표. 비교할 회차 고르기는 뺐다(사용자 12/15) */
 .fu-top {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 16px;
 }
-.fu-pick {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  color: var(--ink-2);
-}
-.fu-pick > select {
-  height: 30px;
-  padding: 0 8px;
-  border: 1px solid var(--rule-2);
-  border-radius: 6px;
-  background: var(--bg);
-  color: var(--ink);
-  font: inherit;
-}
+/* 요약 칸(시연 화면용, 12/15): 왼쪽 주소와 큰 %, 오른쪽 결과 숫자 칸 넷, 밑에 막대 */
 .fu-close {
   display: grid;
-  gap: 10px;
-  padding: 14px 16px;
+  grid-template-columns: minmax(160px, 240px) minmax(0, 1fr);
+  align-items: center;
+  gap: 18px 28px;
+  padding: 20px 22px;
   border: 1px solid var(--rule);
-  border-radius: 8px;
+  border-radius: 12px;
   background: var(--bg);
 }
 .fu-close-h {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 6px 12px;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.fu-close-t {
   font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
 }
 .fu-pct {
-  margin-left: auto;
-  font-size: 12px;
-  color: var(--ink-3);
-}
-.fu-pct > b {
-  font-size: 20px;
+  font-size: 44px;
+  font-weight: 650;
+  line-height: 1;
+  letter-spacing: -0.02em;
   color: var(--ink);
 }
+.fu-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.fu-stats > li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas: "i l" "i n";
+  align-items: center;
+  gap: 2px 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--well);
+}
+.fu-sic {
+  grid-area: i;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+}
+.fu-sic > .ic {
+  width: 18px;
+  height: 18px;
+  stroke-width: 2.2;
+}
+.fu-stat-l {
+  grid-area: l;
+  font-size: 12.5px;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.fu-stat-n {
+  grid-area: n;
+  font-size: 22px;
+  font-weight: 650;
+  line-height: 1.1;
+  color: var(--ink);
+}
+.fu-stat-fixed .fu-sic {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+.fu-stat-reproduced .fu-sic {
+  background: var(--hi-bg);
+  color: var(--hi);
+}
+.fu-stat-inconclusive .fu-sic {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.fu-stat-pending .fu-sic {
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  color: var(--ink-3);
+}
+/* 막대는 칸 폭 전체, 결과마다 2px 틈을 둔 조각, 양 끝은 둥글게(12/15) */
 .fu-bar {
+  grid-column: 1 / -1;
   display: flex;
+  gap: 2px;
   height: 8px;
-  overflow: hidden;
+}
+.fu-bar > span {
   border-radius: 4px;
-  background: var(--rule);
 }
 .fu-seg-fixed {
   background: var(--ok);
@@ -3872,33 +3924,10 @@ select.inp {
   background: var(--hi);
 }
 .fu-seg-inconclusive {
-  background: var(--und);
+  background: var(--ring-mid);
 }
 .fu-seg-pending {
   background: var(--rule-2);
-}
-.fu-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 16px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  font-size: 12px;
-  color: var(--ink-2);
-}
-.fu-legend > li {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.fu-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 2px;
-}
-.fu-legend-n {
-  color: var(--ink);
 }
 .fu-tools {
   display: flex;
@@ -3906,6 +3935,27 @@ select.inp {
   align-items: center;
   justify-content: space-between;
   gap: 8px 12px;
+}
+/* 결과 거르기 드롭다운(사용자 12/15, OFFen 이행점검처럼 이름과 고른 값을 한 덩어리로) */
+.fu-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 4px 0 12px;
+  border-radius: 6px;
+  background: var(--well);
+  color: var(--ink-3);
+  font-size: 13px;
+}
+.fu-filter > select {
+  height: 28px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
 }
 .fu-find {
   width: min(260px, 100%);
@@ -3924,19 +3974,37 @@ select.inp {
   overflow: hidden;
 }
 /* 위험도 칸은 가장 긴 딱지('위험도 미평가', 점 포함 약 94px)가 다음 칸 제목을 덮지 않게 보고서 목록과 같은 104px(사용자 11/30) */
+/* 담당자 표와 프로그램 재현 표는 같은 칸 격자(사용자 12/15 '칸 맞춰') — 셋째 칸은 '프로그램: 다시 재현됨'까지 한 줄에 드는 128px */
 .fu-th,
 .fu-row {
   display: grid;
-  grid-template-columns: 104px minmax(0, 2.2fr) 96px minmax(0, 1.4fr) 72px;
+  grid-template-columns: 104px minmax(0, 2fr) 128px minmax(0, 1.4fr) 84px 16px;
   align-items: center;
-  gap: 12px;
-  padding: 10px 14px;
+  gap: 14px;
+  padding: 12px 16px;
 }
+/* 머리 줄은 OFFen 이행점검처럼 옅은 바탕(사용자 12/15) */
 .fu-th {
+  padding-top: 9px;
+  padding-bottom: 9px;
   border-bottom: 1px solid var(--rule);
-  font-size: 11.5px;
+  background: var(--well);
+  font-size: 12px;
   font-weight: 600;
   color: var(--ink-3);
+}
+/* 위험도, 결과(처리 상태), 판정 칸: 딱지가 칸을 채우고 글자 가운데(보고서 취약점 목록, 대시보드 표와 같게, 12/15).
+   딱지 없는 '—', '미점검'과 머리 글도 칸 가운데 */
+.fu-thc,
+.fu-cc,
+.fu-sevc {
+  text-align: center;
+}
+.fu-cc > .tag,
+.fu-cc > .vd {
+  width: 100%;
+  box-sizing: border-box;
+  justify-content: center;
 }
 .fu-rows {
   margin: 0;
@@ -3958,8 +4026,10 @@ select.inp {
 .fu-row:hover {
   background: color-mix(in srgb, var(--ink) 4%, transparent);
 }
+/* 고른 줄은 바탕에 왼쪽 강조 줄까지(12/15) — 오른쪽 패널이 어느 줄 것인지 화면에서 바로 보이게 */
 .fu-row[aria-current="true"] {
   background: var(--accent-bg);
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 .fu-name {
   display: grid;
@@ -3973,16 +4043,40 @@ select.inp {
   white-space: nowrap;
 }
 .fu-name > b {
+  font-size: 13.5px;
   font-weight: 600;
+}
+/* 경로 줄은 보고서 취약점 목록처럼 옅게(12/15) */
+.fu-path {
+  font-size: 12px;
+  color: var(--ink-3);
 }
 .fu-none {
   padding: 16px 14px;
 }
-/* 좁은 폭: 판정 근거 · 원래 판정 칸을 접는다(제목 · 결과는 남김) */
+/* 줄 끝 ›: 누르면 오른쪽에서 원래 조치를 보고 판정한다(사용자 12/15, OFFen 이행점검처럼) */
+.fu-go {
+  color: var(--ink-3);
+  transition:
+    transform 0.15s ease,
+    color 0.15s ease;
+}
+.fu-row:hover .fu-go,
+.fu-row[aria-current="true"] .fu-go {
+  color: var(--accent-ink);
+  transform: translateX(2px);
+}
+/* 좁은 폭: 판정 근거, 판정 칸을 접는다(제목, 결과는 남김) */
 @media (max-width: 900px) {
   .fu-th,
   .fu-row {
-    grid-template-columns: 104px minmax(0, 1fr) 90px;
+    grid-template-columns: 104px minmax(0, 1fr) 128px;
+  }
+  .fu-close {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .fu-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .fu-th > :nth-child(n + 4),
   .fu-row > :nth-child(n + 4) {
@@ -3999,6 +4093,64 @@ select.inp {
   font-size: 13px;
   font-weight: 600;
   color: var(--ink-2);
+}
+/* 탭 맨 위 '프로그램 재현 진행 중' 줄(사용자 12/15, OFFen 이행점검의 '이행점검 진행 중' 줄처럼). 끝나지 않은 요청이 있을 때만 */
+.fu-run {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 9px 10px 9px 14px;
+  border: 1px solid var(--accent-line);
+  border-radius: 8px;
+  background: var(--accent-bg);
+  font-size: 13px;
+}
+.fu-run > b {
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+/* 점: 운영자 승인을 기다리면 주황(멈춰 있음), 계획 세우기, 실행처럼 서버가 혼자 넘기는 중이면 깜박이는 강조색 */
+.fu-run-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ring-mid);
+}
+.fu-run-moving {
+  background: var(--accent);
+  animation: pulse 1.6s ease-in-out infinite;
+}
+.fu-run-go {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+@media (prefers-reduced-motion: reduce) {
+  .fu-run-moving {
+    animation: none;
+  }
+  .fu-go,
+  .fu-choice {
+    transition: none;
+  }
+}
+/* 칸 제목 + (?) 한 줄(프로그램 재현, 사용자 12/15) */
+.fu-hrow {
+  display: flex;
+  align-items: center;
+  margin: 0 0 8px;
+}
+.fu-hrow > .fu-h {
+  margin: 0;
+  font-size: 14px;
+  color: var(--ink);
+}
+/* 프로그램 재현 칸은 위 담당자 표와 한 칸 더 띄운다(12/15) */
+.fu-prog {
+  margin-top: 10px;
 }
 .fu-title {
   overflow: hidden;
@@ -4031,13 +4183,292 @@ select.inp {
   gap: 8px;
   font-size: 13px;
 }
-.fu-more > summary {
+/* 오른쪽 패널 글은 낱말 중간에서 꺾지 않는다(12/15, 제목 '항목을'이 '항목 / 을'로 갈리던 것) */
+.fu-panel {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+/* 프로그램 재현 패널 단계 줄(시연 화면용, 12/15): 요청 → 계획 → 승인 → 실행 → 결과. 지난 단계 초록 ✓, 지금 단계 강조색, 멈춘 단계 빨강 ✕ */
+.fu-steps {
+  display: flex;
+  margin: 4px 0 6px;
+  padding: 12px 0 0;
+  list-style: none;
+}
+.fu-steps > li {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
+.fu-steps > li + li::before {
+  content: "";
+  position: absolute;
+  top: 12px;
+  right: calc(50% + 17px);
+  left: calc(-50% + 17px);
+  height: 2px;
+  border-radius: 1px;
+  background: var(--rule);
+}
+.fu-steps > li.fu-step-done::before,
+.fu-steps > li.fu-step-cur::before,
+.fu-steps > li.fu-step-stop::before {
+  background: var(--ok);
+}
+.fu-step-dot {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 26px;
+  height: 26px;
+  border: 2px solid var(--rule-2);
+  border-radius: 50%;
+  background: var(--bg);
+  color: var(--ink-3);
+  font-size: 11.5px;
+  font-weight: 650;
+}
+.fu-step-dot > .ic {
+  width: 14px;
+  height: 14px;
+  stroke-width: 2.8;
+}
+.fu-step-n {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+.fu-step-t {
+  min-height: 15px;
+  font-size: 11px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.fu-step-done .fu-step-dot {
+  border-color: var(--ok);
+  background: var(--ok);
+  color: var(--bg);
+}
+.fu-step-done .fu-step-n {
+  color: var(--ink);
+}
+.fu-step-cur .fu-step-dot {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+  color: var(--accent-ink);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.fu-step-cur .fu-step-n {
+  color: var(--accent-ink);
+}
+.fu-step-live .fu-step-dot {
+  animation: pulse 1.6s ease-in-out infinite;
+}
+.fu-step-stop .fu-step-dot {
+  border-color: var(--hi);
+  background: var(--hi);
+  color: var(--bg);
+}
+.fu-step-stop .fu-step-n {
+  color: var(--hi);
+}
+/* 프로그램 결과 카드: 결과 색 바탕에 둥근 아이콘, 결과 이름 크게, 밑에 까닭과 끝난 시각 */
+.fu-out {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 2px 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: var(--well);
+}
+.fu-out-ic {
+  display: grid;
+  grid-row: span 3;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: var(--ink-3);
+  color: var(--bg);
+}
+.fu-out-ic > .ic {
+  width: 20px;
+  height: 20px;
+  stroke-width: 2.6;
+}
+.fu-out-t {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.fu-out-why {
   font-size: 13px;
   color: var(--ink-2);
+}
+.fu-out-at {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.fu-out-fixed {
+  border-color: color-mix(in srgb, var(--ok) 35%, transparent);
+  background: var(--ok-bg);
+}
+.fu-out-fixed .fu-out-ic {
+  background: var(--ok);
+}
+.fu-out-reproduced {
+  border-color: color-mix(in srgb, var(--hi) 35%, transparent);
+  background: var(--hi-bg);
+}
+.fu-out-reproduced .fu-out-ic {
+  background: var(--hi);
+}
+/* 계획 확인 카드: 강조색 테두리, 계획 값 네 칸(2 x 2), 밑에 안내와 승인 단추 */
+.fu-plan {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--accent-line);
+  border-radius: 10px;
+  background: var(--accent-bg);
+}
+.fu-plan > p {
+  margin: 0;
+}
+.fu-plan-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.fu-plan-facts > li {
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--bg);
+}
+.fu-plan-facts > li > span {
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+.fu-plan-facts > li > b {
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--ink);
+}
+/* 실행 중 표시: 도는 고리 + 한 줄 */
+.fu-busy {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--accent-bg);
+  color: var(--accent-ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+.fu-spin {
+  flex: none;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  border: 2px solid color-mix(in srgb, var(--accent) 25%, transparent);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.9s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .fu-step-live .fu-step-dot,
+  .fu-spin {
+    animation: none;
+  }
+}
+/* 근거 관찰 고르기: 줄마다 테두리 칸, 고른 줄은 강조색(12/15) */
+.fu-ev {
+  padding: 8px 10px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
   cursor: pointer;
 }
-.fu-more > .help {
-  margin: 6px 0;
+.fu-ev:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+}
+/* 판정 결과 고르기는 색 단추 셋(12/15): 고르면 표의 결과 딱지 색으로 칠한다. 동그라미는 단추 밑에 덮어 두어 키보드, 화면 읽기는 그대로 */
+.fu-choices {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.fu-choice {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 6px 8px;
+  border: 1px solid var(--rule-2);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+  cursor: pointer;
+  transition:
+    background 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease;
+}
+.fu-choice > input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+.fu-choice:hover {
+  border-color: var(--ink-3);
+}
+.fu-choice:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.fu-choice:has(input:disabled) {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.fu-choice:has(input:disabled):hover {
+  border-color: var(--rule-2);
+}
+.fu-choice-fixed:has(input:checked) {
+  border-color: var(--ok);
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+.fu-choice-reproduced:has(input:checked) {
+  border-color: var(--hi);
+  background: var(--hi-bg);
+  color: var(--hi);
+}
+.fu-choice-inconclusive:has(input:checked) {
+  border-color: var(--ring-mid);
+  background: var(--warn-bg);
+  color: var(--warn);
 }
 .fu-mono {
   font-family: var(--mono);
