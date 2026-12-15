@@ -5,6 +5,12 @@ import { join } from "node:path";
 
 const css = readFileSync(join(__dirname, "../workbench.module.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
 
+it("전송 통제 흐름 결과 딱지는 같은 폭, 글자 가운데(사용자 12/15 — 보냄과 자동 차단 크기 맞춤)", () => {
+  const rule = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, sel]) => sel.trim() === ".ef-res > .tag");
+  expect(rule?.[2]).toMatch(/width:\s*80px/);
+  expect(rule?.[2]).toMatch(/justify-content:\s*center/);
+  expect(rule?.[2]).toMatch(/flex:\s*none/);
+});
 it("전송 통제 흐름 오른쪽 패널 제목은 띄어쓰기 없는 긴 경로도 줄을 바꾼다(사용자 12/15 — 옆으로 튀어나옴)", () => {
   const rule = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, sel]) => sel.trim() === ".ef-title");
   expect(rule?.[2]).toMatch(/overflow-wrap:\s*anywhere/);
