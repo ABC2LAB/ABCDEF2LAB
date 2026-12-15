@@ -181,6 +181,13 @@ func diagnosisStopDrained(state requestApprovalRunState) bool {
 	return state.Outcome == "cancelled" && state.Phase == "closed" && state.DrainComplete && !state.ClosureFailed
 }
 
+// validStopReviewable은 종료 기록의 중지 재현 검증 표시(verification.stop_reviewable)가 사용자 선택형 회차의 송신 마감 확인된
+// 운영자 중지에만 붙었는지다. 표시가 없으면 맞다. 재현 검증 원본 읽기와 실행 종료 조회가 같은 규칙으로 손상을 가린다.
+func validStopReviewable(record diagnosisRunRecord) bool {
+	v := record.Verification
+	return v == nil || !v.StopReviewable || v.Version == diagnosisVerificationSelected && diagnosisStopDrained(record.Run)
+}
+
 func validDiagnosisRun(state requestApprovalRunState) bool {
 	if state.RunRef == "" || (state.Phase != "closed" && state.Phase != "failed") {
 		return false
@@ -496,7 +503,7 @@ func (s *Server) serveDiagnosisRun(w http.ResponseWriter, r *http.Request, bound
 		return
 	}
 	var result diagnosisRunRecord
-	if err != nil || json.Unmarshal(raw, &result) != nil || result.Version != 1 || result.TaskID != task || !validDiagnosisRun(result.Run) || !validDiagnosisRunResult(result.Run, result.Result) || result.SavedAt.IsZero() {
+	if err != nil || json.Unmarshal(raw, &result) != nil || result.Version != 1 || result.TaskID != task || !validDiagnosisRun(result.Run) || !validDiagnosisRunResult(result.Run, result.Result) || result.SavedAt.IsZero() || !validStopReviewable(result) {
 		writeErr(w, 503, "저장된 실행 종료 결과를 확인할 수 없습니다")
 		return
 	}

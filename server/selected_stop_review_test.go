@@ -203,3 +203,25 @@ func TestSelectedVerificationRejectsUnreviewableStopPostgres(t *testing.T) {
 		}
 	})
 }
+
+// 중지 재현 검증 표시는 판을 가리기 전에, 재현 검증 원본 읽기와 실행 종료 조회가 같은 규칙으로 본다(Codex 리뷰 낮음 2건).
+func TestValidStopReviewable(t *testing.T) {
+	drained := requestApprovalRunState{Phase: "closed", Outcome: "cancelled", DrainComplete: true}
+	completed := requestApprovalRunState{Phase: "closed", Outcome: "completed", DrainComplete: true}
+	for name, tc := range map[string]struct {
+		record diagnosisRunRecord
+		want   bool
+	}{
+		"no verification":     {diagnosisRunRecord{Run: completed}, true},
+		"no mark":             {diagnosisRunRecord{Run: drained, Verification: &diagnosisVerificationRecord{Version: diagnosisVerificationSelected}}, true},
+		"selected drained":    {diagnosisRunRecord{Run: drained, Verification: &diagnosisVerificationRecord{Version: diagnosisVerificationSelected, StopReviewable: true}}, true},
+		"selected completed":  {diagnosisRunRecord{Run: completed, Verification: &diagnosisVerificationRecord{Version: diagnosisVerificationSelected, StopReviewable: true}}, false},
+		"v2 drained":          {diagnosisRunRecord{Run: drained, Verification: &diagnosisVerificationRecord{Version: diagnosisVerificationV2, StopReviewable: true}}, false},
+		"unknown version":     {diagnosisRunRecord{Run: drained, Verification: &diagnosisVerificationRecord{Version: "future/v9", StopReviewable: true}}, false},
+		"closure failed stop": {diagnosisRunRecord{Run: requestApprovalRunState{Phase: "failed", Outcome: "cancelled", ClosureFailed: true}, Verification: &diagnosisVerificationRecord{Version: diagnosisVerificationSelected, StopReviewable: true}}, false},
+	} {
+		if got := validStopReviewable(tc.record); got != tc.want {
+			t.Errorf("%s: %v, 기대 %v", name, got, tc.want)
+		}
+	}
+}

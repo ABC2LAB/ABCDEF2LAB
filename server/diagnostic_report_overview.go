@@ -66,6 +66,10 @@ func readDiagnosticRun(ctx context.Context, tx *sql.Tx, task int64) (*report.Dia
 	if policy != nil && (policy.RunRef != record.Run.RunRef || record.Verification == nil || record.Verification.Version != policy.Version) {
 		return nil, ErrFirstDiagnosisOutcome
 	}
+	// 판을 가리기 전에 본다: 모르는 판의 기록에 붙어도 손상이다.
+	if !validStopReviewable(record) {
+		return nil, ErrFirstDiagnosisOutcome
+	}
 	if record.Verification != nil && (record.Verification.Version == "passive/v1" || record.Verification.Version == diagnosisVerificationV2 || record.Verification.Version == diagnosisVerificationSelected) {
 		if record.Verification.Version == diagnosisVerificationSelected &&
 			(record.Verification.NonIDORConfirmed != 0 || record.Verification.NonIDORNegative != 0 ||
@@ -74,10 +78,6 @@ func readDiagnosticRun(ctx context.Context, tx *sql.Tx, task int64) (*report.Dia
 		}
 		if record.Verification.ObservationsStored && (record.Verification.ObservationsCount <= 0 || record.Verification.ObservationsCount > candidateverify.MaxStoredObservationsV2 || !candidateVerificationDigest.MatchString(record.Verification.ObservationsDigest)) ||
 			!record.Verification.ObservationsStored && (record.Verification.ObservationsCount != 0 || record.Verification.ObservationsDigest != "") {
-			return nil, ErrFirstDiagnosisOutcome
-		}
-		// 중지 재현 검증 표시는 사용자 선택형 회차가 송신 마감까지 확인한 운영자 중지일 때만 맞다. 그 밖은 기록 손상이다.
-		if record.Verification.StopReviewable && (record.Verification.Version != diagnosisVerificationSelected || !diagnosisStopDrained(record.Run)) {
 			return nil, ErrFirstDiagnosisOutcome
 		}
 		run.StopDrained = record.Verification.StopReviewable
