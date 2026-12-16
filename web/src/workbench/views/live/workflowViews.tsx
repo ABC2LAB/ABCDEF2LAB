@@ -1559,15 +1559,11 @@ export function WorkflowCrawlLive() {
           {detail !== null ? (
             detail
           ) : (
-            <>
-              <div className={s["vi-head"]}>
-                <div>
-                  <h2>기록을 고르세요</h2>
-                </div>
-                <CloseInspButton label="기록 상세" />
-              </div>
-              <p className={s.empty}>탐색 기록을 누르면 그 기록의 결과와 요청 / 응답이 여기에 나옵니다.</p>
-            </>
+            <div className={s["vi-head"]}>
+              {/* 아무것도 고르지 않으면 안내 제목, 문장 없이 닫기만(사용자 12/16) */}
+              <div />
+              <CloseInspButton label="기록 상세" />
+            </div>
           )}
         </aside>
         <PaneToggle />
@@ -1720,17 +1716,11 @@ function ScopeSelection({ flow, head }: { flow: WorkflowSnapshot; head: (start: 
               }
             />
           ) : (
-            <>
-              <div className={s["vi-head"]}>
-                <div>
-                  <h2>경로를 고르세요</h2>
-                </div>
-                <CloseInspButton label="경로 상세" />
-              </div>
-              <p className={s.empty}>
-                가운데 발견한 API에서 경로를 누르면 그 경로 상세가 나오고, 점검에 넣을지 고를 수 있습니다.
-              </p>
-            </>
+            <div className={s["vi-head"]}>
+              {/* 아무것도 고르지 않으면 안내 제목, 문장 없이 닫기만(사용자 12/16) */}
+              <div />
+              <CloseInspButton label="경로 상세" />
+            </div>
           )}
         </aside>
         <PaneToggle />

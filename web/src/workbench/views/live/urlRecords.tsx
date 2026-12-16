@@ -110,7 +110,7 @@ function NoPick({ title }: { title: string }) {
       <InspHead title={title} />
       <Isec>
         <SelectedRunStatus />
-        <p className={s.empty}>목록에서 점검을 선택해 현재 상태와 기존 기록을 다시 여세요.</p>
+        {/* '목록에서 점검을 선택해 …' 안내 문장은 뺌(사용자 12/16) */}
         <a className={cx(s.btn, s.pri)} href="#new">
           <Icon name="plus" />새 점검
         </a>

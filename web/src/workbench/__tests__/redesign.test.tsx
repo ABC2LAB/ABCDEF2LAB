@@ -309,10 +309,12 @@ describe("범위 확인", () => {
     expect(screen.queryByText("AI 추정 묶음")).toBeNull();
   });
 
-  it("오른쪽 패널은 경로를 고르기 전에도 펼쳐 두고 고르라는 안내를 보인다", () => {
+  it("오른쪽 패널은 경로를 고르기 전에도 펼쳐 두고, 안내 제목, 문장 없이 닫기만 둔다(사용자 12/16)", () => {
     const openInsp = vi.fn();
     const { insp } = mountScope({ openInsp });
-    expect(within(insp).getByText("경로를 고르세요")).toBeInTheDocument();
+    expect(within(insp).queryByText("경로를 고르세요")).toBeNull();
+    expect(insp).not.toHaveTextContent(/누르면|여기에 나옵니다/);
+    expect(within(insp).queryByRole("heading")).toBeNull();
     expect(insp.parentElement?.className).not.toMatch(/vb-fold/);
     // 이 화면만의 펼치기 버튼은 없고 작업대 공통 접기 버튼만
     expect(screen.queryByRole("button", { name: "오른쪽 패널 펼치기" })).toBeNull();
@@ -614,7 +616,7 @@ describe("자산 탐색", () => {
     events: [{ at: "2026-11-11T01:00:01Z", kind: "sent", method: "GET", path: "/api/products/1", status: 200 }],
   };
 
-  it("오른쪽 패널은 기록을 고르기 전에도 펼쳐 두고(고르라는 안내), 발견한 API 목록은 자산 탐색에 없다", () => {
+  it("오른쪽 패널은 기록을 고르기 전에도 펼쳐 두고(안내 없이 닫기만), 발견한 API 목록은 자산 탐색에 없다", () => {
     const openInsp = vi.fn();
     useUrl.setState({ handle, job, verified: true, flow: withRow, flowVerified: true });
     render(
@@ -629,7 +631,9 @@ describe("자산 탐색", () => {
     expect(screen.queryByRole("button", { name: /진단 결과/ })).toBeNull();
     expect(screen.queryByRole("radiogroup", { name: "보이는 경로" })).toBeNull();
     const aside = screen.getByRole("complementary", { name: "기록 상세" });
-    expect(within(aside).getByText("기록을 고르세요")).toBeInTheDocument();
+    // 고르기 전엔 안내 제목, 문장 없이 닫기만(사용자 12/16)
+    expect(within(aside).queryByText("기록을 고르세요")).toBeNull();
+    expect(aside).not.toHaveTextContent(/누르면|여기에 나옵니다/);
     // 고르기 전에도 접지 않는다: 이 화면만의 접힘 · 펼치기 버튼은 없고 작업대 공통 접기 버튼만
     expect(aside.parentElement?.className).not.toMatch(/vb-fold/);
     expect(screen.queryByRole("button", { name: "오른쪽 패널 펼치기" })).toBeNull();
@@ -903,7 +907,9 @@ describe("보고서 승인 기록 탭 (끝난 점검 저장 승인 이력)", () 
     fireEvent.click(chip("취소 1"));
     expect(rows()).toHaveLength(7);
     const side = screen.getByRole("complementary", { name: "승인 기록 상세" });
-    expect(within(side).getByRole("heading", { name: "승인 기록을 고르세요" })).toBeInTheDocument();
+    // 고르기 전엔 안내 제목, 문장 없이 닫기만(사용자 12/16)
+    expect(within(side).queryByRole("heading")).toBeNull();
+    expect(side).not.toHaveTextContent(/고르세요|누르면/);
     // 줄을 누르면 목록 안에서 펼치지 않고 오른쪽 패널에 그 줄의 상세(사용자 11/26)
     fireEvent.click(rows()[0]);
     expect(rows()[0]).toHaveAttribute("aria-current", "true");

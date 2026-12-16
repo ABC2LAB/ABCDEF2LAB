@@ -295,15 +295,11 @@ export function ReportApprovalDetail({
 }) {
   if (!pick)
     return (
-      <>
-        <div className={s["vi-head"]}>
-          <div>
-            <h2>승인 기록을 고르세요</h2>
-          </div>
-          <CloseInspButton label="승인 기록 상세" />
-        </div>
-        <p className={s.empty}>가운데 승인 기록을 누르면 여기에 상세가 나와요.</p>
-      </>
+      <div className={s["vi-head"]}>
+        {/* 아무것도 고르지 않으면 안내 제목, 문장 없이 닫기만(사용자 12/16) */}
+        <div />
+        <CloseInspButton label="승인 기록 상세" />
+      </div>
     );
   const { row: r, sent } = pick;
   return (

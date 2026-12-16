@@ -621,14 +621,11 @@ export function useReportFollowup(
         onSaved={(p) => setSaved((m) => ({ ...m, [chosen.row.task_id as string]: p }))}
       />
     ) : (
-      <>
-        {/* 제목 '조치를 고르세요'는 뺌(사용자 12/14) — 빈 칸은 닫기 버튼을 오른쪽에 두려고 남긴다 */}
-        <div className={s["vi-head"]}>
-          <div />
-          <CloseInspButton label="이행점검 상세" />
-        </div>
-        <p className={s.empty}>가운데 조치를 누르면 여기서 원래 조치를 보고 판정해요.</p>
-      </>
+      // 제목 '조치를 고르세요'(사용자 12/14)와 안내 문장(12/16)은 뺌 — 빈 칸은 닫기 버튼을 오른쪽에 두려고 남긴다
+      <div className={s["vi-head"]}>
+        <div />
+        <CloseInspButton label="이행점검 상세" />
+      </div>
     );
   const panel: ReactNode = progItem ? (
     <ProgramPanel

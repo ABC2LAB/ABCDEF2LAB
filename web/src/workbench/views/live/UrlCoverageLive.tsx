@@ -357,15 +357,11 @@ export function UrlCoverageLive() {
           {picked ? (
             <EndpointDetail e={picked} />
           ) : (
-            <>
-              <div className={s["vi-head"]}>
-                <div>
-                  <h2>끝점을 고르세요</h2>
-                </div>
-                <CloseInspButton label="끝점 상세" />
-              </div>
-              <p className={s.empty}>끝점별 관찰 줄을 누르면 그 끝점의 방문 / 선택 / 응답이 여기에 나옵니다.</p>
-            </>
+            <div className={s["vi-head"]}>
+              {/* 아무것도 고르지 않으면 안내 제목, 문장 없이 닫기만(사용자 12/16) */}
+              <div />
+              <CloseInspButton label="끝점 상세" />
+            </div>
           )}
         </aside>
         <PaneToggle />

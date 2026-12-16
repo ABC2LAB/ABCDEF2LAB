@@ -301,15 +301,11 @@ export function UrlExploreLive() {
           {picked ? (
             <DiscoveryDetail d={picked} />
           ) : (
-            <>
-              <div className={s["vi-head"]}>
-                <div>
-                  <h2>경로를 고르세요</h2>
-                </div>
-                <CloseInspButton label="경로 상세" />
-              </div>
-              <p className={s.empty}>발견 목록 줄을 누르면 그 경로의 상태 / 출처 / 요청 모양이 여기에 나옵니다.</p>
-            </>
+            <div className={s["vi-head"]}>
+              {/* 아무것도 고르지 않으면 안내 제목, 문장 없이 닫기만(사용자 12/16) */}
+              <div />
+              <CloseInspButton label="경로 상세" />
+            </div>
           )}
         </aside>
         <PaneToggle />

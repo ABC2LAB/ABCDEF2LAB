@@ -460,15 +460,16 @@ describe("보고서 이행점검 탭 (사용자 11/26 — 원래 보고서에서
     expect(table).toHaveTextContent("맞는 조치가 없어요");
   });
 
-  it("조치를 고르기 전 오른쪽 패널은 제목 없이 안내 한 줄과 닫기만(사용자 12/14 — '조치를 고르세요' 뺌)", async () => {
+  it("조치를 고르기 전 오른쪽 패널은 제목, 안내 문장 없이 닫기만(사용자 12/14 '조치를 고르세요', 12/16 안내 문장 뺌)", async () => {
     seedRuns();
     serve();
     render(<Harness />);
     await screen.findByRole("region", { name: "종결 현황" });
     const panel = screen.getByRole("complementary", { name: "이행점검 상세" });
-    expect(panel).toHaveTextContent("가운데 조치를 누르면");
+    expect(panel).not.toHaveTextContent("가운데 조치를 누르면");
     expect(panel).not.toHaveTextContent("조치를 고르세요");
     expect(within(panel).queryByRole("heading")).toBeNull();
+    expect(within(panel).getByRole("button", { name: "이행점검 상세 닫기" })).toBeInTheDocument();
   });
 
   it("조치를 누르면 오른쪽 패널에서 근거 관찰, 조건 확인 뒤에만 '해결'을 저장하고, 저장 결과를 다시 그린다", async () => {
