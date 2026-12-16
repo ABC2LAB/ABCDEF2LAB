@@ -365,6 +365,10 @@ describe("ProductAccessMapSection — 격자 보기(기본)", () => {
     expect(counts).toHaveTextContent("취약 확정 1");
     expect(counts.querySelector("[data-tally='undecidable']")).toHaveTextContent("판정 불가(저장 판정) 1");
     expect(counts.querySelector("[data-tally='no_verdict']")).toBeNull();
+    // 제목 괄호 덧말, 밑 설명 문단, 제품 출처 줄, 격자 밑 고지 문장은 뺐다(사용자 12/16)
+    const sec = screen.getByRole("region", { name: "제품 접근통제 지도" });
+    expect(within(sec).getByRole("heading", { level: 2 })).toHaveTextContent(/^제품 접근통제 지도$/);
+    expect(sec).not.toHaveTextContent(/출처|정책 선언의 자원 종류|다르게 보인|취약점이 없다는 뜻이 아닙니다/);
   });
 
   it("읽기 기반 확정 칸(#1198 뒤 서버가 보냄)도 응답을 버리지 않고 확정으로 그린다", async () => {
@@ -618,8 +622,8 @@ describe("후속 검토 지도(§2.5)", () => {
     render(<ProductAccessMapSection taskId="9" active />);
     const first = await screen.findByRole("region", { name: "후속 검토 지도 후보 #30" });
     expect(within(first).getByRole("heading")).toHaveTextContent("후보 #30 / 후속 작업 #4");
-    // 본 지도 안내(선언 없음)와 후속 지도를 같은 것으로 읽지 않게 묶음 머리말이 한 번 붙는다
-    expect(screen.getAllByText("아래는 사용자가 고른 후속 검토 회차의 지도예요.")).toHaveLength(1);
+    // 묶음 머리말 문장은 뺐다(사용자 12/16) — 회차마다 '후속 검토 지도 / 후보 #N' 제목으로 가른다
+    expect(screen.queryByText(/사용자가 고른 후속 검토 회차의 지도/)).toBeNull();
     const table = within(first).getByRole("table", { name: /제품 접근통제 격자/ });
     expect(within(table).getByRole("row", { name: /document/ })).toHaveTextContent("취약 확정");
     const second = screen.getByRole("region", { name: "후속 검토 지도 후보 #31" });

@@ -27,7 +27,7 @@ import {
 import { EVIDENCE_SEAL_TEXT } from "../../live/productVerdicts";
 import { verdictReasonText } from "../../live/verdictReasons";
 import s from "../../workbench.module.css";
-import { ProductMapFootnote, ProductMapSummary } from "./productAccessMapView";
+import { ProductMapSummary } from "./productAccessMapView";
 
 // ---------- 배치 (px, 축소 없이 그대로 그린다) ----------
 // #893 이동찬 P2(2차): 폭 926 그래프를 패널에 맞춰 줄이면 1280px 창(그래프 자리 약 604px)에서 11px 글이 약 7.6px이 됐다.
@@ -166,7 +166,6 @@ export function ProductMapGraph({ map, reload }: { map: ProductAccessMap; reload
     <>
       <ProductMapSummary map={map} reload={reload} />
       <Graph map={map} />
-      <ProductMapFootnote />
     </>
   );
 }

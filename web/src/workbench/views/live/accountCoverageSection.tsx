@@ -100,11 +100,8 @@ export function AccountCoverageSection({ taskId, active }: { taskId: string | nu
   if (!c && !poll.error) return null;
   return (
     <section className={s.isec} aria-label="계정별 진단 현황">
-      <h2>계정별 진단 현황 (시험 계정 / 관찰)</h2>
-      <p className={s.help}>
-        그 계정 세션으로 실제로 보낸 요청만 셉니다(전송 통제 관찰). 칸은 관찰이고 판정이 아닙니다 — 접근 성공 / 위반은
-        확정 단계 판정만 정합니다. 미검증 영역은 '취약점 없음'이 아닙니다.
-      </p>
+      {/* 제목 괄호 덧말과 밑 설명 문단은 뺐다(사용자 12/16) */}
+      <h2>계정별 진단 현황</h2>
       {poll.error ? (
         <p className={s.help}>
           계정별 현황을 읽지 못했습니다.{" "}
