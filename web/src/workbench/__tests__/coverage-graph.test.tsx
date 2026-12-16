@@ -550,6 +550,29 @@ describe("#902 리뷰 반영", () => {
     expect(scaleOf(svg)).toBeLessThan(before);
   });
 
+  it("이름은 확대해도 검사함 테두리 밖에 둔다(테두리가 이름 윗부분을 덮지 않게)", async () => {
+    serve({
+      nodes: [
+        ep(31, { tested: true, display_path: "/api/tested", path_detail_state: "exact" }),
+        ep(32, { display_path: "/api/untested", path_detail_state: "exact" }),
+      ],
+      edges: [],
+    });
+    render(<CoverageGraphSection taskId="1" active />);
+    const graph = within(await screen.findByTestId("coverage-graph"));
+    // 엔드포인트 원 반지름 9, 검사함 테두리는 9 + 3.5 에 굵기 2.5. 글 윗끝은 기준선에서 글 크기의 0.8 위로 본다
+    const topOf = (name: string) => {
+      const text = graph.getByRole("button", { name }).querySelector("text");
+      const fs = Number.parseFloat(text?.style.fontSize ?? "");
+      return Number(text?.getAttribute("y")) - fs * 0.8;
+    };
+    for (let i = 0; i < 4; i++) {
+      expect(topOf("엔드포인트 /api/tested / 검사함")).toBeGreaterThanOrEqual(9 + 3.5 + 2.5 / 2);
+      expect(topOf("엔드포인트 /api/untested / 미검사")).toBeGreaterThanOrEqual(9);
+      fireEvent.click(screen.getByRole("button", { name: "확대" }));
+    }
+  });
+
   it("nodes · edges 가 배열이 아니면 빈 그래프가 아니라 형식 오류로 알린다", async () => {
     expect(parseCoverageGraph({ nodes: {}, edges: [] } as unknown as CoverageGraph).malformed).toBe(true);
     serve({ nodes: {}, edges: [] });
