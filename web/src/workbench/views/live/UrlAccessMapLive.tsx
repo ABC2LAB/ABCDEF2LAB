@@ -296,21 +296,11 @@ export function AccessMapPanel({ active }: { active: boolean }) {
 
   return (
     <>
-      {/* §4 운영자 전용 고지 — 내보내기·공유·모델 입력 금지 */}
-      <div className={s.note} role="note">
-        <Icon name="info" />
-        <span>접근통제 지도는 운영자 전용입니다. 내보내기/공유/모델 입력에 넣지 않습니다.</span>
-      </div>
+      {/* 운영자 전용 고지 줄은 뺐다(사용자 12/16) — 지도를 내보내기, 공유, 모델 입력에 넣지 않는 것은 코드가 지킨다 */}
       {!taskId ? <p className={s.empty}>실제 진단 작업을 선택하세요.</p> : null}
       {taskId && !now ? <p className={s.empty}>불러오는 중…</p> : null}
-      {now?.error && noMapScope(now.error) ? (
-        // 409(현재 등록·실행 범위 없음)는 이 점검에 평가 KG 지도 범위가 없다는 뜻이다. 제품 회차는 controlled-read KG
-        // 등록을 하지 않아 늘 이렇다(1차 리허설 F7) — 오류 경고 대신 안내하고, 같은 화면의 제품 접근통제 지도를 보게 한다
-        <p className={s.note} role="note">
-          이 점검에는 평가 KG 접근통제 지도 범위가 없습니다(KG 미등록 / 실행 전 / 세대 무효). 교차 계정 확인 결과는 아래
-          제품 접근통제 지도에 있습니다.
-        </p>
-      ) : null}
+      {/* 409(현재 등록, 실행 범위 없음)는 이 점검에 평가 KG 지도 범위가 없다는 뜻이다. 제품 회차는 controlled-read KG 등록을
+          하지 않아 늘 이렇다(1차 리허설 F7) — 오류 경고를 띄우지 않고 아래 제품 접근통제 지도만 보인다. 안내 문장은 뺐다(사용자 12/16) */}
       {now?.error && !noMapScope(now.error) ? (
         <div className={cx(s.note, s.warn)} role="alert">
           <Icon name="alert" />

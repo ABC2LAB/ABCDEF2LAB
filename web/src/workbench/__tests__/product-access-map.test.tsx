@@ -536,8 +536,8 @@ describe("접근통제 지도 패널 연결", () => {
     });
     render(<AccessMapPanel active />);
     expect(await screen.findByRole("table", { name: /제품 접근통제 격자/ })).toBeInTheDocument();
-    // 409는 오류 경고가 아니라 안내로 보인다(1차 리허설 F7) — 뜻(KG 미등록)은 그대로
-    expect(screen.getByText(/KG 미등록/)).toBeInTheDocument();
+    // 409는 오류 경고를 띄우지 않는다(1차 리허설 F7). 'KG 미등록 …' 안내 문장은 뺐다(사용자 12/16)
+    expect(screen.queryByText(/KG 미등록/)).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByRole("table", { name: "신원 × 자원 접근통제 격자" })).toBeNull();
     // 예전 제품 판정 목록 경로는 지도 화면에서 부르지 않는다
