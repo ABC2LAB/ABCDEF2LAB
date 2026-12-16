@@ -1516,7 +1516,7 @@ function FixSaveRow({ e, save }: { e: RemediationEntry; save: FixSave }) {
 }
 
 /**
- * 발견 상태 카드 (ARTEX 발견 상세의 상태 카드): ID · 위험도 · 판정 · 유형 · 관련 경로 · 발견 시각. 오른쪽 패널과 상세 페이지가
+ * 발견 상태 카드 (ARTEX 발견 상세의 상태 카드): 위험도, 판정, 유형, 관련 경로, 발견 시각(ID 줄은 사용자 12/16 뺌). 오른쪽 패널과 상세 페이지가
  * 같이 쓴다. ARTEX 와 달리 위험도 · 처리 상태를 여기서 바꾸지 않는다 — 판정은 저장된 E③ 근거만 따른다(절대규칙 3 · 5).
  */
 function StatusCard({ e, host, save }: { e: RemediationEntry; host?: string | null; save?: FixSave }) {
@@ -1525,12 +1525,6 @@ function StatusCard({ e, host, save }: { e: RemediationEntry; host?: string | nu
     <Isec t="상태">
       {/* 값은 한 줄로(사용자 12/09) — 넘치면 … 로 자르고 전체는 마우스 글(title) */}
       <dl className={cx(s.frows, s["frows-1"])}>
-        <div>
-          <dt>ID</dt>
-          <dd title={e.entry_id}>
-            <span className={s.chip}>{e.entry_id}</span>
-          </dd>
-        </div>
         <div>
           <dt>위험도</dt>
           <dd>
