@@ -152,7 +152,7 @@ func TestAccessReviewDecisiveAttemptPostgres(t *testing.T) {
 			t.Fatalf("%s: retry line: %+v", stage, r)
 		}
 		for _, text := range []string{"확정 · 프로그램(E③)", "그 뒤 재현 검증 (현재 판정 안 바꿈)", "현재 판정을 바꾸지 않음"} {
-			if !strings.Contains(got.html, text) {
+			if !strings.Contains(got.html, report.NoMiddleDot(text)) {
 				t.Fatalf("%s: html lacks %q", stage, text)
 			}
 		}

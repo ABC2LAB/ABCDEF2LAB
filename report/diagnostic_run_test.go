@@ -46,11 +46,11 @@ func TestDiagnosticExportsCarryRunResult(t *testing.T) {
 	in.Run = &DiagnosticRun{State: DiagnosticRunCompleted, Result: &diagnosis.RunResult{Outcome: diagnosis.OutcomePartial, IntentOutcomes: diagnosis.IntentOutcomes{Done: 1, Incomplete: 1}}}
 	want := "실행 결과: 일부 완료 · 남은 작업 1"
 	html, err := DiagnosticHTML(in)
-	if err != nil || !strings.Contains(string(html), want) {
+	if err != nil || !strings.Contains(string(html), NoMiddleDot(want)) {
 		t.Fatalf("html err=%v", err)
 	}
 	docx, err := DiagnosticDOCX(in)
-	if err != nil || !strings.Contains(string(readWord(t, docx)["word/document.xml"]), want) {
+	if err != nil || !strings.Contains(string(readWord(t, docx)["word/document.xml"]), NoMiddleDot(want)) {
 		t.Fatalf("docx err=%v", err)
 	}
 	in.Run = nil
@@ -81,11 +81,11 @@ func TestDiagnosticGoalText(t *testing.T) {
 	in := diagnosticFixture()
 	in.Goals = &DiagnosticGoals{Total: 3, Met: 1, Unresolved: 2, UnresolvedGoals: []DiagnosticUnresolvedGoal{{"idor", "test_accounts_unavailable"}, {"access_control", "unknown"}}}
 	html, err := DiagnosticHTML(in)
-	if err != nil || !strings.Contains(string(html), "판단 불가 2 · 결론 없음 0(IDOR: 인증 가능한 시험 계정 부족") {
+	if err != nil || !strings.Contains(string(html), NoMiddleDot("판단 불가 2 · 결론 없음 0(IDOR: 인증 가능한 시험 계정 부족")) {
 		t.Fatalf("html err=%v", err)
 	}
 	docx, err := DiagnosticDOCX(in)
-	if err != nil || !strings.Contains(string(readWord(t, docx)["word/document.xml"]), "판단 불가 2 · 결론 없음 0(IDOR: 인증 가능한 시험 계정 부족") {
+	if err != nil || !strings.Contains(string(readWord(t, docx)["word/document.xml"]), NoMiddleDot("판단 불가 2 · 결론 없음 0(IDOR: 인증 가능한 시험 계정 부족")) {
 		t.Fatalf("docx err=%v", err)
 	}
 	in.Goals = nil

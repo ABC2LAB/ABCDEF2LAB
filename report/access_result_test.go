@@ -183,10 +183,10 @@ func TestAccessReviewSentUndecidableKeepsVerdict(t *testing.T) {
 		"프로그램 확정 단계가 끝났지만 판단에 필요한 근거가 모자람 (e3_undecidable) · 요청 2026-12-02 04:00:00 UTC · 후속 작업 #47 — " +
 		"비교 조회까지 관찰한 결과가 아니라 현재 판정을 바꾸지 않음"
 	for name, got := range map[string]string{"HTML": string(html), "DOCX": word} {
-		if !strings.Contains(got, want) {
+		if !strings.Contains(got, NoMiddleDot(want)) {
 			t.Errorf("%s에 %q 없음", name, want)
 		}
-		if !strings.Contains(got, "확정 · 프로그램(E③)") {
+		if !strings.Contains(got, NoMiddleDot("확정 · 프로그램(E③)")) {
 			t.Errorf("%s: 앞선 확정이 사라짐", name)
 		}
 	}
@@ -228,7 +228,7 @@ func TestAccessReviewResultRenderedAndValidated(t *testing.T) {
 	want := "비교 조회까지 관찰함 · 정책상 교차 계정 접근 금지 (policy_deny_resolved) · 두 계정이 서로 다른 사용자임을 확인 " +
 		"(subjects_distinct_verified) · 다른 계정이 소유자 데이터를 읽음 (data_nontrivial_match)"
 	for name, got := range map[string]string{"HTML": string(html), "DOCX": word} {
-		if !strings.Contains(got, "재현 검증 근거 (E③)") || !strings.Contains(got, want) {
+		if !strings.Contains(got, "재현 검증 근거 (E③)") || !strings.Contains(got, NoMiddleDot(want)) {
 			t.Errorf("%s에 결과 줄 없음", name)
 		}
 	}

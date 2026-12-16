@@ -129,7 +129,7 @@ func TestDiagnosticReportShowsStoredPhaseModelUsage(t *testing.T) {
 		t.Fatal("DOCX report omitted stored phase costs", err)
 	}
 	for _, content := range []string{string(html), diagnosticWordText(t, wordParts(t, docx)["word/document.xml"])} {
-		if !strings.Contains(content, wantSuccess) || !strings.Contains(content, wantFailure) {
+		if !strings.Contains(content, report.NoMiddleDot(wantSuccess)) || !strings.Contains(content, report.NoMiddleDot(wantFailure)) {
 			t.Fatal("준비 기록의 저장 시각·결과가 표시되지 않음")
 		}
 	}

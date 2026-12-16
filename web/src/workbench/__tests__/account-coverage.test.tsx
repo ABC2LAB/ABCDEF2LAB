@@ -339,7 +339,10 @@ describe("계정별 진단 현황 seam (multi-account-authorization §3-1)", () 
     expect(within(order).getAllByText("요청 안 함").length).toBe(3); // 비로그인 · 관리자 · 보내지 않음
     expect(within(order).getByText("응답 관찰 1 (200)")).toBeInTheDocument();
     expect(within(section).getByText(/다중 계정 진단 완료가 아닙니다/)).toBeInTheDocument();
-    // 표 칸은 관찰만 말한다(안내 문단의 '접근 성공 · 위반은 확정 단계 판정만 정합니다'는 표 밖이다)
+    // 제목 괄호 덧말과 밑 설명 문단('그 계정 세션으로 실제로 보낸 요청만 셉니다 …')은 뺐다(사용자 12/16)
+    expect(within(section).getByRole("heading", { level: 2 })).toHaveTextContent(/^계정별 진단 현황$/);
+    expect(section).not.toHaveTextContent(/실제로 보낸 요청만 셉니다|칸은 관찰이고 판정이 아닙니다/);
+    // 표 칸은 관찰만 말한다
     const tables = section.querySelectorAll("table");
     for (const t of tables) {
       for (const word of ["확정", "취약", "접근 성공", "정상 접근통제", "위반"])

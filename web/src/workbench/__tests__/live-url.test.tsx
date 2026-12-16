@@ -2490,13 +2490,14 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     // 모델 요약 끝 '정상적인 설명: …' 문장과 '사전 조건: 미확인: …' 줄은 뺀다(사용자 12/15), 요약 앞 문장은 그대로
     // 보고서엔 사실만: 추측, 가능성, 공격자 영향 문장도 뺀다(사용자 12/15)
     // 문장마다 따로 문단(사용자 12/15 '. 다음은 줄 바꿈'), 못 본 것 문장('확인하지 못한 점: …')은 뺀다(사용자 12/15)
-    expect(md).toContain("GET /users/v1/_debug 는 모든 계정 비밀번호를 돌려준다.\n\n응답은 200 이다.\n");
+    // 표의 AI 분석 줄(사용자 12/15 '그 위에 줄은 표로'), 표 칸이라 문장은 띄어쓰기로 잇는다
+    expect(md).toContain("| AI 분석 | GET /users/v1/_debug 는 모든 계정 비밀번호를 돌려준다. 응답은 200 이다. |");
     expect(md).not.toMatch(/확인하지 못한 점|다른 계정도 같은지/);
     expect(md).not.toMatch(/가능성|것으로 보인다|공격자/);
     expect(md).not.toMatch(/정상적인 설명|모든 클라이언트에게 개방|사전 조건/);
-    expect(md).toContain(
-      "  - 관찰: 실제 통제 요청 GET /users/v1/name1: 전송 시도=true, HTTP 상태=200, 응답 완료=true, 승인 판단=allowed, 결과=complete.\n",
-    );
+    // PoC 증거 상자는 뺐다(사용자 12/15), 요청 목록, 관찰 글도 두지 않는다
+    expect(md).not.toMatch(/PoC 증거|저장된 증거 본문 없음/);
+    expect(md).not.toMatch(/관찰:|전송 시도=|GET \/users\/v1\/name1|요청 \/ 응답/);
   });
 
   it("에이전트 활동의 작업 번호: 계획 목록에서의 순서(1부터), 목록에 없으면 없음 — 뒤에 계획이 붙어도 앞 번호는 그대로(사용자 12/02)", () => {
@@ -3194,18 +3195,19 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     ]);
     expect(doc.querySelectorAll("hr")).toHaveLength(1);
     expect(doc).not.toHaveTextContent("정상 대조 줄");
-    // 오른쪽 상세와 같은 이름: 거부된 시도도 있으므로 송신·응답을 단정하지 않는다.
-    expect(doc).toHaveTextContent("요청 / 응답:");
+    // 오른쪽 상세와 같은 이름: 거부된 시도도 있으므로 송신, 응답을 단정하지 않는다. PoC 증거 상자는 뺐다(사용자 12/15)
+    expect(doc).not.toHaveTextContent("PoC 증거");
+    expect(doc).not.toHaveTextContent("요청 / 응답:");
     expect(doc).not.toHaveTextContent(/요청 시도|응답 관찰|실행 관측이 잘렸습니다/);
     expect(doc).not.toHaveTextContent(/PoC \/ 증거|ID candidate-/);
-    // 재현 단계가 없으면 사실만 한 줄(덧붙이던 안내 문장은 뺐다, 사용자 12/15)
-    expect(doc).toHaveTextContent("재현 단계 기록 없음");
-    expect(doc).not.toHaveTextContent(/구조화된 실제 재현 단계 미확보|실행하지 않은 절차/);
-    expect(doc).toHaveTextContent("요청 1 / 계정 B로 계정 A 주문 조회 — GET /api/orders/2");
-    expect(doc).toHaveTextContent("사전 조건: 시험 계정 A / B");
-    // 요청·응답은 코드 상자. 화면은 가리지 않고(DLP 폐기), 복사는 가린다(#975 이동찬 P2 — 엔티티로 숨긴 값도)
-    expect(doc.querySelector("pre code")).not.toBeNull();
-    expect(doc).toHaveTextContent("synthetic-poc-token");
+    // 재현 단계 줄은 보고서에 두지 않는다(사용자 12/15 '요청 한 줄 빼고 증거만'), 덧붙이던 안내 문장도 없다
+    expect(doc).not.toHaveTextContent(/재현 단계 기록 없음|구조화된 실제 재현 단계 미확보|실행하지 않은 절차/);
+    // 요청 목록(단계 제목, 사전 조건, 관찰)은 두지 않고 증거 원문만(사용자 12/15 '요청 한 줄 빼고 증거만')
+    expect(doc).not.toHaveTextContent(/계정 B로 계정 A 주문 조회|사전 조건|GET \/api\/orders\/2/);
+    // 증거 원문 상자는 없다(사용자 12/15). AI 분석 칸 글은 화면은 가리지 않고(DLP 폐기), 복사는 가린다(#975 이동찬 P2 — 엔티티로 숨긴 값도)
+    expect(doc.querySelector("pre code")).toBeNull();
+    expect(doc).not.toHaveTextContent("synthetic-poc-token");
+    expect(doc).toHaveTextContent("password=synthetic-poc-entity");
     fireEvent.click(within(doc).getByRole("button", { name: "복사" }));
     await within(doc).findByText("보고서 글을 복사했습니다.");
     expect(writeText.mock.calls[0][0]).not.toMatch(/synthetic-poc-token|synthetic-poc-entity|&#/);
@@ -3275,7 +3277,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
       [withCtx({ observations: [obs("GET /users/v1/name1", "GET"), obs("GET /users/v1/name2", "GET")] })],
       { targetUrl: "https://target.example/", mode: null, model: null, excluded: null, crawl: null },
     );
-    expect(md).toContain("요청 경로 GET /users/v1/name1 외 1개");
+    expect(md).toContain("| 요청 경로 | GET /users/v1/name1 외 1개 |");
     expect(md).not.toContain("관찰된 요청 경로");
     expect(md).not.toContain("취약한 경로");
     // 전송되지 않은 E② 요청 시도도 관찰에 남는다. 그 경로가 취약하다는 뜻으로 표시하면 안 된다.
@@ -3283,9 +3285,8 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
       [withCtx({ observations: [{ endpoint: "GET /api/me", method: "GET", observation: "전송 시도=false" }] })],
       { targetUrl: "https://target.example/", mode: null, model: null, excluded: null, crawl: null },
     );
-    expect(denied).toContain("요청 경로 GET /api/me");
+    expect(denied).toContain("| 요청 경로 | GET /api/me |");
     expect(denied).not.toContain("취약한 경로");
-    expect(denied).toContain("**요청 / 응답:**");
     expect(denied).not.toContain("**실제 요청 / 응답:**");
     const view = render(
       <FindingDetail
@@ -3301,7 +3302,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(within(view.container).queryByText("취약한 경로")).toBeNull();
     view.unmount();
     // 문서도 오른쪽 상세와 같은 이름: 발견 시각, 내부 ID 없음, 서버 기본 단계 제목은 '요청 n'(사용자 11/19 · 11/20)
-    expect(md).toMatch(/발견 시간 \d{4}-/);
+    expect(md).toMatch(/\| 발견 시간 \| \d{4}-/);
     expect(md).not.toMatch(/ID candidate-|저장된 실행 관찰/);
     const withStep = buildPocMarkdown(
       [
@@ -3334,7 +3335,7 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
       ],
       { targetUrl: "https://target.example/", mode: null, model: null, excluded: null, crawl: null },
     );
-    expect(withStep).toContain("- **요청 1** — GET /users/v1/name1");
+    expect(withStep).not.toMatch(/요청 1|GET \/users\/v1\/name1/);
     expect(withStep).not.toContain("저장된 실행 관찰");
   });
 
@@ -3436,7 +3437,50 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(rule(".frows.frows-1 dd.ep1 > .m,\n.frows.frows-1 dd.ep1 > .ep-more")).toMatch(/flex:\s*none/);
   });
 
-  it("PoC 문서: 코드 상자 울타리는 본문의 ` 줄보다 길게, 목록 줄 글의 줄바꿈은 띄어쓰기로", () => {
+  it("보고서: 취약점 제목 바로 밑에 취약점 개요 / URL / 보안대책 표 — 유형 표준 설명, 대상 주소 + 경로, 표에 없는 유형은 모델 권고 (사용자 12/15)", () => {
+    const ctx = (vuln_class: string, endpoint: string, remediation = "") =>
+      ({ ...candidate(1), vuln_class, remediation, context: { endpoint } }) as unknown as Parameters<typeof entryEp>[0];
+    const info = { targetUrl: "https://vampi.test:9443/", mode: null, model: null, excluded: null, crawl: null };
+    const md = buildPocMarkdown(
+      [
+        ctx("Cross-Site Request Forgery (CSRF)", "POST /users/v1/login"),
+        ctx("weird_new_kind", "GET /a|b", "입력 a 를 서버에서 다시 검사한다"),
+      ],
+      info,
+    );
+    // 표는 제목 바로 다음 줄들, 발견 시간이 맨 위 줄(사용자 12/15)
+    expect(md).toMatch(
+      /## 1\. \[위험도 미평가 \/ 검토 필요\] 다른 계정 책 조회 1\n\n\| {2}\| {2}\|\n\| --- \| --- \|\n\| 발견 시간 \| 2026-11-09 \d\d:10:00 \|\n\| 취약점 개요 \| 사용자의 신뢰\(인증\) 정보 내에서/,
+    );
+    expect(md).toContain("| URL | `POST https://vampi.test:9443/users/v1/login` |");
+    // 유형은 주통기 웹 점검 항목(사용자 12/15)
+    expect(md).toContain("| 유형 | 크로스사이트 리퀘스트 변조 |");
+    expect(md).toContain("| 보안대책 | 사용자 입력 값에 대한 적절한 필터링 및 인증에 대한 유효성을 검증하여");
+    // 표에 없는 유형: 개요는 비우고(지어내지 않음) 보안대책은 모델 권고, 칸 경계 '|'는 이스케이프
+    expect(md).toContain("| 취약점 개요 | — |");
+    expect(md).toContain("| URL | `GET https://vampi.test:9443/a\\|b` |");
+    expect(md).toContain("| 보안대책 | 입력 a 를 서버에서 다시 검사한다 |");
+    render(<Markdown text={md} />);
+    const tables = document.querySelectorAll("h2 + table");
+    expect(tables).toHaveLength(2);
+    const rows = [...tables[1].querySelectorAll("tbody tr")].map((tr) =>
+      [...tr.querySelectorAll("td")].map((td) => td.textContent),
+    );
+    expect(rows).toEqual([
+      // 발견 시간이 맨 위(사용자 12/15)
+      ["발견 시간", rows[0]?.[1] ?? ""],
+      ["취약점 개요", "—"],
+      ["URL", "GET https://vampi.test:9443/a|b"],
+      ["보안대책", "입력 a 를 서버에서 다시 검사한다"],
+      // 표 밑 한 줄과 요약이던 것도 표 줄로(사용자 12/15 '그 위에 줄은 표로')
+      ["유형", "weird_new_kind"],
+      ["관련 경로", "GET /a|b"],
+      ["AI 분석", "다른 계정 응답 후보"],
+    ]);
+    expect(rows[0]?.[1]).toMatch(/^2026-11-09 \d\d:10:00$/);
+  });
+
+  it("보고서 문서: 목록 줄 글의 줄바꿈은 띄어쓰기로, 증거 원문은 문서에 두지 않는다(사용자 12/15)", () => {
     const md = buildPocMarkdown([{ ...candidate(1), title: "줄\n바꿈", evidence: "a ```` b" }], {
       targetUrl: "https://target.example/",
       mode: null,
@@ -3458,9 +3502,9 @@ describe("복구 · 점검 진행 · 보고서 (URL 진단)", () => {
     expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(
       /^1\. \[위험도 미평가 \/ 검토 필요\] 다른 계정 책 조회 2 ###$/,
     );
-    expect(md).not.toContain("---"); // 구분선은 취약점 사이에만
+    expect(md).not.toMatch(/^---$/m); // 구분선은 취약점 사이에만(표 머리 구분 줄 '| --- |'는 구분선이 아니다)
     expect(md).toContain("- 탐색: 방문 3 / 발견한 API 2");
-    expect(md).toContain("`````text\na ```` b\n`````");
+    expect(md).not.toContain("a ```` b");
   });
 
   it("보고서 머리 줄의 모델 사용량은 점검 진행과 같은 입력 / 출력 수, 마우스를 올리면 정확한 값과 최대치", async () => {

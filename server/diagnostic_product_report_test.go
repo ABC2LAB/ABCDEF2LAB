@@ -213,7 +213,7 @@ func TestDiagnosticReportShowsNonConfirmedProductVerdictCounts(t *testing.T) {
 		t.Fatalf("제품 판정 집계: 확정=%d, 확인 실패=%d, 의심=%d, 판정 불가=%d",
 			prepared.Confirmed, prepared.ProductUnverified, prepared.ProductSuspected, prepared.ProductUndecidable)
 	}
-	const summary = "독립 확정 0건 · 의심 1건 · 판정 불가 2건(확정에 세지 않음)"
+	summary := report.NoMiddleDot("독립 확정 0건 · 의심 1건 · 판정 불가 2건(확정에 세지 않음)")
 	html, err := report.DiagnosticHTML(in)
 	if err != nil || !strings.Contains(string(html), summary) {
 		t.Fatalf("HTML에 제품 판정 요약 없음: %v", err)

@@ -50,11 +50,8 @@ export function ProductAccessMapSection({
   if (poll.error && notInstalled(poll.error)) return null;
   return (
     <section className={s.isec} aria-label="제품 접근통제 지도">
-      <h2>제품 접근통제 지도 (정책 선언 기준 / 수평)</h2>
-      <p className={s.help}>
-        정책 선언의 자원 종류 × 소유 / 교차 시험 계정과 교차 계정 판정입니다. 격자와 그래프는 같은 자료를 다르게 보인
-        것이고, 평가 KG 격자 / 자산 지식 그래프와 출처가 달라 잇지 않습니다. 계정 자격 / 표식 값은 없습니다.
-      </p>
+      {/* 제목 괄호 덧말과 밑 설명 문단은 뺐다(사용자 12/16) */}
+      <h2>제품 접근통제 지도</h2>
       {/* biome-ignore lint/a11y/useSemanticElements: 보기 전환 버튼 묶음 (fieldset 은 폼 입력 묶음이라 맞지 않음) */}
       <div className={s.seg} role="group" aria-label="제품 접근통제 지도 보기">
         {VIEWS.map(([k, label]) => (
@@ -99,8 +96,7 @@ function FollowupMaps({ poll, view }: { poll: ReturnType<typeof useProductAccess
   if (!data || data.followups.length === 0) return null;
   return (
     <>
-      {/* 최초 회차 본 지도는 대개 선언 없음 안내라, 바로 아래 지도와 같은 것으로 읽히지 않게 묶음 머리말을 둔다(#1101 이경준 리뷰 P3) */}
-      <p className={s.help}>아래는 사용자가 고른 후속 검토 회차의 지도예요.</p>
+      {/* 후속 회차 지도 묶음 머리말 문장은 뺐다(사용자 12/16 '그 밑에 문장도 다') — 회차마다 '후속 검토 지도 / 후보 #N' 제목이 있다 */}
       {data.followups.map((f) => (
         <FollowupMap key={f.candidateRef} followup={f} view={view} reload={poll.reload} />
       ))}

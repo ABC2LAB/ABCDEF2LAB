@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError, apiFetch } from "@/lib/diagnosis/api";
@@ -172,7 +172,8 @@ describe("UrlAccessMapLive (현재 task · 예시 없음)", () => {
   it("현재 task 의 지도를 읽어 수평 판정 · 격자를 그리고, 예시 배너는 없다", async () => {
     f.mockResolvedValue(apiMap());
     show();
-    expect(screen.getByText(/운영자 전용/)).toBeInTheDocument();
+    // 운영자 전용 고지 줄은 뺐다(사용자 12/16)
+    expect(screen.queryByText(/운영자 전용/)).toBeNull();
     const grid = await screen.findByRole("table", { name: /격자/ });
     expect(f).toHaveBeenCalledWith("/api/tasks/42/access-map", expect.objectContaining({ cache: "no-store" }));
     expect(screen.queryByText(/예시/)).toBeNull();
@@ -292,10 +293,12 @@ describe("UrlAccessMapLive (현재 task · 예시 없음)", () => {
     ]);
   });
 
-  it("409(지도 범위 없음)는 오류 경고가 아니라 안내로 보이고 빈 격자를 만들지 않는다(1차 리허설 F7)", async () => {
+  it("409(지도 범위 없음)는 오류 경고도 안내 문장도 없이 넘어가고 빈 격자를 만들지 않는다(1차 리허설 F7, 문장은 사용자 12/16 뺌)", async () => {
     f.mockRejectedValue(new ApiError(409, "x"));
     show();
-    expect(await screen.findByText(/평가 KG 접근통제 지도 범위가 없습니다/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText("불러오는 중…")).toBeNull());
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/평가 KG|접근통제 지도를 만들 수 없습니다/)).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByRole("table", { name: /격자/ })).toBeNull();
     expect(screen.queryByText(/예시/)).toBeNull();
@@ -304,7 +307,7 @@ describe("UrlAccessMapLive (현재 task · 예시 없음)", () => {
   it("처음 409 뒤 같은 점검의 상태가 바뀌면 열린 화면에서 다시 읽는다", async () => {
     f.mockRejectedValueOnce(new ApiError(409, "x")).mockResolvedValueOnce(apiMap());
     show();
-    expect(await screen.findByText(/평가 KG 접근통제 지도 범위가 없습니다/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText("불러오는 중…")).toBeNull());
     act(() => useUrl.setState({ job: { ...running, revision: running.revision + 1 } }));
     expect(await screen.findByRole("table", { name: /격자/ })).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();

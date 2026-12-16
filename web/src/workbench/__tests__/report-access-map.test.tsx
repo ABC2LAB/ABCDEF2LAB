@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError, apiFetch } from "@/lib/diagnosis/api";
@@ -112,16 +112,18 @@ describe("보고서 '접근통제 지도' 탭 (AccessMapPanel)", () => {
     expect(await screen.findByRole("table", { name: /격자/ })).toBeInTheDocument();
     expect(f).toHaveBeenCalledWith("/api/tasks/42/access-map", expect.objectContaining({ cache: "no-store" }));
     expect(f).toHaveBeenCalledTimes(1);
-    // 운영자 전용 고지는 보고서 탭에서도 같다(내보내기 · 공유 · 모델 입력 금지)
-    expect(screen.getByText(/운영자 전용/)).toBeInTheDocument();
+    // 운영자 전용 고지 줄은 뺐다(사용자 12/16)
+    expect(screen.queryByText(/운영자 전용/)).toBeNull();
     expect(screen.queryByText(/연결 전|예시/)).toBeNull();
   });
 
-  it("409 는 KG 미등록 · 실행 전 등의 뜻으로 보이고 빈 격자 · 예시로 대신하지 않는다", async () => {
+  it("409 는 오류 경고도 안내 문장도 없이 넘어가고 빈 격자, 예시로 대신하지 않는다", async () => {
     f.mockRejectedValue(new ApiError(409, "kg_unregistered"));
     render(<AccessMapPanel active />);
-    // 1차 리허설 F7: 제품 회차는 늘 409라 오류 경고 대신 안내(note)로 보인다. 뜻(KG 미등록 · 실행 전 · 세대 무효)은 그대로
-    expect(await screen.findByText(/KG 미등록 \/ 실행 전 \/ 세대 무효/)).toBeInTheDocument();
+    // 1차 리허설 F7: 제품 회차는 늘 409라 오류 경고를 띄우지 않는다. 'KG 미등록 …' 안내 문장은 뺐다(사용자 12/16)
+    await waitFor(() => expect(screen.queryByText("불러오는 중…")).toBeNull());
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/평가 KG|KG 미등록/)).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByRole("table")).toBeNull();
     expect(screen.queryByText(/예시/)).toBeNull();

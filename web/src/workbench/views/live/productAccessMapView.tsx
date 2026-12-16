@@ -27,7 +27,7 @@ import {
   productMapCellLabel,
   productMapTally,
 } from "../../live/productAccessMap";
-import { CONFIRMATION_TEXT, EVIDENCE_SEAL_TEXT } from "../../live/productVerdicts";
+import { EVIDENCE_SEAL_TEXT } from "../../live/productVerdicts";
 import { type Poll, usePoll } from "../../live/usePoll";
 import { verdictReasonText } from "../../live/verdictReasons";
 import { Icon } from "../../ui/icons";
@@ -207,26 +207,14 @@ export function ProductMapBody({
   return <>{children(map, reload)}</>;
 }
 
-/** 격자 · 그래프 위 공통 줄: 출처 딱지 · 확정 단계 상태, 합계 칩(교차 칸만), 다시 읽기, 숨긴 기록 경고. */
+/** 격자, 그래프 위 공통 줄: 판정별 수(교차 칸만), 다시 읽기, 숨긴 기록 경고. 출처 줄은 뺐다(사용자 12/16 '제품 출처 문장도 다'). */
 export function ProductMapSummary({ map, reload }: { map: ProductAccessMap; reload: ReactNode }) {
   const tallies = map.cells.map(productMapTally);
   const counts = PRODUCT_MAP_TALLY_ORDER.map((t) => [t, tallies.filter((x) => x === t).length] as const).filter(
     ([, n]) => n > 0,
   );
-  const c = map.confirmation;
   return (
     <>
-      <p className={s.help}>
-        <span className={s.pill}>제품</span> {`출처: 정책 선언 ${map.policySource.ref} / 수평(종류 × A/B)`}
-        {c ? (
-          <>
-            {` / ${CONFIRMATION_TEXT[c.status]}`}
-            {c.reason ? (
-              <span title={c.reason} data-reason={c.reason}>{` / ${verdictReasonText(c.reason)}`}</span>
-            ) : null}
-          </>
-        ) : null}
-      </p>
       {counts.length ? (
         <div style={chipRow} data-testid="product-map-counts">
           {counts.map(([t, n]) => (
@@ -244,16 +232,6 @@ export function ProductMapSummary({ map, reload }: { map: ProductAccessMap; relo
         </p>
       ) : null}
     </>
-  );
-}
-
-/** 격자 · 그래프 아래 공통 고지(절대 규칙 5). */
-export function ProductMapFootnote() {
-  return (
-    <p className={s.help}>
-      ‘판정 불가’ / ‘관측 근거 없음’은 취약점이 없다는 뜻이 아닙니다. 확정도 검토 대상 후보이며 자동 확정 발견이
-      아닙니다.
-    </p>
   );
 }
 
@@ -299,7 +277,6 @@ export function ProductMapGrid({ map, reload }: { map: ProductAccessMap; reload:
           </tbody>
         </table>
       </div>
-      <ProductMapFootnote />
     </>
   );
 }
