@@ -82,6 +82,18 @@ const LABEL_MAX = 26;
 
 type View = { x: number; y: number; k: number };
 
+/** 검사함 테두리 원: 노드 원보다 이만큼 크고 이 굵기로 그린다 */
+const RING_GAP = 3.5;
+const RING_WIDTH = 2.5;
+/**
+ * 이름 줄 기준선. 테두리 바깥 끝에서 글 높이만큼 내린다. 테두리는 확대하면 같이 커지고 글은 배율로 나눠 같은 크기라,
+ * 노드 원 기준으로 고정해 두면 확대할수록 테두리가 이름 윗부분을 덮었다(사용자 12/16)
+ */
+function labelBaseline(node: { tested: boolean; inScope: boolean }, r: number, fs: number): number {
+  const edge = node.tested && node.inScope ? r + RING_GAP + RING_WIDTH / 2 : r;
+  return edge + fs * 1.15;
+}
+
 /** 보고서 '자산 지식 그래프' 탭 몸통 — 자산 관계 그래프에 KG 조회 v1 포함 근거 · 출처를 붙여 한 구획으로 그린다. */
 export function AssetGraphTab({ taskId, active }: { taskId: string; active: boolean }) {
   const kg = useKgQuery(taskId, active);
@@ -495,7 +507,7 @@ function Node({
     >
       <title>{`${title} / ${state}`}</title>
       {node.tested && node.inScope ? (
-        <circle r={r + 3.5} style={{ fill: "none", stroke: "var(--accent)" }} strokeWidth={2.5} />
+        <circle r={r + RING_GAP} style={{ fill: "none", stroke: "var(--accent)" }} strokeWidth={RING_WIDTH} />
       ) : null}
       {node.inScope ? (
         <circle r={r} style={{ fill: KIND_COLOR[node.kind], opacity: node.tested ? 1 : 0.45 }} />
@@ -504,7 +516,7 @@ function Node({
       )}
       {selected ? <circle r={r + 7} style={{ fill: "none", stroke: "var(--ink)" }} strokeWidth={1.5 / k} /> : null}
       {labelled ? (
-        <text y={r + fs * 1.3} textAnchor="middle" style={{ fill: "var(--ink-2)", fontSize: fs }}>
+        <text y={labelBaseline(node, r, fs)} textAnchor="middle" style={{ fill: "var(--ink-2)", fontSize: fs }}>
           {name}
         </text>
       ) : null}
