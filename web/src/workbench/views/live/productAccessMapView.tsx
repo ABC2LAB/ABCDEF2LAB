@@ -79,28 +79,8 @@ export const tdStyle: CSSProperties = {
   borderBottom: "1px solid var(--rule)",
   textAlign: "center",
 };
-const cellBase: CSSProperties = {
-  display: "inline-flex",
-  flexDirection: "column",
-  alignItems: "center",
-  gap: 2,
-  padding: "3px 8px",
-  borderRadius: 6,
-  border: "1px solid",
-  fontSize: 12,
-  lineHeight: 1.4,
-};
-const roleSmall: CSSProperties = { display: "block", fontWeight: 400, color: "var(--ink-3)", fontSize: 11 };
-const chipRow: CSSProperties = { display: "flex", flexWrap: "wrap", gap: 6, marginTop: 6 };
-const chipBase: CSSProperties = {
-  display: "inline-flex",
-  alignItems: "center",
-  gap: 4,
-  padding: "2px 8px",
-  borderRadius: 999,
-  border: "1px solid",
-  fontSize: 12,
-};
+// 위 표 뼈대(wrapStyle 등)는 계정별 진단 현황 표(accountCoverageSection)가 쓴다. 제품 격자는 평가 지도 격자와 같은
+// .amg-* 모양(사용자 12/16 '둘 다 새 모양') — 칸은 상태 색으로 채운 네모, 집계는 표 위 한 줄, 범례는 표 밑 한 줄.
 
 /** 탭이 보일 때만, 작업마다 한 번 읽는다(저장 자료라 다시 읽기 버튼으로만 갱신). */
 export function useProductAccessMap(taskId: string | null, active: boolean): Poll<ProductAccessMap> {
@@ -213,18 +193,21 @@ export function ProductMapSummary({ map, reload }: { map: ProductAccessMap; relo
   const counts = PRODUCT_MAP_TALLY_ORDER.map((t) => [t, tallies.filter((x) => x === t).length] as const).filter(
     ([, n]) => n > 0,
   );
+  // 판정별 수와 다시 읽기를 한 줄에(사용자 12/16) — 버튼은 줄 오른쪽 끝
   return (
     <>
-      {counts.length ? (
-        <div style={chipRow} data-testid="product-map-counts">
-          {counts.map(([t, n]) => (
-            <span key={t} style={{ ...chipBase, ...TALLY_STYLE[t] }} data-tally={t}>
-              {PRODUCT_MAP_TALLY_TEXT[t]} <b>{n}</b>
-            </span>
-          ))}
-        </div>
-      ) : null}
-      <div style={chipRow}>{reload}</div>
+      <div className={s["amg-head"]}>
+        {counts.length ? (
+          <span className={s["amg-head"]} data-testid="product-map-counts">
+            {counts.map(([t, n]) => (
+              <span key={t} className={s["amg-count"]} style={TALLY_STYLE[t]} data-tally={t}>
+                {PRODUCT_MAP_TALLY_TEXT[t]} <b>{n}</b>
+              </span>
+            ))}
+          </span>
+        ) : null}
+        <span className={s["amg-act"]}>{reload}</span>
+      </div>
       {map.hiddenRecords ? (
         <p className={cx(s.note, s.warn)} role="note">
           <Icon name="alert" />
@@ -235,39 +218,35 @@ export function ProductMapSummary({ map, reload }: { map: ProductAccessMap; relo
   );
 }
 
-/** 격자 보기: 행 = 자원 종류, 열 = 소유(A) · 교차(B). 접근통제 지도 구획(productAccessMapSection)이 그래프 보기와 바꿔 쓴다. */
+/** 격자 보기: 행 = 자원 종류, 열 = 계정 A(소유) / 계정 B(교차). 접근통제 지도 구획(productAccessMapSection)이 그래프 보기와 바꿔 쓴다. */
 export function ProductMapGrid({ map, reload }: { map: ProductAccessMap; reload: ReactNode }) {
   return (
     <>
       <ProductMapSummary map={map} reload={reload} />
-      <div style={wrapStyle}>
-        <table style={tableStyle} aria-label="자원 종류 × 소유 / 교차 계정 제품 접근통제 격자">
+      <div className={s["amg-wrap"]}>
+        <table className={s.amg} aria-label="자원 종류 × 소유 / 교차 계정 제품 접근통제 격자">
           <thead>
             <tr>
-              <th scope="col" style={{ ...thCol, textAlign: "left" }}>
-                자원 종류
+              <th scope="col">자원 종류</th>
+              <th scope="col">
+                계정 A<small className={s["amg-sub"]}>{map.owner} / 소유</small>
               </th>
-              <th scope="col" style={thCol}>
-                {map.owner}
-                <small style={roleSmall}>소유(A)</small>
-              </th>
-              <th scope="col" style={thCol}>
-                {map.cross}
-                <small style={roleSmall}>교차(B)</small>
+              <th scope="col">
+                계정 B<small className={s["amg-sub"]}>{map.cross} / 교차</small>
               </th>
             </tr>
           </thead>
           <tbody>
             {map.resources.map((r) => (
               <tr key={r.resourceType}>
-                <th scope="row" style={thRow} className={s.mono}>
-                  {r.resourceType}
-                  <small style={roleSmall}>{r.sharing === "shared" ? "공유 선언" : "소유자 전용 선언"}</small>
+                <th scope="row">
+                  <span className={s.mono}>{r.resourceType}</span>
+                  <small className={s["amg-sub"]}>{r.sharing === "shared" ? "공유 선언" : "소유자 전용 선언"}</small>
                 </th>
                 {(["owner", "cross"] as const).map((role) => {
                   const cell = map.cells.find((x) => x.resourceType === r.resourceType && x.role === role);
                   return (
-                    <td key={role} style={tdStyle}>
+                    <td key={role} className={s["amg-td"]}>
                       {cell ? <Cell cell={cell} /> : null}
                     </td>
                   );
@@ -277,29 +256,58 @@ export function ProductMapGrid({ map, reload }: { map: ProductAccessMap; reload:
           </tbody>
         </table>
       </div>
+      <Legend cells={map.cells} />
     </>
   );
 }
 
+/** 표 밑 한 줄 범례: 격자에 나온 칸 글만, 칸과 같은 색으로(같은 글은 한 번). */
+function Legend({ cells }: { cells: ProductMapCell[] }) {
+  const seen = new Map<string, ProductMapState>();
+  for (const c of cells) {
+    const label = productMapCellLabel(c);
+    if (!seen.has(label)) seen.set(label, c.state);
+  }
+  return (
+    <ul className={s["amg-legend"]} aria-label="범례">
+      {[...seen].map(([label, state]) => (
+        <li key={label}>
+          <span aria-hidden="true" className={s["amg-sw"]} style={STATE_STYLE[state]} />
+          <span>{label}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * 칸엔 판정 이름만(사용자 12/16). 판정 번호, 관찰 시각, 사유는 마우스 글로 옮겼다. 판정 없는 칸의 투영 오류 문구와 봉인 미확인은
+ * 칸에 남긴다 — 저장된 판정 불가와 판정 없는 칸을 한 글로 합치지 않고(아래), 무결성 경고를 숨기지 않으려고.
+ */
 function Cell({ cell }: { cell: ProductMapCell }) {
   const v = cell.verdict;
   // 판정 불가는 저장 판정이면 판정 번호 · 사유를, 판정 없는 칸이면 투영 오류 문구를 붙여 가른다(둘을 합치지 않는다).
   const label = productMapCellLabel(cell);
   const reasons = v ? [...v.oracleReasonCodes, ...v.productReasonCodes] : [];
+  const title = v
+    ? [`판정 ${v.verdictId} / ${dateTimeOf(v.observedAt)}`, reasons.map(verdictReasonText).join(" / ")]
+        .filter(Boolean)
+        .join("\n")
+    : undefined;
   return (
     <span
-      style={{ ...cellBase, ...STATE_STYLE[cell.state] }}
+      className={s["amg-cell"]}
+      style={STATE_STYLE[cell.state]}
       data-state={cell.state}
       data-error={cell.projectionError ?? undefined}
-      title={reasons.length ? reasons.join(", ") : undefined}
+      data-verdict={v?.verdictId}
+      title={title}
     >
-      <span>{label}</span>
+      {label}
       {cell.projectionError ? <small>{PRODUCT_MAP_ERROR_TEXT[cell.projectionError]}</small> : null}
-      {v && reasons.length ? <small>{reasons.map(verdictReasonText).join(" / ")}</small> : null}
       {v?.evidenceSeal?.status === "unconfirmed" ? (
         <small data-seal="unconfirmed">{EVIDENCE_SEAL_TEXT.unconfirmed}</small>
       ) : null}
-      {v ? <small>{`판정 ${v.verdictId} / ${dateTimeOf(v.observedAt)}`}</small> : null}
     </span>
   );
 }

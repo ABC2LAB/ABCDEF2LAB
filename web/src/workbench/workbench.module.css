@@ -9177,3 +9177,117 @@ select.dash-pick {
   font-size: 11.5px;
   color: var(--ink-3);
 }
+
+/* 접근통제 격자(평가 지도 '접근통제 격자', 제품 접근통제 지도 격자 같은 모양, 사용자 12/16 '둘 다 새 모양').
+   칸은 판정 색으로 채운 네모에 판정 이름만(사유, 판정 번호는 마우스 글), 집계는 표 위 한 줄, 범례는 표 밑 한 줄.
+   색은 칸마다 인라인(판정 → 토큰 표)으로 주고 여기선 모양만 정한다 */
+.amg-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.amg-head > .amg-act {
+  margin-left: auto;
+}
+.amg-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid;
+  font-size: 12.5px;
+}
+.amg-wrap {
+  overflow-x: auto;
+}
+.amg {
+  border-collapse: separate;
+  border-spacing: 6px;
+  margin: 0 -6px;
+  width: calc(100% + 12px);
+  table-layout: fixed;
+  font-size: 13px;
+}
+.amg th {
+  padding: 2px 4px 6px;
+  font-weight: 600;
+  color: var(--ink);
+  text-align: center;
+  vertical-align: bottom;
+  overflow-wrap: anywhere;
+}
+.amg thead th:first-child {
+  width: 22%;
+  text-align: left;
+  color: var(--ink-3);
+  font-weight: 500;
+}
+.amg tbody th {
+  text-align: left;
+  vertical-align: middle;
+  padding-right: 10px;
+}
+.amg-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--ink-3);
+}
+/* 칸 td 는 클래스로 — 앞쪽 .pocbox 표 td 규칙보다 낮은 특정도로 뒤에 두지 않으려고. height 1px 는 안쪽 네모가 칸 높이를 채우게 */
+.amg-td {
+  padding: 0;
+  height: 1px;
+}
+.amg-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  height: 100%;
+  min-height: 54px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid;
+  font-size: 13.5px;
+  font-weight: 600;
+  text-align: center;
+}
+.amg-cell small {
+  font-size: 11px;
+  font-weight: 400;
+}
+.amg-group th {
+  padding: 10px 4px 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+.amg-preview {
+  opacity: 0.72;
+}
+.amg-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.amg-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.amg-sw {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  border: 1px solid;
+  flex: 0 0 auto;
+}

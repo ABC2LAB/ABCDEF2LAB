@@ -16,7 +16,6 @@ import {
   type AccessMap,
   buildCellResolver,
   countDecisions,
-  DECISION_BADGE,
   DECISION_LABEL,
   getAccessMap,
   hasProjectionIssues,
@@ -57,94 +56,20 @@ const DECISION_STYLE: Record<AccessDecision, CSSProperties> = {
 /** 헤드라인 칩·범례 표시 순서(심각/주의 → 미검사 → 해당없음). deny-ok 는 제외(산출 안 됨). */
 const DISPLAY_ORDER: AccessDecision[] = ["vuln", "suspected", "allow-ok", "unknown", "blank", "untested", "na"];
 
-// ── 인라인 스타일(격자 뼈대). 색은 DECISION_STYLE, 토큰은 workbench.module.css 의 것만 쓴다.
-const wrapStyle: CSSProperties = { overflowX: "auto", marginTop: 10 };
-const tableStyle: CSSProperties = { borderCollapse: "collapse", width: "100%", fontSize: 13 };
-const thCol: CSSProperties = {
-  textAlign: "center",
-  padding: "6px 10px",
-  borderBottom: "2px solid var(--rule-2)",
-  verticalAlign: "bottom",
-  color: "var(--ink-2)",
-  fontWeight: 600,
-};
-const thCorner: CSSProperties = { ...thCol, textAlign: "left", color: "var(--ink-3)", fontWeight: 500 };
-const thRow: CSSProperties = {
-  textAlign: "left",
-  padding: "6px 10px",
-  borderBottom: "1px solid var(--rule)",
-  whiteSpace: "nowrap",
-  color: "var(--ink)",
-  fontWeight: 600,
-};
-const tdStyle: CSSProperties = { padding: "4px 6px", borderBottom: "1px solid var(--rule)", textAlign: "center" };
-const cellBase: CSSProperties = {
-  display: "inline-flex",
-  alignItems: "center",
-  gap: 4,
-  padding: "3px 8px",
-  borderRadius: 6,
-  border: "1px solid",
-  fontSize: 12,
-  lineHeight: 1.4,
-  whiteSpace: "nowrap",
-};
-const badgeStyle: CSSProperties = {
-  fontSize: 10,
-  fontWeight: 700,
-  padding: "0 4px",
-  borderRadius: 3,
-  border: "1px solid currentColor",
-};
-const groupRow: CSSProperties = {
-  textAlign: "left",
-  padding: "8px 10px 4px",
-  color: "var(--ink-3)",
-  fontWeight: 600,
-  fontSize: 12,
-  borderBottom: "1px solid var(--rule)",
-};
-const ownerSmall: CSSProperties = { display: "block", fontWeight: 400, color: "var(--ink-3)", fontSize: 11 };
-const chipRow: CSSProperties = { display: "flex", flexWrap: "wrap", gap: 6, marginTop: 6 };
-const chipBase: CSSProperties = {
-  display: "inline-flex",
-  alignItems: "center",
-  gap: 5,
-  padding: "3px 9px",
-  borderRadius: 999,
-  border: "1px solid",
-  fontSize: 12,
-};
-const legendList: CSSProperties = {
-  display: "flex",
-  flexWrap: "wrap",
-  gap: "6px 14px",
-  listStyle: "none",
-  padding: 0,
-  margin: "6px 0 0",
-};
-const legendItem: CSSProperties = {
-  display: "inline-flex",
-  alignItems: "center",
-  gap: 6,
-  fontSize: 12,
-  color: "var(--ink-2)",
-};
-const swatch: CSSProperties = { width: 14, height: 14, borderRadius: 4, border: "1px solid", flex: "0 0 auto" };
-const previewRow: CSSProperties = { opacity: 0.72 };
+// 격자 뼈대(칸 크기, 머리, 범례)는 workbench.module.css 의 .amg-* — 제품 접근통제 지도 격자와 같은 모양(사용자 12/16 '둘 다 새 모양').
+// 여기선 판정 → 색만 칸마다 인라인으로 준다.
 
 /** 한 교차 칸. 리졸버가 준 ResolvedCell 만 쓴다 — 화면은 판정·조합하지 않는다(절대규칙 4). */
 function MapCell({ resolved }: { resolved: ResolvedCell }) {
   const { decision, note, projectionError } = resolved;
   const label = DECISION_LABEL[decision];
-  const badge = DECISION_BADGE[decision];
-  // hover: 라벨 + 오라클 사유(note) + projection 오류 사유. note 는 seam 이 필드명·사유 코드만 담는다(값 없음, 절대규칙 2).
+  // 칸엔 판정 이름만(사용자 12/16). hover: 라벨 + 오라클 사유(note) + projection 오류 사유. note 는 seam 이 필드명, 사유 코드만
+  // 담는다(값 없음, 절대규칙 2). '확정' / '의심' 덧딱지는 판정 이름과 겹쳐 뺐다 — 둘은 색과 이름으로 갈린다(§4.2(3))
   const title = [label, note, projectionError].filter(Boolean).join(" / ");
   return (
-    <td style={tdStyle}>
-      <span data-decision={decision} title={title} style={{ ...cellBase, ...DECISION_STYLE[decision] }}>
-        <span>{label}</span>
-        {badge ? <b style={badgeStyle}>{badge}</b> : null}
+    <td className={s["amg-td"]}>
+      <span className={s["amg-cell"]} data-decision={decision} title={title} style={DECISION_STYLE[decision]}>
+        {label}
       </span>
     </td>
   );
@@ -163,13 +88,15 @@ function MapRow({
   preview?: boolean;
 }) {
   return (
-    <tr style={preview ? previewRow : undefined}>
-      <th scope="row" style={thRow}>
+    <tr className={preview ? s["amg-preview"] : undefined}>
+      <th scope="row">
         {principal.ref}
-        <small style={ownerSmall}>
-          {principal.role}
-          {preview ? " / 미리보기" : ""}
-        </small>
+        {/* 서버가 역할을 안 실으면(지금 평가 지도는 늘 빈 값) 빈 줄을 두지 않는다 */}
+        {principal.role || preview ? (
+          <small className={s["amg-sub"]}>
+            {[principal.role, preview ? "미리보기" : ""].filter(Boolean).join(" / ")}
+          </small>
+        ) : null}
       </th>
       {resources.map((r) => (
         <MapCell key={r.id} resolved={resolve(principal.ref, r.id)} />
@@ -178,17 +105,14 @@ function MapRow({
   );
 }
 
-/** 색 범례(§4.2(3) 축소 화면 오인 방지 — 색을 글로도 설명). */
-function Legend() {
+/** 색 범례(§4.2(3) 축소 화면 오인 방지 — 색을 글로도 설명). 표 밑 한 줄, 격자에 나온 판정만(사용자 12/16). */
+function Legend({ decisions }: { decisions: AccessDecision[] }) {
   return (
-    <ul style={legendList} aria-label="범례">
-      {DISPLAY_ORDER.map((d) => (
-        <li key={d} style={legendItem}>
-          <span aria-hidden="true" style={{ ...swatch, ...DECISION_STYLE[d] }} />
-          <span>
-            {DECISION_LABEL[d]}
-            {DECISION_BADGE[d] ? ` (${DECISION_BADGE[d]})` : ""}
-          </span>
+    <ul className={s["amg-legend"]} aria-label="범례">
+      {decisions.map((d) => (
+        <li key={d}>
+          <span aria-hidden="true" className={s["amg-sw"]} style={DECISION_STYLE[d]} />
+          <span>{DECISION_LABEL[d]}</span>
         </li>
       ))}
     </ul>
@@ -322,47 +246,32 @@ export function AccessMapPanel({ active }: { active: boolean }) {
         </div>
       ) : null}
 
-      {map && hCounts ? (
-        <section className={s.isec} aria-label="판정 요약">
-          <h2>수평(교차 계정) 판정</h2>
-          <p className={s.help}>
-            판정 축은 수평(같은 역할/교차 계정)입니다. 수직(역할 레벨)은 아래 격자에서 후속 미리보기로만 표시합니다.
-          </p>
+      {/* '수평(교차 계정) 판정' 구획, 판정 축 설명, 신원 × 자원 설명, deny-ok / 미검사 Phase 안내, 수직 미리보기 합계, 정책 버전
+          줄은 뺐다(사용자 12/16 '둘 다 새 모양'). 수평 집계는 표 위 한 줄, 정책 버전은 제목 마우스 글로 남긴다(감사 표기 1:1) */}
+      {map && resolve && hCounts ? (
+        <section className={s.isec} aria-label="접근통제 격자">
+          <h2 title={`정책 버전: ${map.policyVersion}`}>접근통제 격자</h2>
           {DISPLAY_ORDER.some((d) => hCounts[d] > 0) ? (
-            <div style={chipRow}>
+            <div className={s["amg-head"]} data-testid="access-map-counts">
               {DISPLAY_ORDER.filter((d) => hCounts[d] > 0).map((d) => (
-                <span key={d} style={{ ...chipBase, ...DECISION_STYLE[d] }}>
+                <span key={d} className={s["amg-count"]} style={DECISION_STYLE[d]}>
                   {DECISION_LABEL[d]} <b>{hCounts[d]}</b>
                 </span>
               ))}
             </div>
-          ) : (
-            <p className={s.help}>집계할 수평 판정이 없습니다.</p>
-          )}
-        </section>
-      ) : null}
-
-      {map && resolve ? (
-        <section className={s.isec} aria-label="접근통제 격자">
-          <h2>접근통제 격자</h2>
-          <p className={s.help}>신원 × 자원 교차 접근 판정입니다. 색은 판정이며, 격자에는 계정/표식 값이 없습니다.</p>
-          <Legend />
-          {/* deny-ok(정상 차단) 보류 안내(§4.2(3) Phase 3) + 미검사 Phase 2 안내 */}
-          <p className={s.help}>
-            정상 차단(deny-ok)은 앱 인가 차단 관측 계약 전까지 산출하지 않습니다(Phase 3) — 교차 차단 칸은 ‘판정 불가
-            (차단 미증명)’로 나옵니다. ‘미검사’는 명시적 미시도이며 ‘안전’이 아닙니다(Phase 2).
-          </p>
-          <div style={wrapStyle}>
-            <table style={tableStyle} aria-label="신원 × 자원 접근통제 격자">
+          ) : null}
+          <div className={s["amg-wrap"]}>
+            <table className={s.amg} aria-label="신원 × 자원 접근통제 격자">
               <thead>
                 <tr>
-                  <th scope="col" style={thCorner}>
-                    신원 \ 자원
-                  </th>
+                  <th scope="col">계정 \ 자원</th>
                   {map.resources.map((r) => (
-                    <th key={r.id} scope="col" style={thCol}>
+                    <th key={r.id} scope="col">
                       {r.label}
-                      <small style={ownerSmall}>소유 {r.ownerRef}</small>
+                      {/* 자원 이름에 소유 계정이 이미 들어 있으면(예: 'tester-1 소유 /notes/{id}') 겹쳐 쓰지 않는다 */}
+                      {r.label.includes(r.ownerRef) ? null : (
+                        <small className={s["amg-sub"]}>소유자 {r.ownerRef}</small>
+                      )}
                     </th>
                   ))}
                 </tr>
@@ -373,9 +282,9 @@ export function AccessMapPanel({ active }: { active: boolean }) {
                 ))}
                 {vPrincipals.length ? (
                   <>
-                    <tr>
-                      <th scope="colgroup" colSpan={map.resources.length + 1} style={groupRow}>
-                        수직 — 후속 미리보기(판정 축 아님)
+                    <tr className={s["amg-group"]}>
+                      <th scope="colgroup" colSpan={map.resources.length + 1}>
+                        역할 비교 미리보기 / 판정 아님
                       </th>
                     </tr>
                     {vPrincipals.map((p) => (
@@ -386,18 +295,7 @@ export function AccessMapPanel({ active }: { active: boolean }) {
               </tbody>
             </table>
           </div>
-          {vCounts && DISPLAY_ORDER.some((d) => vCounts[d] > 0) ? (
-            <p className={s.help}>
-              수직 미리보기 합계:{" "}
-              {DISPLAY_ORDER.filter((d) => vCounts[d] > 0)
-                .map((d) => `${DECISION_LABEL[d]} ${vCounts[d]}`)
-                .join(" / ")}
-            </p>
-          ) : null}
-          {/* 정책 버전은 변형·절단 없이 그대로 표기(§4.1 헤더 행 — 감사 표기와 1:1) */}
-          <p className={s.help}>
-            정책 버전: <span className={s.mono}>{map.policyVersion}</span>
-          </p>
+          <Legend decisions={DISPLAY_ORDER.filter((d) => hCounts[d] > 0 || (vCounts?.[d] ?? 0) > 0)} />
         </section>
       ) : null}
       {/* 제품 접근통제 지도는 평가 KG 격자와 축 출처가 달라 따로 둔다(product-access-map §3). 평가 지도가 409(KG 미등록)여도 읽는다 */}

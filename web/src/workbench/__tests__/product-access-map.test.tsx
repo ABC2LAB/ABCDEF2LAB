@@ -350,8 +350,8 @@ describe("ProductAccessMapSection — 격자 보기(기본)", () => {
     serve(cases.completed);
     render(<ProductAccessMapSection taskId={cases.completed.task_id} active />);
     const table = await screen.findByRole("table", { name: "자원 종류 × 소유 / 교차 계정 제품 접근통제 격자" });
-    expect(within(table).getByRole("columnheader", { name: /tester-a\s*소유\(A\)/ })).toBeInTheDocument();
-    expect(within(table).getByRole("columnheader", { name: /tester-b\s*교차\(B\)/ })).toBeInTheDocument();
+    expect(within(table).getByRole("columnheader", { name: /^계정 A\s*tester-a \/ 소유$/ })).toBeInTheDocument();
+    expect(within(table).getByRole("columnheader", { name: /^계정 B\s*tester-b \/ 교차$/ })).toBeInTheDocument();
     const doc = within(table).getByRole("row", { name: /document/ });
     expect(doc).toHaveTextContent("소유 계정(선언) / 판정 대상 아님");
     expect(doc).toHaveTextContent("취약 확정");
@@ -369,6 +369,24 @@ describe("ProductAccessMapSection — 격자 보기(기본)", () => {
     const sec = screen.getByRole("region", { name: "제품 접근통제 지도" });
     expect(within(sec).getByRole("heading", { level: 2 })).toHaveTextContent(/^제품 접근통제 지도$/);
     expect(sec).not.toHaveTextContent(/출처|정책 선언의 자원 종류|다르게 보인|취약점이 없다는 뜻이 아닙니다/);
+  });
+
+  it("새 모양(사용자 12/16): 집계와 다시 읽기는 표 위 한 줄, 범례는 표 밑 한 줄, 판정 번호와 사유는 칸 대신 마우스 글", async () => {
+    serve(cases.completed);
+    render(<ProductAccessMapSection taskId={cases.completed.task_id} active />);
+    const table = await screen.findByRole("table", { name: /제품 접근통제 격자/ });
+    const counts = screen.getByTestId("product-map-counts");
+    const again = screen.getByRole("button", { name: "제품 지도 다시 읽기" });
+    expect(counts.parentElement).toBe(again.parentElement?.parentElement);
+    expect(counts.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const legend = screen.getByRole("list", { name: "범례" });
+    expect(table.compareDocumentPosition(legend) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(legend).toHaveTextContent("취약 확정");
+    expect(legend).toHaveTextContent("소유 계정(선언) / 판정 대상 아님");
+    const doc = within(table).getByRole("row", { name: /document/ });
+    const confirmed = doc.querySelector("[data-state='confirmed']") as HTMLElement;
+    expect(confirmed).not.toHaveTextContent(/판정 \d|\d{2}:\d{2}/);
+    expect(confirmed.getAttribute("title")).toMatch(/^판정 \d+ \/ /);
   });
 
   it("읽기 기반 확정 칸(#1198 뒤 서버가 보냄)도 응답을 버리지 않고 확정으로 그린다", async () => {

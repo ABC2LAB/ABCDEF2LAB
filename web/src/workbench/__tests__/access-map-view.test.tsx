@@ -177,10 +177,28 @@ describe("UrlAccessMapLive (현재 task · 예시 없음)", () => {
     const grid = await screen.findByRole("table", { name: /격자/ });
     expect(f).toHaveBeenCalledWith("/api/tasks/42/access-map", expect.objectContaining({ cache: "no-store" }));
     expect(screen.queryByText(/예시/)).toBeNull();
-    expect(screen.getByRole("heading", { name: "수평(교차 계정) 판정" })).toBeInTheDocument();
     expect(within(grid).getAllByText("취약 확정").length).toBeGreaterThan(0);
     expect(within(grid).getAllByText("취약 의심").length).toBeGreaterThan(0);
-    expect(screen.getByText(/정상 차단/)).toHaveTextContent("산출하지 않습니다");
+  });
+
+  it("새 모양(사용자 12/16): 집계는 표 위 한 줄, 범례는 표 밑 한 줄, 칸은 판정 이름만, 설명 문단 / Phase 안내 / 정책 버전 줄 없음", async () => {
+    f.mockResolvedValue(apiMap());
+    show();
+    const grid = await screen.findByRole("table", { name: /격자/ });
+    const sec = screen.getByRole("region", { name: "접근통제 격자" });
+    expect(within(sec).getByRole("heading", { level: 2 })).toHaveTextContent(/^접근통제 격자$/);
+    // 집계 한 줄은 표보다 앞, 범례는 표보다 뒤
+    const counts = within(sec).getByTestId("access-map-counts");
+    const legend = within(sec).getByRole("list", { name: "범례" });
+    expect(counts.compareDocumentPosition(grid) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(grid.compareDocumentPosition(legend) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(counts).toHaveTextContent(/취약 확정 \d/);
+    // 칸 글은 판정 이름 하나뿐('확정' / '의심' 덧딱지 없음)
+    for (const cell of grid.querySelectorAll("[data-decision]")) {
+      expect(cell.textContent).toBe(cell.getAttribute("title")?.split(" / ")[0]);
+    }
+    expect(screen.queryByRole("heading", { name: "수평(교차 계정) 판정" })).toBeNull();
+    expect(sec).not.toHaveTextContent(/판정 축|신원 × 자원 교차|정상 차단|산출하지 않습니다|Phase|정책 버전/);
   });
 
   it("확정과 의심은 색으로 구분한다(§4.2(3) 축소 화면 오인 방지)", async () => {
@@ -325,7 +343,9 @@ describe("UrlAccessMapLive (현재 task · 예시 없음)", () => {
     expect(screen.queryByRole("table", { name: /격자/ })).toBeNull();
     await act(async () => next.resolve(apiMap(42, { cells: [] })));
     expect(screen.queryByText("불러오는 중…")).toBeNull();
-    expect(screen.getByText("집계할 수평 판정이 없습니다.")).toBeInTheDocument();
+    // 집계할 판정이 없으면 집계 줄을 두지 않는다(안내 문장 없음, 사용자 12/16)
+    expect(screen.getByRole("table", { name: /격자/ })).toBeInTheDocument();
+    expect(screen.queryByTestId("access-map-counts")).toBeNull();
     expect(f).toHaveBeenCalledTimes(2);
   });
 
